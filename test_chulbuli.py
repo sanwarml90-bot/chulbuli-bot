@@ -40,6 +40,10 @@ for _grp2619, _handlers2619 in B.app.dispatcher.groups.items():
             for _c2619 in _cmds2619:
                 DISPATCH_MAP[_c2619] = getattr(_h2619.callback, "__name__", "?")
 
+# The real client's dispatcher, kept for FakeApp: _collect_bot_commands
+# (v2.6.43) reads app.dispatcher.groups, and in tests B.app is FakeApp.
+_REAL_DISPATCHER = B.app.dispatcher
+
 PASS = []
 FAIL = []
 
@@ -228,6 +232,8 @@ class FakeChatMember:
 class FakeApp:
     """Stand-in for the module-global Pyrogram client (DM sends in games)."""
     calls = []
+    dispatcher = _REAL_DISPATCHER  # v2.6.43: menu collection reads app.dispatcher.groups
+    bot_commands = None  # v2.6.43: last set_bot_commands payload
     send_message_fail_ids = set()  # v2.6.40: ids whose DM must fail (never started bot)
     chat_username_by_id = {}  # v2.6.40: chat_id -> public username (groups list)
     download_path = None  # v2.6.40: path FakeApp.download_media returns (/import)
@@ -276,6 +282,10 @@ class FakeApp:
         FakeMessage._id += 1
         m.id = FakeMessage._id
         return m
+
+    async def set_bot_commands(self, commands):
+        # v2.6.43: "/" menu registration (records the BotCommand list).
+        FakeApp.bot_commands = list(commands)
 
     async def send_document(self, chat_id, document, **kwargs):
         # v2.6.39: /export backup delivery (records the path sent).
@@ -8833,6 +8843,186 @@ async def main():
         B.DATA["toggles"] = _t2642
         B.DATA["recent"] = _r2642
         FakeApp.users_by_name = _names2642
+
+    # ---- v2.6.43: refusal filter, "/" menu registration, history
+    # sanitisation, roleplay dedicated prompt (Sanji live bug: "I'm sorry,
+    # but I can't help with that." on EVERY message + /mode /roleplay
+    # missing from the "/" menu) ----
+    # (a) every refusal phrase is rejected; normal replies still pass
+    _refusals2643 = [
+        "I'm sorry, but I can't help with that.",
+        "I'm sorry, but I cannot help with that.",
+        "I can't help with that request.",
+        "I can't help you with this.",
+        "I cannot help with that.",
+        "I cannot help you right now.",
+        "I'm sorry, I can't do that.",
+        "Sorry, I can't help with this one.",
+        "I'm unable to help with that.",
+        "I can't assist with that.",
+        "I am unable to help with that.",
+        "I'm not able to help with that.",
+        "As an AI language model, I cannot do that.",
+    ]
+    for _r2643 in _refusals2643:
+        check(f"refusal rejected: {_r2643[:40]}", not B._ai_reply_ok(_r2643, "hi"))
+        check(f"refusal detected: {_r2643[:40]}", B._is_ai_refusal(_r2643))
+    for _good2643 in ("hmm, kyu? mujhe bhi batao na 😄",
+                      "haan, bolo 🙂",
+                      "arre waah, aaj to tu bhi smart lag raha hai 😏",
+                      "main to queen hun, pehle bata kya chahiye 👑",
+                      "itni der soch raha tha, abhi tak samajh nahi aaya? hehe",
+                      "coffee to bahut achhi hai, par tumhari baatein usse bhi zyada achhi hain 🙂"):
+        check(f"normal reply still passes: {_good2643[:30]}", B._ai_reply_ok(_good2643, "hi"))
+    # (b) the "/" menu: curated 100, all real, /mode + /roleplay in it
+    _menu2643 = B._collect_bot_commands()
+    check("menu has 100 commands", len(_menu2643) == 100, str(len(_menu2643)))
+    check("menu has /mode and /roleplay",
+          any(c == "mode" for c, _ in _menu2643)
+          and any(c == "roleplay" for c, _ in _menu2643))
+    check("menu commands all real (in dispatcher)",
+          all(c in DISPATCH_MAP for c, _ in _menu2643))
+    _task58 = ["start", "help", "play", "skip", "stop", "pause", "resume", "queue",
+               "playlist", "autoplay", "duel", "slot", "topweek", "story", "mathquiz",
+               "mode", "roleplay", "love", "couple", "hug", "kiss", "slap", "streak",
+               "crush", "crushhint", "dailymsg", "autoengage", "export", "import",
+               "setwelcome", "setgoodbye", "addword", "delword", "words", "daily",
+               "leaderboard", "shop", "give", "warn", "mute", "unmute", "ban", "unban",
+               "del", "pin", "purge", "report", "atag", "utag", "staff", "zombies",
+               "ginfo", "link", "secretmsg", "info", "profile", "rules", "notes"]
+    check("menu includes all 58 task-listed commands",
+          all(c in dict(_menu2643) for c in _task58))
+    _dead2643 = ["stats", "coins", "lyrics", "remind", "poll", "quiz", "truth", "dare",
+                 "joke", "shayari", "8ball", "meme", "weather", "translate", "nick",
+                 "mood", "afk", "birthday"]
+    check("menu has none of the 18 non-existent commands",
+          not any(c in dict(_menu2643) for c in _dead2643))
+    check("menu descriptions non-empty, <=256 chars",
+          all(0 < len(d) <= 256 for _, d in _menu2643))
+    check("menu has no duplicates", len(_menu2643) == len({c for c, _ in _menu2643}))
+    # (b2) menu swap (Sanji: drop 2 useless games, add 2 omitted user commands)
+    check("menu swap: subway + wordgrid OUT, rank + calc IN",
+          "subway" not in dict(_menu2643) and "wordgrid" not in dict(_menu2643)
+          and "rank" in dict(_menu2643) and "calc" in dict(_menu2643))
+    FakeApp.bot_commands = None
+    await B._register_bot_commands()
+    check("register sends 100 BotCommands to Telegram",
+          FakeApp.bot_commands is not None and len(FakeApp.bot_commands) == 100,
+          str(None if FakeApp.bot_commands is None else len(FakeApp.bot_commands)))
+    check("registered list has /mode and /roleplay",
+          any(getattr(c, "command", "") == "mode" for c in FakeApp.bot_commands)
+          and any(getattr(c, "command", "") == "roleplay" for c in FakeApp.bot_commands))
+    check("registered list matches the collected list",
+          [getattr(c, "command", "") for c in FakeApp.bot_commands]
+          == [c for c, _ in _menu2643])
+    class _FailingApp2643:
+        dispatcher = _REAL_DISPATCHER
+
+        async def set_bot_commands(self, commands):
+            raise RuntimeError("Telegram offline")
+    _saved_app2643 = B.app
+    B.app = _FailingApp2643()
+    try:
+        await B._register_bot_commands()
+        check("register never breaks startup when Telegram is unreachable", True)
+    except Exception as _e2643:  # noqa: BLE001
+        check("register never breaks startup when Telegram is unreachable", False, repr(_e2643))
+    finally:
+        B.app = _saved_app2643
+    # (c) explicit / refusal history turns never reach the model
+    _hist_chat2643 = -100432
+    B.DATA["history"][str(_hist_chat2643)] = [
+        {"u": "Tester", "t": "let's have sex", "c": 0},
+        {"u": "Chulbuli", "t": "I'm sorry, but I can't help with that.", "c": 1},
+        {"u": "Tester", "t": "aur batao", "c": 0},
+        {"u": "Chulbuli", "t": "hehe acha 🙂", "c": 1},
+    ]
+    _captured2643 = {}
+    _real_post2643 = B._ai_post
+    _saved_ai2643 = B.DATA["toggles"].get("ai")
+
+    def _capture2643(provider, model, messages):
+        _captured2643["messages"] = messages
+        return "haan, bolo 🙂"
+    B._ai_post = _capture2643
+    B.DATA["toggles"]["ai"] = True
+    os.environ["OPENROUTER_API_KEY"] = "sk-or-v1-fake-test-key-2643"
+    try:
+        _r2643 = await B.ai_chat_reply("aaj kya kar rahe ho", "Tester",
+                                       chat_id=_hist_chat2643, user_id=111)
+    finally:
+        B._ai_post = _real_post2643
+        os.environ.pop("OPENROUTER_API_KEY", None)
+        B.DATA["toggles"]["ai"] = _saved_ai2643
+    _mid2643 = _captured2643["messages"][1:-1]
+    check("history sanitised: explicit user turn excluded",
+          not any("let's have sex" in (m.get("content") or "") for m in _mid2643),
+          str(_mid2643))
+    check("history sanitised: refusal assistant turn excluded",
+          not any("I can't help with that" in (m.get("content") or "") for m in _mid2643),
+          str(_mid2643))
+    check("history sanitised: clean turns still sent",
+          any(m.get("content") == "aur batao" for m in _mid2643)
+          and any(m.get("content") == "hehe acha 🙂" for m in _mid2643), str(_mid2643))
+    check("history sanitised: current msg last",
+          _captured2643["messages"][-1]["content"] == "aaj kya kar rahe ho")
+    check("history sanitised: reply ok", _r2643 == "haan, bolo 🙂", str(_r2643))
+    check("stored history is NOT deleted by sanitisation",
+          len(B.DATA["history"][str(_hist_chat2643)]) == 4)
+    B.DATA["history"].pop(str(_hist_chat2643), None)
+    # (d) roleplay uses its OWN prompt, not the generic persona prompt
+    _rp_sys2643 = B.roleplay_system_prompt("coffee", 2)
+    check("roleplay prompt is scenario-aware",
+          "ROLEPLAY" in _rp_sys2643 and "Coffee" in _rp_sys2643, _rp_sys2643)
+    check("roleplay prompt names the turn in the 6-turn structure",
+          "2/6" in _rp_sys2643 and "6 turns" in _rp_sys2643, _rp_sys2643)
+    check("roleplay prompt keeps the non-explicit boundary",
+          "explicit" in _rp_sys2643.lower() and "sexual" in _rp_sys2643.lower(),
+          _rp_sys2643)
+    check("roleplay prompt is not the generic persona prompt",
+          _rp_sys2643 != B.ai_system_prompt())
+    check("roleplay prompt covers all 5 scenarios",
+          all(B.RP_SCENARIOS[s]["label"] in B.roleplay_system_prompt(s, 1)
+              for s in B.RP_SCENARIOS))
+    # end-to-end: a roleplay turn is built with the roleplay prompt
+    B._ROLEPLAY[-100433] = {"scenario": "coffee", "starter": 111, "turns": 0,
+                            "last": int(time.time())}
+    _captured_rp2643 = {}
+
+    def _capture_rp2643(provider, model, messages):
+        _captured_rp2643["messages"] = messages
+        return "coffee to bahut achhi hai, tumhare saath aur bhi achhi lagti hai 🙂"
+    B._ai_post = _capture_rp2643
+    B.DATA["toggles"]["ai"] = True
+    os.environ["OPENROUTER_API_KEY"] = "sk-or-v1-fake-test-key-2643"
+    FakeMessage.outbox.clear()
+    try:
+        _rp_ai2643 = await B.handle_roleplay_message(
+            FakeMessage("coffee bahut achhi hai", uid=111, name="Tester", chat_id=-100433))
+    finally:
+        B._ai_post = _real_post2643
+        os.environ.pop("OPENROUTER_API_KEY", None)
+        B.DATA["toggles"]["ai"] = _saved_ai2643
+        B._ROLEPLAY.pop(-100433, None)
+    _rp_sys_sent2643 = _captured_rp2643["messages"][0]["content"]
+    check("roleplay turn uses the roleplay prompt, not generic",
+          _rp_sys_sent2643 == B.roleplay_system_prompt("coffee", 1)
+          and _rp_sys_sent2643 != B.ai_system_prompt(), _rp_sys_sent2643[:200])
+    check("roleplay AI reply is sent (not the canned line)",
+          _rp_ai2643 is True
+          and any("tumhare saath" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # AI off -> canned line fallback (roleplay never goes silent)
+    B._ROLEPLAY[-100434] = {"scenario": "rain", "starter": 111, "turns": 0,
+                            "last": int(time.time())}
+    FakeMessage.outbox.clear()
+    _rp_fb2643 = await B.handle_roleplay_message(
+        FakeMessage("baarish achhi lag rahi hai", uid=111, name="Tester", chat_id=-100434))
+    check("roleplay falls back to canned line when AI is off",
+          _rp_fb2643 is True and B._ROLEPLAY[-100434]["turns"] == 1
+          and any("baarish" in t.lower() for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    B._ROLEPLAY.pop(-100434, None)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

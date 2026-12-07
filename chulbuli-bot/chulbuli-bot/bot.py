@@ -55,6 +55,7 @@ from pyrogram.errors import (ChatAdminRequired, ChatWriteForbidden,
                             FloodWait, PeerIdInvalid, UserAlreadyParticipant,
                             UserBlocked, UserDeactivated)
 from pyrogram.types import (
+    BotCommand,
     ChatPermissions,
     ChatPrivileges,
     InlineKeyboardButton,
@@ -216,7 +217,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.42"
+VERSION = "2.6.43"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -6825,11 +6826,40 @@ _AI_LAST_ERROR = ""
 _AI_LAST_POST_ERROR = ""
 
 
+# Model-refusal phrases (v2.6.43, live bug): when a model refuses, it
+# answers "I'm sorry, but I can't help with that" — that is NOT a Chulbuli
+# reply, and it must fall through to the next model / rule-based fallback,
+# never reach the chat. Matched case-insensitively, as substrings.
+_AI_REFUSAL_PATTERNS = (
+    "i'm sorry, but i can't",
+    "i'm sorry, but i cannot",
+    "i can't help with that",
+    "i can't help you",
+    "i cannot help with",
+    "i cannot help you",
+    "i'm sorry, i can't",
+    "sorry, i can't help",
+    "i'm unable to",
+    "i can't assist",
+    "i am unable to help",
+    "i'm not able to",
+    "as an ai language model",
+)
+
+
+def _is_ai_refusal(text: str) -> bool:
+    """True when the text is an AI-model refusal (v2.6.43)."""
+    if not text:
+        return False
+    return any(p in text.strip().lower() for p in _AI_REFUSAL_PATTERNS)
+
+
 def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = None) -> bool:
     """Quality gate for an AI reply (v2.5.6) — a tiny model "succeeds"
     with nonsense, so the first non-empty reply is NOT good enough.
 
     Rejects: empty/too-short, persona breaks ("as an AI", "main AI"),
+    model refusals ("I'm sorry, but I can't help with that" — v2.6.43),
     the confused-rambling pattern Sanji saw live ("I'm getting
     confused", "what were we talking about", "Mmm, okay" starts),
     MASCULINE self-forms (v2.5.8: Chulbuli is a girl — "batata/karunga/
@@ -6862,6 +6892,11 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
         return False
     if any(p in low for p in ("as an ai", "i am an ai", "i'm an ai", "i am a language model",
                               "main ai hun", "main ek ai", "i am an ai language")):
+        return False
+    # v2.6.43 (live bug): model refusals passed the gate and reached the
+    # chat verbatim. A refusal falls through to the next model / the
+    # rule-based fallback — it must NEVER reach the chat.
+    if _is_ai_refusal(text):
         return False
     if any(p in low for p in ("i'm getting confused", "i am getting confused",
                               "what were we talking about", "i lost track",
@@ -6942,13 +6977,32 @@ def _recent_group_context(chat_id: int | None, limit: int = 8) -> str:
             "(ye log abhi group me baat kar rahe hain):\n" + "\n".join(lines))
 
 
+def _history_turn_poisoned(turn: dict) -> bool:
+    """True when a stored history turn must NOT be sent to the model
+    (v2.6.43): user turns that push explicit content, and assistant turns
+    that are a model refusal or an explicit deflect (or explicit themselves).
+    Stored history is NOT deleted — only the payload sent to the model is
+    filtered, so a poisoned history cannot keep making models refuse
+    benign follow-up messages."""
+    t = (turn.get("t") or "").strip()
+    if not t:
+        return True
+    if turn.get("c") == 0:
+        return is_explicit_text(t)
+    return _is_ai_refusal(t) or t in EXPLICIT_DEFLECTS or is_explicit_text(t)
+
+
 async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = None,
                         user_id: int | None = None, chat_type: str | None = None,
-                        chat_title: str | None = None) -> str | None:
+                        chat_title: str | None = None,
+                        system_override: str | None = None) -> str | None:
     """Try the AI; return reply text, or None if AI is off/unavailable.
 
     The call is fed what Chulbuli remembers about this user (facts) and the
     recent chat history, so she talks like someone who actually knows them.
+
+    system_override (v2.6.43): a dedicated system prompt (roleplay) that
+    replaces the generic persona prompt entirely for this call.
     """
     global _AI_LAST_ERROR
     if not ai_on():
@@ -6960,41 +7014,50 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
         if _wrong_gate:
             _AI_LAST_ERROR += " | " + " | ".join(_wrong_gate)
         return None
-    system = ai_system_prompt()
-    facts = memory_facts(user_id) if user_id is not None else []
-    mem_name = memory_name(user_id) if user_id is not None else ""
-    if mem_name:
-        facts = [f"Naam: {mem_name}"] + facts
-    # System assembly order (v2.6.19): WHERE she is (group/DM context) ->
-    # WHAT is happening (the group's last messages) -> WHO this user is
-    # (memory) -> the persona itself. Each block is prominent on its own so
-    # the model actually uses it instead of skimming past it.
-    parts: list[str] = []
-    ctx = _ai_chat_context(chat_type, chat_title, user_name)
-    if ctx:
-        parts.append(ctx)
-    if chat_type == "group":
-        recent = _recent_group_context(chat_id)
-        if recent:
-            parts.append(recent)
-    if facts:
-        memory_block = ("TUMHE IS USER KE BAARE ME YE YAAD HAI — in baaton ko baat-cheet me "
-                        "naturally use karo, jaise ek real dost karti hai (list mat banao, "
-                        "bas yaad rakh ke bolo):\n"
-                        + "\n".join(f"- {f}" for f in facts[-15:]))
-        parts.append(memory_block)
-    parts.append(system)
-    mode_block = mode_system_block(_resolve_mode(chat_id, user_id, chat_type))
-    if mode_block:
-        parts.append(mode_block)
-    system = "\n\n".join(parts)
+    if system_override:
+        # v2.6.43: a dedicated prompt (roleplay) replaces the generic
+        # persona prompt entirely — no memory/context/mode blocks.
+        system = system_override
+    else:
+        system = ai_system_prompt()
+        facts = memory_facts(user_id) if user_id is not None else []
+        mem_name = memory_name(user_id) if user_id is not None else ""
+        if mem_name:
+            facts = [f"Naam: {mem_name}"] + facts
+        # System assembly order (v2.6.19): WHERE she is (group/DM context) ->
+        # WHAT is happening (the group's last messages) -> WHO this user is
+        # (memory) -> the persona itself. Each block is prominent on its own so
+        # the model actually uses it instead of skimming past it.
+        parts: list[str] = []
+        ctx = _ai_chat_context(chat_type, chat_title, user_name)
+        if ctx:
+            parts.append(ctx)
+        if chat_type == "group":
+            recent = _recent_group_context(chat_id)
+            if recent:
+                parts.append(recent)
+        if facts:
+            memory_block = ("TUMHE IS USER KE BAARE ME YE YAAD HAI — in baaton ko baat-cheet me "
+                            "naturally use karo, jaise ek real dost karti hai (list mat banao, "
+                            "bas yaad rakh ke bolo):\n"
+                            + "\n".join(f"- {f}" for f in facts[-15:]))
+            parts.append(memory_block)
+        parts.append(system)
+        mode_block = mode_system_block(_resolve_mode(chat_id, user_id, chat_type))
+        if mode_block:
+            parts.append(mode_block)
+        system = "\n\n".join(parts)
     messages = [{"role": "system", "content": system}]
     if chat_id is not None:
         # History as plain text (v2.5.6): the old "Name: message" prefix
         # taught tiny models to echo "Sanjiji: <user's own words>" back as
         # if it were their reply. The name already lives in the memory
         # block above ("Naam: X"), so turns carry no name at all.
-        for turn in DATA.get("history", {}).get(str(chat_id), [])[-15:]:
+        # v2.6.43: filter poisoned turns BEFORE slicing, so 15 clean turns
+        # still reach the model.
+        _hist = [t for t in DATA.get("history", {}).get(str(chat_id), [])
+                 if not _history_turn_poisoned(t)][-15:]
+        for turn in _hist:
             messages.append({"role": "user" if turn.get("c") == 0 else "assistant",
                              "content": turn.get("t", "") or ""})
     messages.append({"role": "user", "content": text})
@@ -7352,6 +7415,156 @@ async def _math_poster_loop() -> None:
             print(f"[chulbuli] math poster loop error: {exc!r}")
 
 
+# ---------------------------------------------------------------------------
+# v2.6.43 — Telegram "/" menu (setMyCommands). The bot NEVER registered its
+# commands, so /mode, /roleplay and every newer command were invisible in
+# the "/" autocomplete menu. Telegram caps the menu at 100 commands, while
+# the dispatcher routes 254 — so the menu is the 100 most user-facing
+# commands, every one verified against the dispatcher (the 18 names the
+# task draft listed that do NOT exist — stats, coins, lyrics, remind, poll,
+# quiz, truth, dare, joke, shayari, 8ball, meme, weather, translate, nick,
+# mood, afk, birthday — are deliberately NOT here; use /bal for coins and
+# /mystats for stats). Descriptions are short Hinglish (Telegram: 1-256
+# chars). _collect_bot_commands filters the list to what the dispatcher
+# actually routes, so a renamed/removed command never registers dead.
+# ---------------------------------------------------------------------------
+BOT_COMMANDS: list[tuple[str, str]] = [
+    ("start", "bot start karo 👋"),
+    ("help", "saare commands dekho 📜"),
+    ("play", "gaana bajao 🎵"),
+    ("skip", "agla gaana bajao ⏭️"),
+    ("stop", "music band karo ⏹️"),
+    ("pause", "gaana roko ⏸️"),
+    ("resume", "gaana phir chalao ▶️"),
+    ("queue", "music queue dekho 🎶"),
+    ("playlist", "apni playlist dekho 🎧"),
+    ("autoplay", "autoplay on/off karo 🔁"),
+    ("duel", "coins duel karo ⚔️"),
+    ("slot", "slot machine khelo 🎰"),
+    ("topweek", "hafte ke top chatters dekho 🏆"),
+    ("story", "kahani chain shuru karo 📖"),
+    ("mathquiz", "math quiz khelo, +100 coins 🧮"),
+    ("mode", "bot ka style badlo 🎭"),
+    ("roleplay", "roleplay shuru karo 💕"),
+    ("love", "love % nikalo 💘"),
+    ("couple", "aaj ka couple dekho 💑"),
+    ("hug", "hug karo 🤗"),
+    ("kiss", "kiss karo 😘"),
+    ("slap", "slap karo 👋"),
+    ("streak", "apni streak dekho 🔥"),
+    ("crush", "apna crush batao 🤫"),
+    ("crushhint", "crush ka hint pao 💌"),
+    ("dailymsg", "roz ka DM on/off karo ✉️"),
+    ("autoengage", "auto message on/off karo 📣"),
+    ("export", "data backup lo (owner) 💾"),
+    ("import", "backup wapas lao (owner) 📥"),
+    ("setwelcome", "welcome msg set karo 👋"),
+    ("setgoodbye", "goodbye msg set karo 👋"),
+    ("addword", "banned word add karo 🚫"),
+    ("delword", "banned word hatao"),
+    ("words", "banned words dekho 📋"),
+    ("daily", "roz ka reward lo 🎁"),
+    ("leaderboard", "top players dekho 🏆"),
+    ("shop", "coins shop dekho 🛍️"),
+    ("give", "coins do 💸"),
+    ("warn", "user ko warn karo ⚠️"),
+    ("mute", "user ko mute karo 🔇"),
+    ("unmute", "user ka mute hatao 🔊"),
+    ("ban", "user ko ban karo 🚫"),
+    ("unban", "user ka ban hatao"),
+    ("del", "message delete karo 🗑️"),
+    ("pin", "message pin karo 📌"),
+    ("purge", "messages saaf karo 🧹"),
+    ("report", "message report karo 🚩"),
+    ("atag", "sabko tag karo 📣"),
+    ("utag", "members ko tag karo 👥"),
+    ("staff", "group staff dekho 👮"),
+    ("zombies", "deleted accounts dekho 🧟"),
+    ("ginfo", "group ki info dekho ℹ️"),
+    ("link", "group ka link banao 🔗"),
+    ("secretmsg", "secret message bhejo 🤫"),
+    ("info", "user ki info dekho 🆔"),
+    ("profile", "apna profile dekho 👤"),
+    ("rules", "group rules dekho 📜"),
+    ("notes", "saved notes dekho 📝"),
+    ("chess", "chess khelo ♟️"),
+    ("games", "saare games dekho 🎮"),
+    ("wordguess", "word guess khelo 🔤"),
+    ("wordchain", "word chain khelo ⛓️"),
+    ("rank", "apni rank aur level dekho ⭐"),
+    ("jumble", "jumble word khelo 🔀"),
+    ("rps", "rock paper scissors ✊"),
+    ("uno", "uno khelo 🃏"),
+    ("mafia", "mafia game khelo 🎭"),
+    ("calc", "calculate karo 🧮"),
+    ("xoxo", "tic tac toe khelo ❌⭕"),
+    ("bingo", "bingo khelo 🎱"),
+    ("cricket", "cricket game khelo 🏏"),
+    ("mines", "mines game khelo 💣"),
+    ("roulette", "roulette khelo 🎡"),
+    ("board", "chess board dekho ♟️"),
+    ("move", "chess me chaal chalo ♞"),
+    ("join", "game join karo 🎮"),
+    ("end", "game khatam karo 🏁"),
+    ("resign", "chess se haar mano 🏳️"),
+    ("bal", "coins balance dekho 💰"),
+    ("send", "coins bhejo 💸"),
+    ("rob", "coins chori karo 🥷"),
+    ("deposit", "coins jama karo 🏦"),
+    ("withdraw", "coins nikaalo 💵"),
+    ("redeem", "reward redeem karo 🎟️"),
+    ("vault", "apna vault dekho 🔐"),
+    ("gems", "gems dekho 💎"),
+    ("bet", "bet lagao 🎲"),
+    ("mystats", "apni stats dekho 📊"),
+    ("id", "apni id dekho 🆔"),
+    ("ping", "bot zinda hai? 📡"),
+    ("alive", "bot alive check karo ✅"),
+    ("note", "note save karo 📝"),
+    ("cancel", "broadcast cancel karo ❌"),
+    ("math", "math sawal khelo ➗"),
+    ("kick", "user ko kick karo 👢"),
+    ("warns", "warns dekho ⚠️"),
+    ("unwarn", "warn hatao ↩️"),
+    ("tmute", "time mute karo ⏰"),
+    ("tban", "time ban karo ⏰"),
+    ("promote", "admin banao 👑"),
+]
+BOT_COMMANDS_MAX = 100  # Telegram setMyCommands limit
+
+
+def _collect_bot_commands() -> list[tuple[str, str]]:
+    """Menu commands: BOT_COMMANDS filtered to what the dispatcher actually
+    routes, capped at Telegram's 100-command limit. A curated command that
+    no longer exists is skipped (logged), never registered dead."""
+    have: set[str] = set()
+    for handlers in app.dispatcher.groups.values():
+        for h in handlers:
+            cmds = getattr(getattr(h, "filters", None), "commands", None)
+            if cmds:
+                have.update(cmds)
+    missing = [c for c, _ in BOT_COMMANDS if c not in have]
+    if missing:
+        print(f"[chulbuli] menu: not in dispatcher, skipped: {missing}")
+    return [(c, d) for c, d in BOT_COMMANDS if c in have][:BOT_COMMANDS_MAX]
+
+
+async def _register_bot_commands() -> None:
+    """Register the /-menu with Telegram once, after startup (v2.6.43).
+    Never breaks the bot: any failure (offline, rate-limit) is logged
+    and ignored — the menu simply stays empty until the next restart."""
+    try:
+        # Pyrogram registers handlers on the client's event loop, so yield
+        # once first — the dispatcher must be fully populated before the
+        # menu is collected from it.
+        await asyncio.sleep(0.05)
+        commands = [BotCommand(cmd, desc) for cmd, desc in _collect_bot_commands()]
+        await app.set_bot_commands(commands)
+        print(f"[chulbuli] menu commands registered: {len(commands)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] set_bot_commands failed (menu stays empty): {exc!r}")
+
+
 def _schedule_background_tasks() -> None:
     """Start the proactive-engagement + math-poster loops once, on first update
     (app.run() has no startup hook — same pattern as _music_schedule_startup)."""
@@ -7367,6 +7580,7 @@ def _schedule_background_tasks() -> None:
     loop.create_task(_math_poster_loop())
     loop.create_task(_scheduled_broadcast_loop())  # v2.6.39: scheduled broadcasts
     loop.create_task(_autoengage_loop())  # v2.6.41: daily peak-hour openers
+    loop.create_task(_register_bot_commands())  # v2.6.43: Telegram "/" menu
     _chess_restore()  # v2.6.2: live chess matches survive a restart
 
 
@@ -10115,6 +10329,33 @@ RP_SCENARIOS = {
     },
 }
 
+def roleplay_system_prompt(scenario: str, turns: int) -> str:
+    """Dedicated system prompt for an active /roleplay session (v2.6.43).
+
+    Roleplay turns used to run on the generic persona prompt, so the scene
+    never felt like a scene — this prompt is scenario-aware and replaces
+    the generic prompt entirely while a session is active. Flirty/sweet is
+    the cap: never explicit, never sexual.
+    """
+    sc = RP_SCENARIOS.get(scenario) or {}
+    label = sc.get("label", scenario) or scenario
+    turn_no = max(1, min(int(turns or 1), RP_MAX_TURNS))
+    return (
+        "ROLEPLAY — tum abhi ek roleplay scene me ho, ek real ladki ki tarah "
+        f"usi scene me baat karo. Scene: {label}. Ye turn {turn_no}/6 hai — "
+        "poora roleplay 6 turns ka hai, aakhri turn pe pyaar se wrap up karna. "
+        "Tum Chulbuli ho — sweet desi girl, lowercase casual Hinglish, ladki-bhasha "
+        "('btati hun', 'karungi', 'ja rahi hun'). User jo bole ya kare, usi scene "
+        "me jawab do — scene se bahar mat jao, scene ko aage badhao, uske sawaal "
+        "ka jawab usi scene me do. Har jawab sirf 1-2 short lines, zyada se zyada "
+        "25-30 words. Flirty aur sweet raho, thoda tease bhi kar sakti ho — par "
+        "KABHI explicit ya sexual mat bano: koi sexual content nahi, koi adult "
+        "scene nahi. Agar user explicit baat kare, to us taraf mat jao — pyaar se "
+        "topic badlo aur scene me wapas aao. Kabhi mat bolo tum AI ya bot ho — "
+        "tum Chulbuli ho, ek real ladki. Emoji kabhi kabhi, ek se zyada nahi."
+    )
+
+
 AUTOENGAGE_FUN = [
     "aaj ka sawal: chai ya coffee? ☕ sach sach batao",
     "sabse funny movie kaunsi hai? batao batao, mujhe bhi dekhni hai 😄",
@@ -10532,8 +10773,26 @@ async def handle_roleplay_message(message: Message) -> bool:
         _ROLEPLAY.pop(message.chat.id, None)
         await safe_reply(message, sc["end"])
         return True
-    line = sc["lines"][(st["turns"] - 1) % len(sc["lines"])]
-    await safe_reply(message, line)
+    # v2.6.43: roleplay uses its OWN system prompt (scenario-aware), not the
+    # generic persona prompt — the generic prompt is why roleplay felt dead.
+    # AI first; the canned line is only the fallback when AI is off/fails
+    # (a refused reply falls through to None via the quality gate, never
+    # reaches the chat). The exchange is recorded so the scene has memory.
+    is_group = message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+    reply = await ai_chat_reply(
+        text, user_name=display_name(message.from_user),
+        chat_id=message.chat.id, user_id=message.from_user.id,
+        chat_type="group" if is_group else "private",
+        chat_title=getattr(message.chat, "title", None),
+        system_override=roleplay_system_prompt(st["scenario"], st["turns"]))
+    if not reply:
+        reply = sc["lines"][(st["turns"] - 1) % len(sc["lines"])]
+    try:
+        record_exchange(message.chat.id, message.from_user.id,
+                        display_name(message.from_user), text, reply)
+    except Exception:  # noqa: BLE001 - history must never break a reply
+        pass
+    await safe_reply(message, reply)
     return True
 
 
