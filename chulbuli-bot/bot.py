@@ -50,7 +50,9 @@ from types import SimpleNamespace
 
 from pyrogram import Client, StopPropagation, filters, raw, utils
 from pyrogram.enums import ChatAction, ChatMemberStatus, ChatMembersFilter, ChatType
-from pyrogram.errors import FloodWait, UserAlreadyParticipant
+from pyrogram.errors import (ChatAdminRequired, ChatWriteForbidden,
+                            FloodWait, PeerIdInvalid, UserAlreadyParticipant,
+                            UserBlocked, UserDeactivated)
 from pyrogram.types import (
     ChatPermissions,
     ChatPrivileges,
@@ -213,7 +215,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.37"
+VERSION = "2.6.38"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -676,7 +678,7 @@ def grid_text(grid: list[list[str]]) -> str:
 # ---------------------------------------------------------------------------
 GAMES: dict[int, dict] = {}          # chat_id -> {kind: ..., ...}
 TAG_JOBS: dict[int, dict] = {}       # chat_id -> {"active": bool}
-OWNER_PENDING: dict[int, str] = {}   # owner uid -> "broadcast" | "ban" | "unban" | "prompt" | "give"
+OWNER_PENDING: dict[int, str] = {}   # owner uid -> "broadcast" | "bc_preview" | "ban" | "unban" | "prompt" | "give"
 MAFIA: dict[int, dict] = {}
 
 POWERS = {
@@ -3019,6 +3021,11 @@ async def cricket_callbacks(client: Client, query):
 async def cmd_cancel(client: Client, message: Message):
     user = track_user(message)
     if user is None or is_banned(message.from_user.id):
+        return
+    if message.from_user.id == OWNER_ID and _BC_JOB.get("active"):
+        # v2.6.38: a running broadcast stops after the current batch.
+        _BC_JOB["active"] = False
+        await safe_reply(message, "Broadcast rok di — current batch ke baad ruk jayega 🙂")
         return
     state = game_state(message.chat.id)
     if state:
@@ -11405,25 +11412,122 @@ def _fj_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-async def do_broadcast(text: str) -> tuple[int, int, int, int]:
+# ---------------------------------------------------------------------------
+# Broadcast (v2.6.38) — the old version sent to everyone at 0.05s gaps with
+# no FloodWait handling, no retry, no dead-user cleanup, no progress and no
+# cancel, so big broadcasts mostly died halfway. Now: small batches with a
+# pause (same idea as /utag's _tag_send_batch), short FloodWait -> wait +
+# retry once, long/repeated FloodWait -> skip honestly, dead ids removed
+# from DATA and saved, progress every ~50 sends, /cancel or the Cancel
+# button stops after the current batch. Preview + confirm happens in the
+# owner panel (own:bc_send / own:bc_cancel) — nothing sends unconfirmed.
+# ---------------------------------------------------------------------------
+_BC_BATCH = 20           # targets per batch, then _BC_BATCH_PAUSE
+_BC_BATCH_PAUSE = 1.0    # seconds between batches
+_BC_PROGRESS_EVERY = 50  # sends between progress edits
+_BC_JOB: dict = {"active": False}  # running broadcast; /cancel + Cancel button stop it
+_BC_DRAFT: dict[int, str] = {}     # owner uid -> announcement text awaiting confirm
+_BC_DEAD_USER = (UserBlocked, UserDeactivated, PeerIdInvalid)
+_BC_DEAD_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)
+
+
+async def _bc_send_once(chat_id: int, text: str, dead_types: tuple) -> str:
+    """One broadcast send with a single retry on a short FloodWait.
+    Returns "ok" | "dead" (id must be removed from DATA) | "fail" | "flood"."""
+    for attempt in (0, 1):
+        try:
+            await app.send_message(chat_id, text)
+            return "ok"
+        except FloodWait as e:
+            secs = getattr(e, "value", 0) or 0
+            if secs > 60 or attempt == 1:
+                print(f"[chulbuli] broadcast flood-blocked ({secs}s) for {chat_id} — skipping")
+                return "flood"
+            await asyncio.sleep(secs)
+        except dead_types:
+            return "dead"
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] broadcast send to {chat_id} failed: {exc!r}")
+            return "fail"
+    return "fail"
+
+
+async def _bc_progress(status_msg, counts: dict, sent: int, final: bool = False) -> None:
+    """Edit the owner's broadcast status message with counts so far."""
+    if counts.get("cancelled"):
+        head = "📢 Broadcast rok diya — partial counts:"
+    elif final:
+        head = "📢 Broadcast ho gaya!"
+    else:
+        head = "📢 Broadcast chal raha hai…"
+    text = (f"{head}\n"
+            f"👥 Users: {counts['u_ok']} ok, {counts['u_fail']} fail, "
+            f"{counts['u_removed']} hataye gaye\n"
+            f"👥 Groups: {counts['g_ok']} ok, {counts['g_fail']} fail, "
+            f"{counts['g_removed']} hataye gaye")
+    try:
+        await status_msg.edit_text(text)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def do_broadcast(text: str, status_msg=None) -> dict:
     """Send announcement to all known users (DM) + all known groups.
-    Returns (users_ok, users_fail, groups_ok, groups_fail)."""
-    u_ok = u_fail = g_ok = g_fail = 0
-    for uid in list(DATA["users"].keys()):
-        try:
-            await app.send_message(int(uid), f"📢 **Chulbuli Announcement**\n\n{text}")
-            u_ok += 1
-        except Exception:  # noqa: BLE001
-            u_fail += 1
-        await asyncio.sleep(0.05)
-    for cid in list(DATA["chats"].keys()):
-        try:
-            await app.send_message(int(cid), f"📢 **Chulbuli Announcement**\n\n{text}")
-            g_ok += 1
-        except Exception:  # noqa: BLE001
-            g_fail += 1
-        await asyncio.sleep(0.05)
-    return u_ok, u_fail, g_ok, g_fail
+    Returns counts: u_ok/u_fail/u_removed, g_ok/g_fail/g_removed, cancelled."""
+    counts = {"u_ok": 0, "u_fail": 0, "u_removed": 0,
+              "g_ok": 0, "g_fail": 0, "g_removed": 0, "cancelled": False}
+    msg = f"📢 **Chulbuli Announcement**\n\n{text}"
+    _BC_JOB["active"] = True
+    sent = 0
+    try:
+        for kind, ids, dead in (("user", list(DATA["users"].keys()), _BC_DEAD_USER),
+                                ("group", list(DATA["chats"].keys()), _BC_DEAD_GROUP)):
+            for i in range(0, len(ids), _BC_BATCH):
+                if not _BC_JOB.get("active"):
+                    counts["cancelled"] = True
+                    break
+                for raw_id in ids[i:i + _BC_BATCH]:
+                    if not _BC_JOB.get("active"):
+                        counts["cancelled"] = True
+                        break
+                    try:
+                        cid = int(raw_id)
+                    except (TypeError, ValueError):
+                        counts["u_fail" if kind == "user" else "g_fail"] += 1
+                        continue
+                    result = await _bc_send_once(cid, msg, dead)
+                    if kind == "user":
+                        if result == "ok":
+                            counts["u_ok"] += 1
+                        elif result == "dead":
+                            counts["u_removed"] += 1
+                            DATA["users"].pop(str(raw_id), None)
+                        else:
+                            counts["u_fail"] += 1
+                    else:
+                        if result == "ok":
+                            counts["g_ok"] += 1
+                        elif result == "dead":
+                            counts["g_removed"] += 1
+                            DATA["chats"].pop(str(raw_id), None)
+                        else:
+                            counts["g_fail"] += 1
+                    sent += 1
+                    if status_msg is not None and sent % _BC_PROGRESS_EVERY == 0:
+                        await _bc_progress(status_msg, counts, sent)
+                if counts["cancelled"]:
+                    break
+                if i + _BC_BATCH < len(ids):
+                    await asyncio.sleep(_BC_BATCH_PAUSE)
+            if counts["cancelled"]:
+                break
+    finally:
+        _BC_JOB["active"] = False
+        if counts["u_removed"] or counts["g_removed"]:
+            save_data()
+    if status_msg is not None:
+        await _bc_progress(status_msg, counts, sent, final=True)
+    return counts
 
 
 def _owner_provider_models() -> list:
@@ -11628,6 +11732,36 @@ async def owner_callbacks(client: Client, query):
                 "📢 **Broadcast** — announcement ka text bhejo.\nYe sab users (DM) aur sab groups me jayega.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
+        elif action == "bc_send":
+            # Preview confirmed — run the broadcast with a live status message.
+            text = _BC_DRAFT.pop(OWNER_ID, None)
+            OWNER_PENDING.pop(OWNER_ID, None)
+            if not text:
+                await query.answer("Preview expire ho gaya — dobara bhejo 🙂", show_alert=True)
+                return
+            status = await app.send_message(
+                OWNER_ID, "📢 Broadcast bhej rahi hun…",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🛑 Cancel", callback_data="own:bc_stop")]]))
+            await query.message.edit_text(
+                "📢 Broadcast shuru — progress upar wale message me aayega 🙂",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
+            await query.answer()
+            await do_broadcast(text, status_msg=status)
+        elif action == "bc_cancel":
+            _BC_DRAFT.pop(OWNER_ID, None)
+            OWNER_PENDING.pop(OWNER_ID, None)
+            await query.message.edit_text(
+                "📢 Broadcast cancel kar diya 🙂",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
+        elif action == "bc_stop":
+            if _BC_JOB.get("active"):
+                _BC_JOB["active"] = False
+                await query.answer("Broadcast rok di — current batch ke baad ruk jayega 🙂")
+            else:
+                await query.answer("Koi broadcast nahi chal raha 🙂")
         elif action == "model":
             await query.message.edit_text(_owner_model_text(),
                                           reply_markup=_owner_model_keyboard())
@@ -11779,6 +11913,7 @@ async def handle_owner_pending(message: Message) -> bool:
     text = (message.text or "").strip()
     if text.startswith("/cancel"):
         OWNER_PENDING.pop(OWNER_ID, None)
+        _BC_DRAFT.pop(OWNER_ID, None)
         await safe_reply(message, "Cancel kar diya 🙂")
         return True
     if text.startswith("/"):
@@ -11862,10 +11997,18 @@ async def handle_owner_pending(message: Message) -> bool:
         await safe_reply(message, f"💰 {u.get('name') or uid} ko {fmt_coins(amount)} de diye! Ab balance: {fmt_coins(new_bal)} 🙂")
         return True
     if pending == "broadcast":
-        OWNER_PENDING.pop(OWNER_ID, None)
-        await safe_reply(message, "📢 Broadcast bhej rahi hun…")
-        u_ok, u_fail, g_ok, g_fail = await do_broadcast(text)
-        await safe_reply(message, f"📢 Broadcast ho gaya!\n👥 Users: {u_ok} ok, {u_fail} fail\n👥 Groups: {g_ok} ok, {g_fail} fail")
+        # v2.6.38: text milte hi bhejo mat — pehle preview + confirm. The
+        # announcement goes out only when the owner taps ✅ Bhejo.
+        _BC_DRAFT[OWNER_ID] = text
+        OWNER_PENDING[OWNER_ID] = "bc_preview"
+        await safe_reply(
+            message,
+            f"📢 **Broadcast Preview**\n\n📢 **Chulbuli Announcement**\n\n{text}\n\n"
+            f"👥 {len(DATA['users'])} users + 👥 {len(DATA['chats'])} groups ko jayega.\nBhejun?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ Bhejo", callback_data="own:bc_send"),
+                 InlineKeyboardButton("❌ Cancel", callback_data="own:bc_cancel")],
+            ]))
         return True
     if pending in ("ban", "unban"):
         OWNER_PENDING.pop(OWNER_ID, None)

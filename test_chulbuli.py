@@ -7165,6 +7165,131 @@ async def main():
     FakeApp.get_chat_member = _real_get_member_ab
     B.is_chat_admin = _real_is_admin_ab
 
+    # ---- v2.6.38: broadcast rewrite — batches + FloodWait retry, dead-id
+    # cleanup, counts, progress, cancel, preview/confirm. ----
+    _bc_users = dict(B.DATA["users"])
+    _bc_chats = dict(B.DATA["chats"])
+    _orig_send_bc = FakeApp.send_message
+    try:
+        # (a) FloodWait then success on retry
+        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "B"}}
+        B.DATA["chats"] = {"-1001": {"title": "G1"}}
+        _fw_seen = []
+
+        async def _send_bc_fw(self, chat_id, text, **kwargs):
+            _fw_seen.append(chat_id)
+            if chat_id == 111 and _fw_seen.count(111) == 1:
+                raise FloodWait(1)
+            return await _orig_send_bc(self, chat_id, text, **kwargs)
+
+        FakeApp.send_message = _send_bc_fw
+        _bc_counts = await B.do_broadcast("test hello")
+        check("bc2638 floodwait retry then ok",
+              _bc_counts["u_ok"] == 2 and _bc_counts["g_ok"] == 1
+              and _bc_counts["u_fail"] == 0 and _bc_counts["g_fail"] == 0,
+              str(_bc_counts))
+        check("bc2638 floodwait target got 2 attempts",
+              _fw_seen.count(111) == 2, str(_fw_seen))
+        FakeApp.send_message = _orig_send_bc
+
+        # (b) blocked user + write-forbidden group are removed from DATA
+        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "Blocked"}, "333": {"name": "C"}}
+        B.DATA["chats"] = {"-1001": {"title": "G1"}, "-1002": {"title": "Dead"}}
+
+        async def _send_bc_dead(self, chat_id, text, **kwargs):
+            if chat_id == 222:
+                raise B.UserBlocked("user blocked the bot")
+            if chat_id == -1002:
+                raise B.ChatWriteForbidden("no write access")
+            return await _orig_send_bc(self, chat_id, text, **kwargs)
+
+        FakeApp.send_message = _send_bc_dead
+        _bc_counts = await B.do_broadcast("test hello")
+        check("bc2638 blocked user removed",
+              "222" not in B.DATA["users"] and "111" in B.DATA["users"]
+              and "333" in B.DATA["users"], str(list(B.DATA["users"])))
+        check("bc2638 dead group removed",
+              "-1002" not in B.DATA["chats"] and "-1001" in B.DATA["chats"],
+              str(list(B.DATA["chats"])))
+        check("bc2638 removed counts",
+              _bc_counts["u_removed"] == 1 and _bc_counts["g_removed"] == 1
+              and _bc_counts["u_ok"] == 2 and _bc_counts["g_ok"] == 1,
+              str(_bc_counts))
+        FakeApp.send_message = _orig_send_bc
+
+        # (c) ok/fail counts: one user raises a generic error, rest succeed
+        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "Boom"}, "333": {"name": "C"}}
+        B.DATA["chats"] = {"-1001": {"title": "G1"}}
+
+        async def _send_bc_fail(self, chat_id, text, **kwargs):
+            if chat_id == 222:
+                raise RuntimeError("boom")
+            return await _orig_send_bc(self, chat_id, text, **kwargs)
+
+        FakeApp.send_message = _send_bc_fail
+        _bc_counts = await B.do_broadcast("test hello")
+        check("bc2638 ok/fail counts",
+              _bc_counts["u_ok"] == 2 and _bc_counts["u_fail"] == 1
+              and _bc_counts["g_ok"] == 1 and _bc_counts["g_fail"] == 0
+              and _bc_counts["u_removed"] == 0 and _bc_counts["g_removed"] == 0,
+              str(_bc_counts))
+        FakeApp.send_message = _orig_send_bc
+
+        # progress: 55 targets -> status message edited at 50 sends + final
+        B.DATA["users"] = {str(1000 + i): {"name": f"U{i}"} for i in range(55)}
+        B.DATA["chats"] = {}
+        FakeMessage.edits.clear()
+        _status_bc = FakeMessage("start", uid=7966027018, chat_id=7966027018, ctype="private")
+        _bc_counts = await B.do_broadcast("test hello", status_msg=_status_bc)
+        check("bc2638 progress edits + final summary",
+              len(FakeMessage.edits) >= 2
+              and "Broadcast ho gaya!" in FakeMessage.edits[-1][1]
+              and "55 ok" in FakeMessage.edits[-1][1],
+              str([e[1][:60] for e in FakeMessage.edits]))
+        check("bc2638 progress 55 ok", _bc_counts["u_ok"] == 55, str(_bc_counts))
+
+        # cancel: job flag cleared mid-run stops after the current batch
+        B.DATA["users"] = {str(2000 + i): {"name": f"U{i}"} for i in range(45)}
+        B.DATA["chats"] = {}
+        _cancel_after = []
+
+        async def _send_bc_cancel(self, chat_id, text, **kwargs):
+            _cancel_after.append(chat_id)
+            if len(_cancel_after) == 25:
+                B._BC_JOB["active"] = False
+            return await _orig_send_bc(self, chat_id, text, **kwargs)
+
+        FakeApp.send_message = _send_bc_cancel
+        _bc_counts = await B.do_broadcast("test hello")
+        check("bc2638 cancel stops mid-run",
+              _bc_counts["cancelled"] is True and _bc_counts["u_ok"] < 45
+              and len(_cancel_after) <= 40, str(_bc_counts))
+        FakeApp.send_message = _orig_send_bc
+
+        # preview: owner text -> preview with counts + confirm buttons, nothing sent
+        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "B"}}
+        B.DATA["chats"] = {"-1001": {"title": "G1"}}
+        B.OWNER_PENDING[B.OWNER_ID] = "broadcast"
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        _owner_msg_bc = FakeMessage("hello sabko", uid=7966027018, name="Sanji",
+                                    chat_id=7966027018, ctype="private")
+        _consumed_bc = await B.handle_owner_pending(_owner_msg_bc)
+        _pv_bc = FakeMessage.outbox_full[-1] if FakeMessage.outbox_full else None
+        check("bc2638 preview shows counts + confirm buttons, nothing sent",
+              _consumed_bc is True
+              and B.OWNER_PENDING.get(B.OWNER_ID) == "bc_preview"
+              and B._BC_DRAFT.get(B.OWNER_ID) == "hello sabko"
+              and _pv_bc is not None and "2 users" in _pv_bc[1] and "1 groups" in _pv_bc[1]
+              and "own:bc_send" in _cbs_of(_pv_bc[2].get("reply_markup"))
+              and "own:bc_cancel" in _cbs_of(_pv_bc[2].get("reply_markup")),
+              str(_pv_bc[1][:120]) if _pv_bc else "no outbox")
+        B.OWNER_PENDING.pop(B.OWNER_ID, None)
+        B._BC_DRAFT.pop(B.OWNER_ID, None)
+    finally:
+        FakeApp.send_message = _orig_send_bc
+        B.DATA["users"] = _bc_users
+        B.DATA["chats"] = _bc_chats
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
