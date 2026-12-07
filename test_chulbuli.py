@@ -270,6 +270,30 @@ class FakeApp:
         m.id = FakeMessage._id
         return m
 
+    async def send_document(self, chat_id, document, **kwargs):
+        # v2.6.39: /export backup delivery (records the path sent).
+        FakeApp.calls.append(("send_document", chat_id, document, kwargs))
+        m = FakeMessage.__new__(FakeMessage)
+        FakeMessage._id += 1
+        m.id = FakeMessage._id
+        return m
+
+    async def send_photo(self, chat_id, photo, **kwargs):
+        # v2.6.39: photo broadcast (records file_id + caption).
+        FakeApp.calls.append(("send_photo", chat_id, photo, kwargs))
+        m = FakeMessage.__new__(FakeMessage)
+        FakeMessage._id += 1
+        m.id = FakeMessage._id
+        return m
+
+    async def send_video(self, chat_id, video, **kwargs):
+        # v2.6.39: video broadcast (records file_id + caption).
+        FakeApp.calls.append(("send_video", chat_id, video, kwargs))
+        m = FakeMessage.__new__(FakeMessage)
+        FakeMessage._id += 1
+        m.id = FakeMessage._id
+        return m
+
     async def send_chat_action(self, chat_id, action):
         FakeApp.calls.append(("chat_action", chat_id, str(action)))
         return True
@@ -7290,6 +7314,381 @@ async def main():
         FakeApp.send_message = _orig_send_bc
         B.DATA["users"] = _bc_users
         B.DATA["chats"] = _bc_chats
+
+    # ---- v2.6.39: dispatch routing for the new commands ----
+    for _cmd2639, _h2639 in {"export": "cmd_export", "setwelcome": "cmd_setwelcome",
+                            "delwelcome": "cmd_delwelcome", "setgoodbye": "cmd_setgoodbye",
+                            "delgoodbye": "cmd_delgoodbye", "addword": "cmd_addword",
+                            "delword": "cmd_delword", "words": "cmd_words"}.items():
+        check(f"dispatch v2639 /{_cmd2639} -> {_h2639}",
+              DISPATCH_MAP.get(_cmd2639) == _h2639, f"got {DISPATCH_MAP.get(_cmd2639)}")
+
+    # ---- v2.6.39 export backup (per export-backup-v2639-plan.md) ----
+    _exp_users = B.DATA["users"]
+    _exp_chats = B.DATA["chats"]
+    try:
+        B.DATA["users"] = {"111": {"name": "A", "coins": 100, "bank": 50},
+                           "222": {"name": "B", "coins": 0, "bank": 0}}
+        B.DATA["chats"] = {"-1001": {"title": "G1"}}
+        _exp = B._do_export()
+        _exp_date = datetime.now().strftime("%Y-%m-%d")
+        check("export filename dated + version",
+              _exp["name"] == f"chulbuli-backup-{_exp_date}-v2.6.39.json",
+              _exp["name"])
+        check("export caption counts + key warning",
+              "Users: 2" in _exp["caption"] and "Groups: 1" in _exp["caption"]
+              and "Total coins: $150" in _exp["caption"]
+              and "forward mat karna" in _exp["caption"]
+              and "API keys" in _exp["caption"], _exp["caption"])
+        # save-before-send: mutate DATA, export, the file on disk has the new user
+        B.DATA["users"]["333"] = {"name": "ExportTest", "coins": 0, "bank": 0}
+        FakeApp.calls.clear()
+        FakeMessage.outbox.clear()
+        await B.cmd_export(client, FakeMessage("/export", uid=7966027018, name="Sanji",
+                                               chat_id=7966027018, ctype="private"))
+        _docs = [c for c in FakeApp.calls if c[0] == "send_document"]
+        _doc_ok = False
+        if _docs:
+            with open(_docs[0][2], "r", encoding="utf-8") as _f:
+                _doc_ok = "ExportTest" in _f.read()
+        check("export owner: save-before-send, document has new user",
+              len(_docs) == 1 and _docs[0][1] == 7966027018 and _doc_ok,
+              str([(c[0], c[1]) for c in FakeApp.calls]))
+        # non-owner refused, no document sent
+        FakeApp.calls.clear()
+        FakeMessage.outbox.clear()
+        await B.cmd_export(client, FakeMessage("/export", uid=111, name="Tester",
+                                               chat_id=111, ctype="private"))
+        check("export non-owner refused, no document sent",
+              not [c for c in FakeApp.calls if c[0] == "send_document"]
+              and any("sirf owner" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        # owner panel has the export + cleanup buttons
+        check("owner panel has export + cleanup buttons",
+              "own:export" in _cbs_of(B.owner_keyboard())
+              and "own:cleanup" in _cbs_of(B.owner_keyboard()),
+              str(_cbs_of(B.owner_keyboard())))
+    finally:
+        B.DATA["users"] = _exp_users
+        B.DATA["chats"] = _exp_chats
+        B.save_data()
+
+    # ---- v2.6.39 dead-user cleanup ----
+    _cl_users = B.DATA["users"]
+    _cl_chats = B.DATA["chats"]
+    try:
+        B.DATA["users"] = {"111": {"name": "Alive"}, "222": {"name": "Dead"},
+                           "333": {"name": "Mystery"}}
+        B.DATA["chats"] = {"-1001": {"title": "AliveG"}, "-1002": {"title": "DeadG"}}
+        FakeApp.get_chat_fail = {222: B.UserBlocked("blocked"),
+                                 -1002: B.PeerIdInvalid("gone"),
+                                 333: RuntimeError("weird")}
+        _cl = await B._cleanup_dead_ids()
+        check("cleanup removes only dead ids, keeps alive + unknown",
+              "222" not in B.DATA["users"] and "-1002" not in B.DATA["chats"]
+              and "111" in B.DATA["users"] and "-1001" in B.DATA["chats"]
+              and "333" in B.DATA["users"]
+              and _cl["u_removed"] == 1 and _cl["g_removed"] == 1
+              and _cl["kept_unknown"] == 1, str(_cl))
+    finally:
+        FakeApp.get_chat_fail = {}
+        B.DATA["users"] = _cl_users
+        B.DATA["chats"] = _cl_chats
+        B.save_data()
+
+    # ---- v2.6.39 broadcast 2.0: targets, media, scheduling, preview ----
+    _b2_users = B.DATA["users"]
+    _b2_chats = B.DATA["chats"]
+    _b2_recent = B.DATA["recent"]
+    try:
+        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "B"}}
+        B.DATA["chats"] = {"-1001": {"title": "G1"}}
+        FakeMessage.outbox.clear()
+        await B.do_broadcast("hi sabko", targets="users")
+        _got = {c for c, _ in FakeMessage.outbox}
+        check("broadcast targets=users: only DMs", _got == {111, 222}, str(_got))
+        FakeMessage.outbox.clear()
+        await B.do_broadcast("hi sabko", targets="groups")
+        _got = {c for c, _ in FakeMessage.outbox}
+        check("broadcast targets=groups: only groups", _got == {-1001}, str(_got))
+        # active users only: 111 was recent in the last 7 days, 222 was not
+        _now = int(time.time())
+        B.DATA["recent"] = {"-1001": [{"u": 111, "n": "A", "t": "hi", "ts": _now, "m": 1, "bot": False},
+                                      {"u": 222, "n": "B", "t": "old", "ts": _now - 10 * 86400, "m": 2, "bot": False}]}
+        FakeMessage.outbox.clear()
+        await B.do_broadcast("hi sabko", targets="active")
+        _got = {c for c, _ in FakeMessage.outbox}
+        check("broadcast targets=active: only recent users", _got == {111}, str(_got))
+        # media: photo with caption goes via send_photo
+        FakeApp.calls.clear()
+        await B.do_broadcast("media cap", kind="photo", file_id="PHOTO1")
+        _photos = [c for c in FakeApp.calls if c[0] == "send_photo"]
+        check("broadcast media photo: send_photo with announcement caption",
+              len(_photos) == 3 and all(p[2] == "PHOTO1" for p in _photos)
+              and all("media cap" in (p[3].get("caption") or "") for p in _photos)
+              and all("Chulbuli Announcement" in (p[3].get("caption") or "") for p in _photos),
+              str(_photos))
+        FakeApp.calls.clear()
+        await B.do_broadcast("vid cap", kind="video", file_id="VID1")
+        _vids = [c for c in FakeApp.calls if c[0] == "send_video"]
+        check("broadcast media video: send_video", len(_vids) == 3, str(len(_vids)))
+        # scheduling: parse + tick
+        _t30 = B._parse_schedule_time("30")
+        check("schedule parse minutes",
+              _t30 is not None and abs(_t30 - (int(time.time()) + 1800)) < 10,
+              str(_t30))
+        check("schedule parse rejects junk",
+              B._parse_schedule_time("abc") is None
+              and B._parse_schedule_time("25:99") is None
+              and B._parse_schedule_time("") is None, "")
+        _t_hhmm = B._parse_schedule_time("18:30")
+        check("schedule parse HH:MM is within next 24h",
+              _t_hhmm is not None and int(time.time()) < _t_hhmm <= int(time.time()) + 86400,
+              str(_t_hhmm))
+        B.DATA["scheduled_broadcasts"] = [{"text": "sched!", "kind": "text", "file_id": None,
+                                           "targets": "users", "run_at": _now - 10, "created": _now}]
+        FakeMessage.outbox.clear()
+        await B._scheduled_broadcast_tick()
+        check("scheduled tick sends due item + empties list",
+              B.DATA["scheduled_broadcasts"] == []
+              and any("sched!" in t for _, t in FakeMessage.outbox)
+              and {c for c, _ in FakeMessage.outbox} == {111, 222},
+              str(FakeMessage.outbox))
+        # preview: target + schedule buttons present, nothing sent
+        B.OWNER_PENDING[B.OWNER_ID] = "broadcast"
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        _pv2 = FakeMessage("hello sabko", uid=7966027018, name="Sanji",
+                           chat_id=7966027018, ctype="private")
+        _consumed2 = await B.handle_owner_pending(_pv2)
+        _pv2m = FakeMessage.outbox_full[-1] if FakeMessage.outbox_full else None
+        _cbs2 = _cbs_of(_pv2m[2].get("reply_markup")) if _pv2m else []
+        check("broadcast 2.0 preview has target + schedule buttons",
+              _consumed2 is True and "own:bc_send_users" in _cbs2
+              and "own:bc_send_groups" in _cbs2 and "own:bc_send_active" in _cbs2
+              and "own:bc_sched" in _cbs2 and "own:bc_send" in _cbs2
+              and "own:bc_cancel" in _cbs2, str(_cbs2))
+        B.OWNER_PENDING.pop(B.OWNER_ID, None)
+        B._BC_DRAFT.pop(B.OWNER_ID, None)
+        B._BC_MEDIA_DRAFT.pop(B.OWNER_ID, None)
+        # media preview: owner photo in DM while broadcast pending
+        B.OWNER_PENDING[B.OWNER_ID] = "broadcast"
+        _mp = FakeMessage("", uid=7966027018, name="Sanji", chat_id=7966027018, ctype="private")
+        class _Photo2639:
+            file_id = "PHOTO9"
+        _mp.photo = _Photo2639()
+        _mp.video = None
+        _mp.caption = "media cap"
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        await B.private_media_handler(client, _mp)
+        check("media broadcast: owner photo -> preview with photo kind",
+              B.OWNER_PENDING.get(B.OWNER_ID) == "bc_preview"
+              and B._BC_MEDIA_DRAFT.get(B.OWNER_ID, {}).get("file_id") == "PHOTO9"
+              and B._BC_MEDIA_DRAFT.get(B.OWNER_ID, {}).get("kind") == "photo"
+              and B._BC_DRAFT.get(B.OWNER_ID) == "media cap"
+              and bool(FakeMessage.outbox_full)
+              and "Photo" in FakeMessage.outbox_full[-1][1], "")
+        B.OWNER_PENDING.pop(B.OWNER_ID, None)
+        B._BC_DRAFT.pop(B.OWNER_ID, None)
+        B._BC_MEDIA_DRAFT.pop(B.OWNER_ID, None)
+        # schedule flow: preview -> schedule -> time text -> item stored
+        B._BC_DRAFT[B.OWNER_ID] = "later hi"
+        B.OWNER_PENDING[B.OWNER_ID] = "bc_schedule"
+        FakeMessage.outbox.clear()
+        _sch = FakeMessage("45", uid=7966027018, name="Sanji", chat_id=7966027018, ctype="private")
+        _consumed3 = await B.handle_owner_pending(_sch)
+        _sched = B.DATA["scheduled_broadcasts"]
+        check("schedule flow stores item for later",
+              _consumed3 is True and len(_sched) == 1
+              and _sched[0]["text"] == "later hi" and _sched[0]["targets"] == "all"
+              and _sched[0]["run_at"] > int(time.time())
+              and B.OWNER_PENDING.get(B.OWNER_ID) is None
+              and any("schedule ho gaya" in t for _, t in FakeMessage.outbox),
+              str(_sched))
+    finally:
+        B.DATA["users"] = _b2_users
+        B.DATA["chats"] = _b2_chats
+        B.DATA["recent"] = _b2_recent
+        B.DATA["scheduled_broadcasts"] = []
+        B.OWNER_PENDING.pop(B.OWNER_ID, None)
+        B._BC_DRAFT.pop(B.OWNER_ID, None)
+        B._BC_MEDIA_DRAFT.pop(B.OWNER_ID, None)
+        B.save_data()
+
+    # ---- v2.6.39 welcome + goodbye ----
+    _wl_chat = -100700
+    try:
+        FakeMessage.outbox.clear()
+        _wm = FakeMessage("", uid=999, name="X", chat_id=_wl_chat)
+        _wm.new_chat_members = [FakeUser(555, "Ravi")]
+        await B.welcome_new(client, _wm)
+        check("welcome default text on join",
+              any("Ravi" in t and "welcome" in t.lower() for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        B._chat_data(_wl_chat)["welcome"] = "Namaste {name}, {group} me swagat hai!"
+        FakeMessage.outbox.clear()
+        _wm2 = FakeMessage("", uid=999, name="X", chat_id=_wl_chat)
+        _wm2.new_chat_members = [FakeUser(555, "Ravi")]
+        await B.welcome_new(client, _wm2)
+        check("welcome custom text fills {name} {group}",
+              any("Namaste Ravi" in t and "Test Group me swagat hai" in t
+                  for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        _lm = FakeMessage("", uid=999, name="X", chat_id=_wl_chat)
+        _lm.left_chat_member = FakeUser(555, "Ravi")
+        await B.goodbye_member(client, _lm)
+        check("goodbye silent when not set", FakeMessage.outbox == [], str(FakeMessage.outbox))
+        B._chat_data(_wl_chat)["goodbye"] = "Bye {name}, {group} tumhe yaad karega!"
+        FakeMessage.outbox.clear()
+        await B.goodbye_member(client, _lm)
+        check("goodbye custom text on leave",
+              any("Bye Ravi" in t and "Test Group tumhe yaad karega" in t
+                  for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        _bm = FakeMessage("", uid=999, name="X", chat_id=_wl_chat)
+        _bot = FakeUser(777, "SomeBot")
+        _bot.is_bot = True
+        _bm.new_chat_members = [_bot]
+        await B.welcome_new(client, _bm)
+        check("welcome skips bots", FakeMessage.outbox == [], str(FakeMessage.outbox))
+    finally:
+        B._chat_data(_wl_chat)["welcome"] = ""
+        B._chat_data(_wl_chat)["goodbye"] = ""
+
+    # ---- v2.6.39 welcome/goodbye setter commands ----
+    _wc = -100701
+    try:
+        FakeMessage.outbox.clear()
+        await B.cmd_setwelcome(client, FakeMessage("/setwelcome Hello {name}!", uid=7966027018,
+                                                   name="Sanji", chat_id=_wc))
+        check("setwelcome stores text (owner)",
+              B._chat_data(_wc).get("welcome") == "Hello {name}!",
+              str(B._chat_data(_wc).get("welcome")))
+        await B.cmd_setgoodbye(client, FakeMessage("/setgoodbye Bye {name}", uid=7966027018,
+                                                   name="Sanji", chat_id=_wc))
+        check("setgoodbye stores text (owner)",
+              B._chat_data(_wc).get("goodbye") == "Bye {name}", "")
+        await B.cmd_delwelcome(client, FakeMessage("/delwelcome", uid=7966027018,
+                                                   name="Sanji", chat_id=_wc))
+        check("delwelcome clears text",
+              B._chat_data(_wc).get("welcome") == "", "")
+        await B.cmd_delgoodbye(client, FakeMessage("/delgoodbye", uid=7966027018,
+                                                   name="Sanji", chat_id=_wc))
+        check("delgoodbye clears text",
+              B._chat_data(_wc).get("goodbye") == "", "")
+        _orig_is_admin2639 = B.is_chat_admin
+        async def _not_admin2639(client2, chat_id, uid):
+            return False
+        B.is_chat_admin = _not_admin2639
+        try:
+            FakeMessage.outbox.clear()
+            await B.cmd_setwelcome(client, FakeMessage("/setwelcome hacked", uid=333,
+                                                       name="Ravi", chat_id=_wc))
+            check("setwelcome non-admin refused",
+                  B._chat_data(_wc).get("welcome") == ""
+                  and any("Sirf admins" in t for _, t in FakeMessage.outbox),
+                  str(FakeMessage.outbox))
+        finally:
+            B.is_chat_admin = _orig_is_admin2639
+    finally:
+        B._chat_data(_wc)["welcome"] = ""
+        B._chat_data(_wc)["goodbye"] = ""
+
+    # ---- v2.6.39 word filter ----
+    _wf = -100702
+    try:
+        await B.cmd_addword(client, FakeMessage("/addword bakwas", uid=7966027018,
+                                                name="Sanji", chat_id=_wf))
+        check("addword stores lowercase word",
+              B._chat_data(_wf).get("wordfilter") == ["bakwas"], "")
+        FakeMessage.outbox.clear()
+        await B.cmd_addword(client, FakeMessage("/addword BAKWAS", uid=7966027018,
+                                                name="Sanji", chat_id=_wf))
+        check("addword duplicate refused",
+              B._chat_data(_wf).get("wordfilter") == ["bakwas"]
+              and any("pehle se ban" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_words(client, FakeMessage("/words", uid=7966027018, name="Sanji", chat_id=_wf))
+        check("words lists banned words",
+              any("bakwas" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        _orig_is_admin2639b = B.is_chat_admin
+        async def _not_admin2639b(client2, chat_id, uid):
+            return False
+        B.is_chat_admin = _not_admin2639b
+        try:
+            _del2639 = []
+            async def _mark_deleted2639():
+                _del2639.append(1)
+                return True
+            _bad2639 = FakeMessage("ye bakwas hai", uid=333, name="Ravi", chat_id=_wf)
+            _bad2639.delete = _mark_deleted2639
+            FakeMessage.outbox.clear()
+            await B.group_text_handler(client, _bad2639)
+            check("word filter deletes banned-word message (non-admin)",
+                  _del2639 == [1], f"deleted={_del2639} outbox={FakeMessage.outbox}")
+            async def _is_admin2639b(client2, chat_id, uid):
+                return True
+            B.is_chat_admin = _is_admin2639b
+            _del2639b = []
+            async def _mark_deleted2639b():
+                _del2639b.append(1)
+                return True
+            _ok2639 = FakeMessage("ye bakwas hai", uid=222, name="Admin2", chat_id=_wf)
+            _ok2639.delete = _mark_deleted2639b
+            FakeMessage.outbox.clear()
+            await B.group_text_handler(client, _ok2639)
+            check("word filter exempts admins",
+                  _del2639b == [], f"deleted={_del2639b}")
+        finally:
+            B.is_chat_admin = _orig_is_admin2639b
+        await B.cmd_delword(client, FakeMessage("/delword bakwas", uid=7966027018,
+                                                name="Sanji", chat_id=_wf))
+        check("delword removes word",
+              B._chat_data(_wf).get("wordfilter") == [], "")
+    finally:
+        B._chat_data(_wf)["wordfilter"] = []
+
+    # ---- v2.6.39 global music toggle ----
+    _mus_toggles = dict(B.DATA.get("toggles", {}))
+    try:
+        B.DATA.setdefault("toggles", {})["music"] = False
+        FakeMessage.outbox.clear()
+        await B.cmd_music(client, FakeMessage("/queue", uid=111, name="Tester", chat_id=-100123))
+        check("music toggle OFF blocks /queue",
+              any("Music off hai" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_music(client, FakeMessage("/play kuch gaana", uid=111, name="Tester",
+                                              chat_id=-100123))
+        check("music toggle OFF blocks /play",
+              any("Music off hai" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        _mq = FakeCallbackQuery("mus:skip", uid=111,
+                                message=FakeMessage("", uid=111, chat_id=-100123))
+        await B.music_callbacks(client, _mq)
+        check("music toggle OFF blocks player buttons",
+              any("Music off hai" in (a[0] or "") for a in _mq.answers),
+              str(_mq.answers))
+        _tq = FakeCallbackQuery("own:toggles", uid=7966027018,
+                                message=FakeMessage("", uid=7966027018, chat_id=7966027018,
+                                                    ctype="private"))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _tq)
+        _tg_edits = [e for e in FakeMessage.edits if "Feature Toggles" in e[1]]
+        _tg_cbs = _cbs_of(_tg_edits[-1][2].get("reply_markup")) if _tg_edits else []
+        check("music toggle shows in toggles screen",
+              "own:tg_music" in _tg_cbs, str(_tg_cbs))
+        B.DATA["toggles"]["music"] = True
+        FakeMessage.outbox.clear()
+        await B.cmd_music(client, FakeMessage("/queue", uid=111, name="Tester", chat_id=-100123))
+        check("music toggle ON lets /queue through",
+              not any("Music off hai" in t for _, t in FakeMessage.outbox)
+              and any("Queue" in t or "queue" in t.lower() for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+    finally:
+        B.DATA["toggles"] = _mus_toggles
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

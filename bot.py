@@ -215,7 +215,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.38"
+VERSION = "2.6.39"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -281,7 +281,7 @@ DEFAULT_USER = {
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -298,6 +298,7 @@ def load_data() -> dict:
         data.setdefault("chats", {})
         data.setdefault("toggles", {"games": True, "economy": True, "chat": True})
         data["toggles"].setdefault("ai", True)
+        data["toggles"].setdefault("music", True)
         data.setdefault("banned_users", [])
         data.setdefault("sudos", [])
         data.setdefault("gift_codes", {})
@@ -309,6 +310,7 @@ def load_data() -> dict:
         data.setdefault("ai_system", "")
         data.setdefault("ai_provider", "openrouter")
         data.setdefault("ai_keys", {})
+        data.setdefault("scheduled_broadcasts", [])
         data.setdefault("chess_matches", {})
         data.setdefault("force_join", {"channel": 0, "username": "", "title": "", "invite": ""})
         return data
@@ -1019,6 +1021,10 @@ def economy_on() -> bool:
 
 def chat_on() -> bool:
     return bool(DATA.get("toggles", {}).get("chat", True))
+
+
+def music_on() -> bool:
+    return bool(DATA.get("toggles", {}).get("music", True))
 
 
 def is_banned(uid: int) -> bool:
@@ -5897,6 +5903,11 @@ async def cmd_music(client: Client, message: Message):
     # UNO owns /play while a UNO game is running (its /play handler fires too)
     if cmd == "play" and (game_state(message.chat.id) or {}).get("kind") == "uno":
         return
+    # v2.6.39: global music toggle — OFF ho to koi music command nahi chalti.
+    if cmd in ("play", "queue", "skip", "pause", "resume", "stop", "clear",
+               "playlist", "autoplay") and not music_on():
+        await safe_reply(message, "🎵 Music off hai — owner ne band kar rakha hai 🙂")
+        return
     _music_schedule_startup()
     _schedule_peer_cache_population()
     if cmd == "ping":
@@ -6046,6 +6057,13 @@ async def cmd_music(client: Client, message: Message):
 @app.on_callback_query(filters.regex(r"^mus:"))
 async def music_callbacks(client: Client, query):
     action = (query.data or "").split(":", 1)[1] if ":" in (query.data or "") else ""
+    # v2.6.39: global music toggle — player-card buttons bhi OFF me band.
+    if not music_on():
+        try:
+            await query.answer("🎵 Music off hai 🙂", show_alert=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return
     chat_id = query.message.chat.id if query.message else None
     if chat_id is None:
         return
@@ -6286,6 +6304,11 @@ def chat_reply_text(text: str, user_name: str = "", facts: list | None = None,
     return random.choice(CHAT_DEFAULT)
 
 
+def _welcome_format(text: str, name: str, group: str) -> str:
+    """Fill {name} / {group} placeholders in a custom welcome/goodbye."""
+    return (text or "").replace("{name}", name or "dost").replace("{group}", group or "group")
+
+
 @app.on_message(filters.new_chat_members)
 async def welcome_new(client: Client, message: Message):
     for member in message.new_chat_members:
@@ -6293,13 +6316,32 @@ async def welcome_new(client: Client, message: Message):
             continue
         # Antispam needs to know when each member joined
         _chat_data(message.chat.id).setdefault("joined_at", {})[str(member.id)] = int(time.time())
+        custom = _chat_data(message.chat.id).get("welcome") or ""
+        if custom:
+            text = _welcome_format(custom, display_name(member), message.chat.title or "")
+        else:
+            text = (f"hiee {display_name(member)} 🥂 welcome to {message.chat.title}! 🌟\n"
+                    f"rules padh lo, active raho, dost banao aur masti karo! main chulbuli hun — /help se sab seekho 💕")
         try:
-            await message.reply_text(
-                f"hiee {display_name(member)} 🥂 welcome to {message.chat.title}! 🌟\n"
-                f"rules padh lo, active raho, dost banao aur masti karo! main chulbuli hun — /help se sab seekho 💕"
-            )
+            await message.reply_text(text)
         except Exception:  # noqa: BLE001
             pass
+
+
+@app.on_message(filters.left_chat_member)
+async def goodbye_member(client: Client, message: Message):
+    """v2.6.39: custom goodbye — only when an admin set one (/setgoodbye)."""
+    member = message.left_chat_member
+    if member is None or member.is_bot:
+        return
+    custom = _chat_data(message.chat.id).get("goodbye") or ""
+    if not custom:
+        return
+    try:
+        await message.reply_text(
+            _welcome_format(custom, display_name(member), message.chat.title or ""))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ===========================================================================
@@ -7201,6 +7243,7 @@ def _schedule_background_tasks() -> None:
         return
     loop.create_task(_proactive_loop())
     loop.create_task(_math_poster_loop())
+    loop.create_task(_scheduled_broadcast_loop())  # v2.6.39: scheduled broadcasts
     _chess_restore()  # v2.6.2: live chess matches survive a restart
 
 
@@ -10096,6 +10139,9 @@ def _chat_data(chat_id: int) -> dict:
     chat.setdefault("joined_at", {})
     chat.setdefault("auth", [])
     chat.setdefault("force_join", False)
+    chat.setdefault("welcome", "")
+    chat.setdefault("goodbye", "")
+    chat.setdefault("wordfilter", [])
     return chat
 
 
@@ -10385,6 +10431,53 @@ async def cmd_sudolist(client: Client, message: Message):
     for uid in sudos:
         lines.append(f"• {DATA['users'].get(str(uid), {}).get('name') or uid} (`{uid}`)")
     await safe_reply(message, "\n".join(lines))
+
+
+def _do_export() -> dict:
+    """Build the data-backup description (v2.6.39, per export-backup plan).
+    save_data() runs FIRST so the file on disk is current. Returns
+    {"ok", "error", "file", "name", "caption"} — the caller sends the file
+    to the owner DM. The file CONTAINS real API keys (DATA['ai_keys']),
+    so the caption warns never to forward it."""
+    save_data()
+    size = 0
+    try:
+        size = os.path.getsize(DATA_FILE)
+    except OSError:
+        pass
+    if size > 45 * 1024 * 1024:
+        return {"ok": False,
+                "error": f"Backup file bahut bada hai ({size // (1024 * 1024)} MB) — Telegram se nahi bhej payungi 🙂",
+                "file": DATA_FILE, "name": "", "caption": ""}
+    users = len(DATA.get("users", {}))
+    groups = len(DATA.get("chats", {}))
+    total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
+    date = datetime.now().strftime("%Y-%m-%d")
+    name = f"chulbuli-backup-{date}-v{VERSION}.json"
+    caption = (f"💾 **Chulbuli Backup — {date}**\n\n"
+               f"👥 Users: {users}\n👥 Groups: {groups}\n"
+               f"💰 Total coins: {fmt_coins(total_coins)}\n"
+               f"🎮 Games played: {DATA['meta'].get('games_played', 0)}\n"
+               f"💕 Version: {VERSION}\n\n"
+               f"⚠️ Ye file kisi ko forward mat karna — isme API keys hain.")
+    return {"ok": True, "error": None, "file": DATA_FILE, "name": name, "caption": caption}
+
+
+@app.on_message(filters.command(["export"]))
+@guarded
+async def cmd_export(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or message.from_user.id != OWNER_ID:
+        await safe_reply(message, "Ye command sirf owner use kar sakta hai 🙂")
+        return
+    result = _do_export()
+    if not result["ok"]:
+        await safe_reply(message, result["error"])
+        return
+    if message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        await safe_reply(message, "💾 DM me backup bhej rahi hun 🙂")
+    await app.send_document(OWNER_ID, result["file"], file_name=result["name"],
+                            caption=result["caption"])
 
 
 @app.on_message(filters.command(["auth"]))
@@ -10801,6 +10894,125 @@ async def cmd_joining(client: Client, message: Message):
         await safe_reply(message,
                          "🔒 Force-join: channel set nahi hai ❌\n"
                          "Pehle Owner Panel → 🔒 Force Join se channel add karo, phir `/joining on` 🙂")
+
+
+async def _group_admin_gate(client: Client, message: Message, what: str) -> bool:
+    """Group-only + admin gate shared by the welcome/goodbye/word-filter
+    setters (v2.6.39). Replies honestly when the gate fails."""
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return False
+    if message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        await safe_reply(message, "Ye command group me chalti hai 🙂")
+        return False
+    if not await is_chat_admin(client, message.chat.id, message.from_user.id):
+        await safe_reply(message, f"Sirf admins {what} badal sakte hain 🙂")
+        return False
+    return True
+
+
+@app.on_message(filters.command(["setwelcome"]))
+@guarded
+async def cmd_setwelcome(client: Client, message: Message):
+    """v2.6.39: per-group custom welcome — /setwelcome <text> (admin only).
+    {name} = new member ka naam, {group} = group ka naam."""
+    if not await _group_admin_gate(client, message, "welcome"):
+        return
+    text = " ".join(message.command[1:]).strip()
+    if not text:
+        cur = _chat_data(message.chat.id).get("welcome") or ""
+        await safe_reply(message,
+                         f"Welcome message: {cur or 'set nahi hai 🙂'}\n"
+                         "Set karne ke liye: `/setwelcome <text>` — {{name}} aur {{group}} use kar sakte ho 🙂")
+        return
+    _chat_data(message.chat.id)["welcome"] = text
+    save_data()
+    await safe_reply(message, "✅ Welcome message set kar diya 🙂")
+
+
+@app.on_message(filters.command(["delwelcome"]))
+@guarded
+async def cmd_delwelcome(client: Client, message: Message):
+    if not await _group_admin_gate(client, message, "welcome"):
+        return
+    _chat_data(message.chat.id)["welcome"] = ""
+    save_data()
+    await safe_reply(message, "✅ Welcome message hata diya — ab default welcome aayega 🙂")
+
+
+@app.on_message(filters.command(["setgoodbye"]))
+@guarded
+async def cmd_setgoodbye(client: Client, message: Message):
+    """v2.6.39: per-group custom goodbye — /setgoodbye <text> (admin only).
+    {name} = jaane wale ka naam, {group} = group ka naam."""
+    if not await _group_admin_gate(client, message, "goodbye"):
+        return
+    text = " ".join(message.command[1:]).strip()
+    if not text:
+        cur = _chat_data(message.chat.id).get("goodbye") or ""
+        await safe_reply(message,
+                         f"Goodbye message: {cur or 'set nahi hai 🙂'}\n"
+                         "Set karne ke liye: `/setgoodbye <text>` — {{name}} aur {{group}} use kar sakte ho 🙂")
+        return
+    _chat_data(message.chat.id)["goodbye"] = text
+    save_data()
+    await safe_reply(message, "✅ Goodbye message set kar diya 🙂")
+
+
+@app.on_message(filters.command(["delgoodbye"]))
+@guarded
+async def cmd_delgoodbye(client: Client, message: Message):
+    if not await _group_admin_gate(client, message, "goodbye"):
+        return
+    _chat_data(message.chat.id)["goodbye"] = ""
+    save_data()
+    await safe_reply(message, "✅ Goodbye message hata diya 🙂")
+
+
+@app.on_message(filters.command(["addword"]))
+@guarded
+async def cmd_addword(client: Client, message: Message):
+    """v2.6.39: word filter — /addword <word> (admin only)."""
+    if not await _group_admin_gate(client, message, "word filter"):
+        return
+    word = (message.command[1].lower().strip() if len(message.command) > 1 else "")
+    if not word:
+        await safe_reply(message, "Kaunsa word ban karna hai? `/addword <word>` 🙂")
+        return
+    words = _chat_data(message.chat.id)["wordfilter"]
+    if word in words:
+        await safe_reply(message, f"`{word}` pehle se ban hai 🙂")
+        return
+    words.append(word)
+    save_data()
+    await safe_reply(message, f"✅ `{word}` ban kar diya — ab ye word aate hi message delete hoga 🙂")
+
+
+@app.on_message(filters.command(["delword"]))
+@guarded
+async def cmd_delword(client: Client, message: Message):
+    if not await _group_admin_gate(client, message, "word filter"):
+        return
+    word = (message.command[1].lower().strip() if len(message.command) > 1 else "")
+    words = _chat_data(message.chat.id)["wordfilter"]
+    if word and word in words:
+        words.remove(word)
+        save_data()
+        await safe_reply(message, f"✅ `{word}` unban kar diya 🙂")
+    else:
+        await safe_reply(message, "Wo word list me hai hi nahi 🙂")
+
+
+@app.on_message(filters.command(["words"]))
+@guarded
+async def cmd_words(client: Client, message: Message):
+    if not await _group_admin_gate(client, message, "word filter"):
+        return
+    words = _chat_data(message.chat.id).get("wordfilter", [])
+    if not words:
+        await safe_reply(message, "📝 Is group me koi banned word nahi hai 🙂\nAdd karne ke liye: `/addword <word>`")
+        return
+    await safe_reply(message, "📝 **Banned words:**\n" + "\n".join(f"• `{w}`" for w in words))
 
 
 @app.on_message(filters.command(["profanity"]))
@@ -11382,6 +11594,8 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("🔄 Status / Restart", callback_data="own:status")],
         [InlineKeyboardButton("🔒 Force Join", callback_data="own:fj"),
          InlineKeyboardButton("📋 Command errors", callback_data="own:cmderrors")],
+        [InlineKeyboardButton("💾 Backup", callback_data="own:export"),
+         InlineKeyboardButton("🧹 Dead users saaf karo", callback_data="own:cleanup")],
     ])
 
 
@@ -11427,16 +11641,25 @@ _BC_BATCH_PAUSE = 1.0    # seconds between batches
 _BC_PROGRESS_EVERY = 50  # sends between progress edits
 _BC_JOB: dict = {"active": False}  # running broadcast; /cancel + Cancel button stop it
 _BC_DRAFT: dict[int, str] = {}     # owner uid -> announcement text awaiting confirm
+_BC_MEDIA_DRAFT: dict[int, dict] = {}  # owner uid -> {"kind": photo|video, "file_id": str}
 _BC_DEAD_USER = (UserBlocked, UserDeactivated, PeerIdInvalid)
 _BC_DEAD_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)
+_BC_SCHED_CHECK = 60  # seconds between scheduled-broadcast due checks
 
 
-async def _bc_send_once(chat_id: int, text: str, dead_types: tuple) -> str:
+async def _bc_send_once(chat_id: int, text: str, dead_types: tuple,
+                        kind: str = "text", file_id: str | None = None) -> str:
     """One broadcast send with a single retry on a short FloodWait.
-    Returns "ok" | "dead" (id must be removed from DATA) | "fail" | "flood"."""
+    Returns "ok" | "dead" (id must be removed from DATA) | "fail" | "flood".
+    kind "photo"/"video" sends the media with the announcement as caption."""
     for attempt in (0, 1):
         try:
-            await app.send_message(chat_id, text)
+            if kind == "photo":
+                await app.send_photo(chat_id, file_id, caption=text)
+            elif kind == "video":
+                await app.send_video(chat_id, file_id, caption=text)
+            else:
+                await app.send_message(chat_id, text)
             return "ok"
         except FloodWait as e:
             secs = getattr(e, "value", 0) or 0
@@ -11471,17 +11694,31 @@ async def _bc_progress(status_msg, counts: dict, sent: int, final: bool = False)
         pass
 
 
-async def do_broadcast(text: str, status_msg=None) -> dict:
-    """Send announcement to all known users (DM) + all known groups.
-    Returns counts: u_ok/u_fail/u_removed, g_ok/g_fail/g_removed, cancelled."""
+async def do_broadcast(text: str, status_msg=None, targets: str = "all",
+                       kind: str = "text", file_id: str | None = None) -> dict:
+    """Send announcement to known users (DM) + known groups.
+    targets: "all" | "users" | "groups" | "active" (users who messaged in
+    the last 7 days, per DATA['recent']). kind/file_id send a photo/video
+    with the announcement as caption. Returns counts:
+    u_ok/u_fail/u_removed, g_ok/g_fail/g_removed, cancelled."""
     counts = {"u_ok": 0, "u_fail": 0, "u_removed": 0,
               "g_ok": 0, "g_fail": 0, "g_removed": 0, "cancelled": False}
     msg = f"📢 **Chulbuli Announcement**\n\n{text}"
     _BC_JOB["active"] = True
     sent = 0
+    # v2.6.39: target selection — "active" keeps only users the bot saw
+    # message in the last 7 days (DATA['recent'] per-group records).
+    user_ids = list(DATA["users"].keys())
+    if targets == "active":
+        active = _active_user_ids()
+        user_ids = [u for u in user_ids if str(u) in active]
+    kinds = []
+    if targets in ("all", "users", "active"):
+        kinds.append(("user", user_ids, _BC_DEAD_USER))
+    if targets in ("all", "groups"):
+        kinds.append(("group", list(DATA["chats"].keys()), _BC_DEAD_GROUP))
     try:
-        for kind, ids, dead in (("user", list(DATA["users"].keys()), _BC_DEAD_USER),
-                                ("group", list(DATA["chats"].keys()), _BC_DEAD_GROUP)):
+        for kind_name, ids, dead in kinds:
             for i in range(0, len(ids), _BC_BATCH):
                 if not _BC_JOB.get("active"):
                     counts["cancelled"] = True
@@ -11493,10 +11730,10 @@ async def do_broadcast(text: str, status_msg=None) -> dict:
                     try:
                         cid = int(raw_id)
                     except (TypeError, ValueError):
-                        counts["u_fail" if kind == "user" else "g_fail"] += 1
+                        counts["u_fail" if kind_name == "user" else "g_fail"] += 1
                         continue
-                    result = await _bc_send_once(cid, msg, dead)
-                    if kind == "user":
+                    result = await _bc_send_once(cid, msg, dead, kind=kind, file_id=file_id)
+                    if kind_name == "user":
                         if result == "ok":
                             counts["u_ok"] += 1
                         elif result == "dead":
@@ -11528,6 +11765,173 @@ async def do_broadcast(text: str, status_msg=None) -> dict:
     if status_msg is not None:
         await _bc_progress(status_msg, counts, sent, final=True)
     return counts
+
+
+def _active_user_ids(days: int = 7) -> set:
+    """Users who sent a message the bot saw in the last `days` days
+    (DATA['recent'] per-group records, bot's own messages excluded).
+    Used by Broadcast 2.0 'active users only' targeting."""
+    cutoff = int(time.time()) - days * 86400
+    active = set()
+    for rec in DATA.get("recent", {}).values():
+        for entry in rec:
+            if entry.get("bot"):
+                continue
+            if int(entry.get("ts", 0) or 0) >= cutoff:
+                active.add(str(entry.get("u")))
+    return active
+
+
+def _parse_schedule_time(raw: str):
+    """Parse the owner's schedule input. '45' -> 45 minutes from now;
+    'HH:MM' (24h) -> the next occurrence today, else tomorrow.
+    Returns epoch int, or None when unparseable."""
+    raw = (raw or "").strip()
+    if raw.isdigit():
+        mins = int(raw)
+        if 1 <= mins <= 60 * 24 * 7:
+            return int(time.time()) + mins * 60
+        return None
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", raw)
+    if not m:
+        return None
+    now = datetime.now()
+    run = now.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+    if run <= now:
+        run = run + timedelta(days=1)
+    return int(run.timestamp())
+
+
+async def _scheduled_broadcast_tick() -> None:
+    """Send any scheduled broadcasts whose time has come (v2.6.39)."""
+    sched = DATA.get("scheduled_broadcasts") or []
+    if not sched:
+        return
+    now = int(time.time())
+    due = [it for it in sched if int(it.get("run_at", 0)) <= now]
+    if not due:
+        return
+    DATA["scheduled_broadcasts"] = [it for it in sched if int(it.get("run_at", 0)) > now]
+    save_data()
+    for item in due:
+        try:
+            await do_broadcast(item.get("text", ""), targets=item.get("targets", "all"),
+                               kind=item.get("kind", "text"), file_id=item.get("file_id"))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] scheduled broadcast failed: {exc!r}")
+
+
+async def _scheduled_broadcast_loop() -> None:
+    """Background loop for scheduled broadcasts (v2.6.39). Never dies."""
+    while True:
+        try:
+            await asyncio.sleep(_BC_SCHED_CHECK)
+            await _scheduled_broadcast_tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] scheduled broadcast loop error: {exc!r}")
+
+
+async def _cleanup_dead_ids() -> dict:
+    """Probe every stored user/group with get_chat — NO message is sent.
+    Removes ids Telegram says are dead (same error classes as the broadcast
+    cleanup). Returns counts: u_checked/u_removed, g_checked/g_removed,
+    kept_unknown (probe failed for another reason — kept, not removed)."""
+    counts = {"u_checked": 0, "u_removed": 0, "g_checked": 0, "g_removed": 0,
+              "kept_unknown": 0}
+
+    async def _probe(cid: int, dead: tuple) -> str:
+        """'alive' | 'dead' | 'unknown' — never sends a message."""
+        for attempt in (0, 1):
+            try:
+                await app.get_chat(cid)
+                return "alive"
+            except FloodWait as e:
+                secs = getattr(e, "value", 0) or 0
+                if secs > 60 or attempt == 1:
+                    return "unknown"
+                await asyncio.sleep(secs)
+            except dead:
+                return "dead"
+            except Exception as exc:  # noqa: BLE001
+                print(f"[chulbuli] cleanup probe {cid} failed: {exc!r}")
+                return "unknown"
+        return "unknown"
+
+    for kind_name, ids, dead in (("user", list(DATA["users"].keys()), _BC_DEAD_USER),
+                                 ("group", list(DATA["chats"].keys()), _BC_DEAD_GROUP)):
+        for raw_id in ids:
+            try:
+                cid = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if kind_name == "user":
+                counts["u_checked"] += 1
+            else:
+                counts["g_checked"] += 1
+            result = await _probe(cid, dead)
+            if result == "dead":
+                if kind_name == "user":
+                    DATA["users"].pop(str(raw_id), None)
+                    counts["u_removed"] += 1
+                else:
+                    DATA["chats"].pop(str(raw_id), None)
+                    counts["g_removed"] += 1
+            elif result == "unknown":
+                counts["kept_unknown"] += 1
+            await asyncio.sleep(0.05)
+    if counts["u_removed"] or counts["g_removed"]:
+        save_data()
+    return counts
+
+
+def _bc_preview_keyboard() -> InlineKeyboardMarkup:
+    """Preview buttons (v2.6.39): send to all / one target set / schedule / cancel."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Bhejo (sabko)", callback_data="own:bc_send"),
+         InlineKeyboardButton("⏰ Schedule karo", callback_data="own:bc_sched")],
+        [InlineKeyboardButton("👥 Sirf DM", callback_data="own:bc_send_users"),
+         InlineKeyboardButton("👥 Sirf Groups", callback_data="own:bc_send_groups")],
+        [InlineKeyboardButton("⚡ Active users only", callback_data="own:bc_send_active")],
+        [InlineKeyboardButton("❌ Cancel", callback_data="own:bc_cancel")],
+    ])
+
+
+def _bc_preview_text() -> str:
+    """The preview body shared by the text + media draft paths."""
+    media = _BC_MEDIA_DRAFT.get(OWNER_ID) or {}
+    label = ""
+    if media.get("kind") == "photo":
+        label = " — Photo ke saath"
+    elif media.get("kind") == "video":
+        label = " — Video ke saath"
+    return (f"📢 **Broadcast Preview**{label}\n\n"
+            f"📢 **Chulbuli Announcement**\n\n{_BC_DRAFT.get(OWNER_ID, '')}\n\n"
+            f"👥 {len(DATA['users'])} users + 👥 {len(DATA['chats'])} groups ko jayega.\nBhejun?")
+
+
+async def _bc_start_send(query, targets: str) -> bool:
+    """Preview confirmed for one target set — start the broadcast.
+    Returns False when the preview expired."""
+    text = _BC_DRAFT.pop(OWNER_ID, None)
+    media = _BC_MEDIA_DRAFT.pop(OWNER_ID, None) or {}
+    OWNER_PENDING.pop(OWNER_ID, None)
+    if not text and not media.get("file_id"):
+        await query.answer("Preview expire ho gaya — dobara bhejo 🙂", show_alert=True)
+        return False
+    status = await app.send_message(
+        OWNER_ID, "📢 Broadcast bhej rahi hun…",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🛑 Cancel", callback_data="own:bc_stop")]]))
+    await query.message.edit_text(
+        "📢 Broadcast shuru — progress upar wale message me aayega 🙂",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+    )
+    await query.answer()
+    await do_broadcast(text or "", status_msg=status, targets=targets,
+                       kind=media.get("kind", "text"), file_id=media.get("file_id"))
+    return True
 
 
 def _owner_provider_models() -> list:
@@ -11708,6 +12112,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💰 Economy: {'ON ✅' if t.get('economy') else 'OFF ❌'}", callback_data="own:tg_economy")],
                 [InlineKeyboardButton(f"💬 Chat: {'ON ✅' if t.get('chat') else 'OFF ❌'}", callback_data="own:tg_chat")],
                 [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
+                [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
@@ -11723,6 +12128,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💰 Economy: {'ON ✅' if t.get('economy') else 'OFF ❌'}", callback_data="own:tg_economy")],
                 [InlineKeyboardButton(f"💬 Chat: {'ON ✅' if t.get('chat') else 'OFF ❌'}", callback_data="own:tg_chat")],
                 [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
+                [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
@@ -11734,23 +12140,27 @@ async def owner_callbacks(client: Client, query):
             )
         elif action == "bc_send":
             # Preview confirmed — run the broadcast with a live status message.
-            text = _BC_DRAFT.pop(OWNER_ID, None)
-            OWNER_PENDING.pop(OWNER_ID, None)
-            if not text:
+            await _bc_start_send(query, "all")
+        elif action == "bc_send_users":
+            await _bc_start_send(query, "users")
+        elif action == "bc_send_groups":
+            await _bc_start_send(query, "groups")
+        elif action == "bc_send_active":
+            await _bc_start_send(query, "active")
+        elif action == "bc_sched":
+            # v2.6.39: schedule this draft instead of sending it now.
+            if OWNER_ID not in _BC_DRAFT and OWNER_ID not in _BC_MEDIA_DRAFT:
                 await query.answer("Preview expire ho gaya — dobara bhejo 🙂", show_alert=True)
                 return
-            status = await app.send_message(
-                OWNER_ID, "📢 Broadcast bhej rahi hun…",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🛑 Cancel", callback_data="own:bc_stop")]]))
+            OWNER_PENDING[OWNER_ID] = "bc_schedule"
             await query.message.edit_text(
-                "📢 Broadcast shuru — progress upar wale message me aayega 🙂",
+                "⏰ **Broadcast schedule karo** — kab bhejna hai?\n"
+                "• Minute me: `30` (30 min baad)\n• Time: `18:30` (aaj 6:30 baje, nahi to kal)\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
-            await query.answer()
-            await do_broadcast(text, status_msg=status)
         elif action == "bc_cancel":
             _BC_DRAFT.pop(OWNER_ID, None)
+            _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
             OWNER_PENDING.pop(OWNER_ID, None)
             await query.message.edit_text(
                 "📢 Broadcast cancel kar diya 🙂",
@@ -11762,6 +12172,37 @@ async def owner_callbacks(client: Client, query):
                 await query.answer("Broadcast rok di — current batch ke baad ruk jayega 🙂")
             else:
                 await query.answer("Koi broadcast nahi chal raha 🙂")
+        elif action == "export":
+            # v2.6.39: data backup — same file /export sends, from the panel.
+            await query.answer()
+            result = _do_export()
+            if not result["ok"]:
+                await query.message.edit_text(
+                    result["error"],
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+                )
+                return
+            await app.send_document(OWNER_ID, result["file"], file_name=result["name"],
+                                    caption=result["caption"])
+            await query.message.edit_text(
+                "💾 Backup tumhari DM me bhej diya 🙂",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
+        elif action == "cleanup":
+            # v2.6.39: dead-user cleanup — probes only, nobody gets a message.
+            await query.message.edit_text(
+                "🧹 Dead users/groups check kar rahi hun — thoda time lagega 🙂",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
+            await query.answer()
+            counts = await _cleanup_dead_ids()
+            await query.message.edit_text(
+                f"🧹 **Cleanup ho gaya!**\n\n"
+                f"👥 Users: {counts['u_checked']} check kiye, {counts['u_removed']} hataye gaye\n"
+                f"👥 Groups: {counts['g_checked']} check kiye, {counts['g_removed']} hataye gaye\n"
+                f"❓ {counts['kept_unknown']} ko confirm nahi kar payi — wo reh gaye 🙂",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
         elif action == "model":
             await query.message.edit_text(_owner_model_text(),
                                           reply_markup=_owner_model_keyboard())
@@ -11914,6 +12355,7 @@ async def handle_owner_pending(message: Message) -> bool:
     if text.startswith("/cancel"):
         OWNER_PENDING.pop(OWNER_ID, None)
         _BC_DRAFT.pop(OWNER_ID, None)
+        _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
         await safe_reply(message, "Cancel kar diya 🙂")
         return True
     if text.startswith("/"):
@@ -11996,19 +12438,32 @@ async def handle_owner_pending(message: Message) -> bool:
         save_data()
         await safe_reply(message, f"💰 {u.get('name') or uid} ko {fmt_coins(amount)} de diye! Ab balance: {fmt_coins(new_bal)} 🙂")
         return True
+    if pending == "bc_schedule":
+        # v2.6.39: the preview draft becomes a scheduled broadcast.
+        run_at = _parse_schedule_time(text)
+        if run_at is None:
+            await safe_reply(message, "Time samajh nahi aaya 🙂 Minute me number bhejo (jaise `30`) ya time `18:30` jaise.\n/cancel se rok sakte ho.")
+            return True
+        media = _BC_MEDIA_DRAFT.pop(OWNER_ID, None) or {}
+        item = {"text": _BC_DRAFT.pop(OWNER_ID, ""),
+                "kind": media.get("kind", "text"), "file_id": media.get("file_id"),
+                "targets": "all", "run_at": run_at, "created": int(time.time())}
+        OWNER_PENDING.pop(OWNER_ID, None)
+        DATA.setdefault("scheduled_broadcasts", []).append(item)
+        save_data()
+        when = datetime.fromtimestamp(run_at).strftime("%d %b, %H:%M")
+        await safe_reply(message,
+                         f"⏰ Broadcast schedule ho gaya — {when} ko jayega 🙂\n"
+                         f"👥 {len(DATA['users'])} users + 👥 {len(DATA['chats'])} groups.")
+        return True
     if pending == "broadcast":
         # v2.6.38: text milte hi bhejo mat — pehle preview + confirm. The
         # announcement goes out only when the owner taps ✅ Bhejo.
+        # v2.6.39: a fresh text draft drops any stale media draft.
         _BC_DRAFT[OWNER_ID] = text
+        _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
         OWNER_PENDING[OWNER_ID] = "bc_preview"
-        await safe_reply(
-            message,
-            f"📢 **Broadcast Preview**\n\n📢 **Chulbuli Announcement**\n\n{text}\n\n"
-            f"👥 {len(DATA['users'])} users + 👥 {len(DATA['chats'])} groups ko jayega.\nBhejun?",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("✅ Bhejo", callback_data="own:bc_send"),
-                 InlineKeyboardButton("❌ Cancel", callback_data="own:bc_cancel")],
-            ]))
+        await safe_reply(message, _bc_preview_text(), reply_markup=_bc_preview_keyboard())
         return True
     if pending in ("ban", "unban"):
         OWNER_PENDING.pop(OWNER_ID, None)
@@ -12425,6 +12880,14 @@ async def group_text_handler(client: Client, message: Message):
             except Exception:  # noqa: BLE001
                 pass
             return
+        # Word filter (v2.6.39) — per-group banned words, admins + owner exempt
+        words = chat.get("wordfilter", [])
+        if words and not is_admin and any(w in low for w in words):
+            try:
+                await message.delete()
+            except Exception:  # noqa: BLE001
+                pass
+            return
         # Profanity filter (Protectron, list-based)
         if chat.get("profanity"):
             clean = re.sub(r"[^a-z ]", " ", low)
@@ -12543,6 +13006,29 @@ async def private_text_handler(client: Client, message: Message):
         print(f"[chulbuli] chat reply failed: {exc!r}")
         reply = random.choice(CHAT_DEFAULT)
     await send_chat_reply(client, message, reply or random.choice(CHAT_DEFAULT))
+
+
+@app.on_message(filters.private & (filters.photo | filters.video), group=1)
+async def private_media_handler(client: Client, message: Message):
+    """Owner's photo/video while a broadcast draft is open (v2.6.39 media
+    broadcast) — the photo/video becomes the announcement, its caption the
+    announcement text. Any other photo/video in DM is ignored."""
+    if message.from_user is None or message.from_user.id != OWNER_ID:
+        return
+    if OWNER_PENDING.get(OWNER_ID) != "broadcast":
+        return
+    photo = getattr(message, "photo", None)
+    video = getattr(message, "video", None)
+    if photo is not None:
+        kind, file_id = "photo", photo.file_id
+    elif video is not None:
+        kind, file_id = "video", video.file_id
+    else:
+        return
+    _BC_DRAFT[OWNER_ID] = (getattr(message, "caption", None) or "").strip()
+    _BC_MEDIA_DRAFT[OWNER_ID] = {"kind": kind, "file_id": file_id}
+    OWNER_PENDING[OWNER_ID] = "bc_preview"
+    await safe_reply(message, _bc_preview_text(), reply_markup=_bc_preview_keyboard())
 
 
 # ---------------------------------------------------------------------------
