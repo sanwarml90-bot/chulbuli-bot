@@ -215,7 +215,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.39"
+VERSION = "2.6.40"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -277,6 +277,7 @@ DEFAULT_USER = {
     "elo": 1200, "games_won": 0, "subway_best": 0, "banned": False, "first_seen": 0,
     "grid_points": 0, "wc_wins": 0, "last_free": 0,
     "miniapp_reward_day": "", "miniapp_rewarded_today": 0,
+    "dm": False,  # v2.6.40: True when the user ever DM'd the bot (stats split)
 }
 
 
@@ -1036,7 +1037,11 @@ def track_user(message: Message) -> dict | None:
     user = message.from_user
     if user is None or user.is_bot:
         return None
-    get_user(user.id, display_name(user))
+    rec = get_user(user.id, display_name(user))
+    # v2.6.40: how the user was first seen — DM chatters get "dm": True.
+    # Group-only chatters never get it, so stats can tell them apart.
+    if message.chat and message.chat.type == ChatType.PRIVATE:
+        rec["dm"] = True
     if message.chat and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         chat = DATA["chats"].setdefault(str(message.chat.id), {
             "title": message.chat.title or "group", "msgs": {}, "warns": {},
@@ -1056,6 +1061,50 @@ def track_user(message: Message) -> dict | None:
         save_data()
     return DATA["users"][str(user.id)]
 
+
+def _user_split_counts() -> tuple[int, int]:
+    """(DM users, group members) — v2.6.40 stats fix.
+
+    "Total users" used to be len(DATA["users"]), but track_user() registers
+    every user who ever chats in ANY group, so group-only chatters inflated
+    it. Now: a user counts as DM when they ever messaged the bot in a
+    private chat ("dm" flag, set in track_user); group membership comes
+    from per-chat msgs history. Old records without the flag are backfilled
+    from history: a DM chat id IS the user id, so a "history"/"recent" key
+    equal to the uid (or a recent entry under a positive chat id) means DM;
+    msgs in any group, or a recent entry under a negative chat id, means
+    group member. Users in neither bucket (e.g. only ever got coins via
+    /give) count in neither — they never talked to the bot."""
+    users = DATA.get("users", {})
+    dm: set[str] = set()
+    grp: set[str] = set()
+    for uid, u in users.items():
+        if u.get("dm"):
+            dm.add(uid)
+    for cid, c in DATA.get("chats", {}).items():
+        for uid in (c.get("msgs") or {}):
+            if uid in users:
+                grp.add(uid)
+    for store in (DATA.get("history", {}), DATA.get("recent", {})):
+        for cid in store:
+            try:
+                cid_int = int(cid)
+            except (TypeError, ValueError):
+                continue
+            if cid_int > 0 and str(cid) in users:
+                dm.add(str(cid))
+    for cid, msgs in (DATA.get("recent", {}) or {}).items():
+        try:
+            is_dm_chat = int(cid) > 0
+        except (TypeError, ValueError):
+            continue
+        for m in msgs or []:
+            uid = str(m.get("u"))
+            if uid in users:
+                (dm if is_dm_chat else grp).add(uid)
+    return len(dm), len(grp)
+
+
 # ---------------------------------------------------------------------------
 # /start /help — original Hinglish text
 # ---------------------------------------------------------------------------
@@ -1065,7 +1114,7 @@ START_TEXT = """hiee {name} 💕 main Chulbuli hun — games, masti aur economy,
 ⚔️ Actions: /rob /kill /protect /shield /revive
 ✨ Powers: /powers /act /mypowers
 🎵 Music: /play /queue /skip /pause /resume /stop /playlist /autoplay
-🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble
+🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble /duel /slot
 💬 Mujhse baat karo — main hamesha reply dungi!
 💞 Romance: /propose /marry /ship /divorce
 🛡️ Mods (admins): /warn /mute /ban /kick /pin /purge /del /tmute /tban /lock /unlock /slowmode /zombies /link /ginfo /utag /joining
@@ -1121,6 +1170,8 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 /bomb — pass the bomb, /pass
 /roulette <amount> <red/black/green/number>
 /bluff — bluff card game, /claim, /call
+/duel @user <amount> — duel challenge, jeetne wala poora pot le jata hai
+/slot <bet> — slot machine, 3 same = 10x, 💎💎💎 = 20x
 /subway — solo runner, /jump /slide /dodge, /subwaytop
 /scribble — draw & guess (3 rounds)
 /end — active game khatam karo
@@ -6326,6 +6377,16 @@ async def welcome_new(client: Client, message: Message):
             await message.reply_text(text)
         except Exception:  # noqa: BLE001
             pass
+        # v2.6.40: naye joiner ko DM bhi karo — "hello kese ho, <group> me
+        # aap bhi aa gye 🙂". Telegram rule: bot sirf un users ko DM kar
+        # sakta hai jinhone bot ko pehle start kiya ho — warna fail hota
+        # hai, to silently skip (koi error spam nahi, group me kuch nahi).
+        try:
+            await app.send_message(
+                member.id,
+                f"hello kese ho, {message.chat.title or 'group'} me aap bhi aa gye 🙂")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @app.on_message(filters.left_chat_member)
@@ -9629,6 +9690,214 @@ async def cmd_roulette(client: Client, message: Message):
 
 
 # ---------------------------------------------------------------------------
+# Duel + Slot (v2.6.40) — /duel @user <amount>, /slot <bet>
+# ---------------------------------------------------------------------------
+_DUELS: dict[int, dict] = {}   # challenged uid -> {challenger, amount, chat_id, expires}
+_DUEL_TTL = 120                # seconds for the challenged user to accept
+_BET_MIN = 100
+_BET_MAX = 100000
+_SLOT_LAST: dict[int, float] = {}  # uid -> last /slot time (5s cooldown)
+_SLOT_COOLDOWN = 5.0
+SLOT_SYMBOLS = ["🍒", "🍋", "⭐", "💎", "🔔", "🍇"]
+
+
+def _validate_bet(amount: int | None, user: dict) -> str | None:
+    """Bet limits shared by /duel and /slot — error text, or None when OK."""
+    if amount is None or amount <= 0:
+        return "Pehle sahi bet amount likho 🙂"
+    if amount < _BET_MIN:
+        return f"Bet kam se kam {fmt_coins(_BET_MIN)} ki honi chahiye 🙂"
+    if amount > _BET_MAX:
+        return f"Bet zyada se zyada {fmt_coins(_BET_MAX)} ki ho sakti hai 🙂"
+    if user.get("coins", 0) < amount:
+        return "Itne coins nahi hain 😅"
+    return None
+
+
+def slot_spin() -> tuple[str, str, str]:
+    return tuple(random.choice(SLOT_SYMBOLS) for _ in range(3))
+
+
+def slot_payout(reels: tuple[str, str, str], bet: int) -> int:
+    """3 same -> 10x (💎💎💎 -> 20x jackpot); 2 same -> bet wapas; else 0."""
+    if reels[0] == reels[1] == reels[2]:
+        return bet * 20 if reels[0] == "💎" else bet * 10
+    if reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2]:
+        return bet
+    return 0
+
+
+@app.on_message(filters.command(["duel"]))
+@guarded
+async def cmd_duel(client: Client, message: Message):
+    if not games_on():
+        await safe_reply(message, "Games abhi off hain 🙂")
+        return
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if message.chat.type == ChatType.PRIVATE:
+        await safe_reply(message, "Duel sirf group me hota hai 🙂")
+        return
+    if not economy_on():
+        await safe_reply(message, "Economy off hai 🙂")
+        return
+    parts = message.command or []
+    target = _target_user(message)
+    _not_found = False
+    if target is not None:
+        amount_text = parts[1] if len(parts) > 1 else ""
+    elif len(parts) >= 3:
+        raw = parts[1].lstrip("@")
+        try:
+            target = await client.get_users(int(raw) if raw.isdigit() else raw)
+        except Exception:  # noqa: BLE001
+            target = None
+            _not_found = True
+        amount_text = parts[2]
+    else:
+        target = None
+        amount_text = ""
+    if target is None:
+        if _not_found:
+            await safe_reply(message, "us naam ka user nahi mila 🙂 sahi username likho")
+        else:
+            await safe_reply(message, "/duel @username <amount> likho, ya kisi ke message par reply karke /duel <amount> likho 🙂")
+        return
+    if getattr(target, "is_bot", False):
+        await safe_reply(message, "Bot se duel nahi hota 😄")
+        return
+    if target.id == message.from_user.id:
+        await safe_reply(message, "Khud se duel? 😂 kisi aur ko challenge karo")
+        return
+    amount = parse_amount(amount_text, user)
+    err = _validate_bet(amount, user)
+    if err:
+        await safe_reply(message, err)
+        return
+    if target.id in _DUELS:
+        await safe_reply(message, f"{display_name(target)} ko pehle se ek duel challenge mila hua hai — pehle wo accept/reject kare 🙂")
+        return
+    _DUELS[target.id] = {"challenger": message.from_user.id, "amount": amount,
+                         "chat_id": message.chat.id, "expires": int(time.time()) + _DUEL_TTL}
+    await safe_reply(
+        message,
+        f"⚔️ **DUEL!** {display_name(message.from_user)} ne {display_name(target)} ko challenge kiya — {fmt_coins(amount)} coins ka!\n"
+        f"{display_name(target)}, accept karo ya decline — 2 minute me faisla karo 🙂",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Accept", callback_data=f"duel:accept:{message.from_user.id}"),
+             InlineKeyboardButton("❌ Decline", callback_data=f"duel:decline:{message.from_user.id}")],
+        ]),
+    )
+
+
+@app.on_callback_query(filters.regex(r"^duel:"))
+@guarded
+async def duel_callbacks(client: Client, query):
+    """Accept/decline a pending duel — only the challenged user may press."""
+    try:
+        _, verdict, challenger_id = query.data.split(":", 2)
+        challenger_id = int(challenger_id)
+    except (ValueError, AttributeError):
+        return
+    challenged_id = query.from_user.id if query.from_user else 0
+    duel = _DUELS.get(challenged_id)
+    if duel is None or duel.get("challenger") != challenger_id:
+        await query.answer("Koi duel challenge nahi hai 🙂", show_alert=True)
+        return
+    amount = int(duel.get("amount", 0))
+    if int(time.time()) > int(duel.get("expires", 0)):
+        _DUELS.pop(challenged_id, None)
+        await query.answer("Challenge expire ho gaya 🙂", show_alert=True)
+        try:
+            await query.message.edit_text("⏰ Duel challenge expire ho gaya — dobara challenge karo 🙂")
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    challenger = get_user(challenger_id)
+    challenged = get_user(challenged_id)
+    if verdict == "decline":
+        _DUELS.pop(challenged_id, None)
+        try:
+            await query.message.edit_text(
+                f"❌ {challenged.get('name') or challenged_id} ne duel decline kar diya — "
+                f"{challenger.get('name') or challenger_id} ka challenge khatam 🙂")
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    # accept: both must still afford it; the pot goes to a fair random winner
+    if challenger.get("coins", 0) < amount:
+        _DUELS.pop(challenged_id, None)
+        await query.answer("Challenger ke pass ab itne coins nahi hain 🙂", show_alert=True)
+        return
+    if challenged.get("coins", 0) < amount:
+        _DUELS.pop(challenged_id, None)
+        await query.answer("Tumhare pass itne coins nahi hain 🙂", show_alert=True)
+        return
+    _DUELS.pop(challenged_id, None)
+    add_coins(challenger, -amount)
+    add_coins(challenged, -amount)
+    winner_id = random.choice([challenger_id, challenged_id])
+    winner = get_user(winner_id)
+    add_coins(winner, amount * 2)
+    winner["games_won"] = winner.get("games_won", 0) + 1
+    save_data()
+    loser_name = (challenged.get("name") or challenged_id) if winner_id == challenger_id \
+        else (challenger.get("name") or challenger_id)
+    try:
+        await query.message.edit_text(
+            f"⚔️ **DUEL RESULT!** {challenger.get('name') or challenger_id} vs "
+            f"{challenged.get('name') or challenged_id} — {fmt_coins(amount)} vs {fmt_coins(amount)}\n"
+            f"🏆 **{winner.get('name') or winner_id} JEET GAYA!** +{fmt_coins(amount * 2)} coins 🎉\n"
+            f"{loser_name} haar gaya 😭")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@app.on_message(filters.command(["slot"]))
+@guarded
+async def cmd_slot(client: Client, message: Message):
+    if not games_on():
+        await safe_reply(message, "Games abhi off hain 🙂")
+        return
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if not economy_on():
+        await safe_reply(message, "Economy off hai 🙂")
+        return
+    parts = message.command or []
+    if len(parts) < 2:
+        await safe_reply(message, "/slot <bet> likho — jaise /slot 100 🙂")
+        return
+    now = time.time()
+    last = _SLOT_LAST.get(message.from_user.id, 0)
+    if now - last < _SLOT_COOLDOWN:
+        await safe_reply(message, "Arre thoda ruk ke khelo 🙂 5 second baad dobara try karo")
+        return
+    amount = parse_amount(parts[1], user)
+    err = _validate_bet(amount, user)
+    if err:
+        await safe_reply(message, err)
+        return
+    _SLOT_LAST[message.from_user.id] = now
+    add_coins(user, -amount)
+    reels = slot_spin()
+    payout = slot_payout(reels, amount)
+    if payout:
+        add_coins(user, payout)
+        user["games_won"] = user.get("games_won", 0) + 1
+    save_data()
+    board = " | ".join(reels)
+    if payout > amount:
+        await safe_reply(message, f"🎰 **[ {board} ]**\n🎉 **JACKPOT!** {fmt_coins(amount)} lagaye the — **+{fmt_coins(payout)}** mil gaye!")
+    elif payout == amount:
+        await safe_reply(message, f"🎰 **[ {board} ]**\n😌 2 same aaye — paise wapas! {fmt_coins(amount)} mil gaye.")
+    else:
+        await safe_reply(message, f"🎰 **[ {board} ]**\n😭 Haar gaye — {fmt_coins(amount)} gaye. Dobara try karo!")
+
+
+# ---------------------------------------------------------------------------
 # Bluff — one implementation (Baka). /bluff [amount], /join, /forcestart,
 # /bluff <rank> <count>, /call. Pehle haath khaali karne wala jeetega pot.
 # ---------------------------------------------------------------------------
@@ -10451,11 +10720,12 @@ def _do_export() -> dict:
                 "file": DATA_FILE, "name": "", "caption": ""}
     users = len(DATA.get("users", {}))
     groups = len(DATA.get("chats", {}))
+    dm_users, grp_members = _user_split_counts()
     total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
     date = datetime.now().strftime("%Y-%m-%d")
     name = f"chulbuli-backup-{date}-v{VERSION}.json"
     caption = (f"💾 **Chulbuli Backup — {date}**\n\n"
-               f"👥 Users: {users}\n👥 Groups: {groups}\n"
+               f"👥 Users: {users} ({dm_users} DM + {grp_members} group members)\n👥 Groups: {groups}\n"
                f"💰 Total coins: {fmt_coins(total_coins)}\n"
                f"🎮 Games played: {DATA['meta'].get('games_played', 0)}\n"
                f"💕 Version: {VERSION}\n\n"
@@ -10478,6 +10748,120 @@ async def cmd_export(client: Client, message: Message):
         await safe_reply(message, "💾 DM me backup bhej rahi hun 🙂")
     await app.send_document(OWNER_ID, result["file"], file_name=result["name"],
                             caption=result["caption"])
+
+
+# ---------------------------------------------------------------------------
+# /import — restore a backup file (v2.6.40, pairs with /export v2.6.39).
+# Owner-only. The owner replies to a .json backup document with /import:
+# validate -> preview + confirm button -> ONLY on confirm replace DATA.
+# The current data is saved first as a safety backup (file + memory), so a
+# wrong import can be undone. The file CONTAINS real API keys, so the
+# preview warns never to import a file from anyone else.
+# ---------------------------------------------------------------------------
+_IMPORT_PENDING: dict[int, dict] = {}   # owner uid -> validated backup dict
+_IMPORT_SAFETY: dict = {}              # in-memory copy of pre-import DATA
+_IMPORT_MAX_MB = 10
+
+
+def _validate_backup(obj) -> tuple[bool, str, dict]:
+    """Is this a real Chulbuli backup? Returns (ok, error, summary).
+    Summary: users / groups / total coins / version (when present)."""
+    if not isinstance(obj, dict):
+        return False, "Ye backup file nahi lagti — andar JSON object hona chahiye 🙂", {}
+    users = obj.get("users")
+    chats = obj.get("chats")
+    if not isinstance(users, dict) or not isinstance(chats, dict):
+        return False, "Ye Chulbuli backup nahi hai — 'users' aur 'chats' dono hone chahiye 🙂", {}
+    if any(not isinstance(v, dict) for v in users.values()):
+        return False, "Backup kharab hai — users ki entries galat hain 🙂", {}
+    if any(not isinstance(v, dict) for v in chats.values()):
+        return False, "Backup kharab hai — groups ki entries galat hain 🙂", {}
+    if "toggles" in obj and not isinstance(obj["toggles"], dict):
+        return False, "Backup kharab hai — toggles galat hain 🙂", {}
+    if "meta" in obj and not isinstance(obj["meta"], dict):
+        return False, "Backup kharab hai — meta galat hai 🙂", {}
+    total_coins = sum(int(u.get("coins", 0) or 0) + int(u.get("bank", 0) or 0)
+                      for u in users.values())
+    summary = {"users": len(users), "groups": len(chats),
+               "coins": total_coins,
+               "version": str(obj.get("meta", {}).get("version") or obj.get("version") or "?")}
+    return True, "", summary
+
+
+def _import_apply(obj: dict) -> dict:
+    """Replace DATA with a validated backup. Saves the current data first
+    (file + in-memory copy) and returns the safety info."""
+    global _IMPORT_SAFETY
+    _IMPORT_SAFETY = json.loads(json.dumps(DATA))
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    safety_file = f"{DATA_FILE}.pre-import-{stamp}.json"
+    try:
+        with open(safety_file, "w", encoding="utf-8") as fh:
+            json.dump(DATA, fh, ensure_ascii=False)
+    except OSError as exc:  # noqa: BLE001
+        print(f"[chulbuli] import safety backup failed: {exc!r}")
+        safety_file = ""
+    fresh = _blank_data()
+    fresh.update(obj)
+    fresh.setdefault("toggles", {"games": True, "economy": True, "chat": True})
+    fresh["toggles"].setdefault("ai", True)
+    fresh["toggles"].setdefault("music", True)
+    fresh.setdefault("ai_provider", "openrouter")
+    fresh.setdefault("ai_keys", {})
+    fresh.setdefault("scheduled_broadcasts", [])
+    fresh.setdefault("chess_matches", {})
+    fresh.setdefault("force_join", {"channel": 0, "username": "", "title": "", "invite": ""})
+    DATA.clear()
+    DATA.update(fresh)
+    save_data()
+    return {"safety_file": safety_file, "users": len(DATA["users"]), "groups": len(DATA["chats"])}
+
+
+@app.on_message(filters.command(["import"]))
+@guarded
+async def cmd_import(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or message.from_user.id != OWNER_ID:
+        await safe_reply(message, "Ye command sirf owner use kar sakta hai 🙂")
+        return
+    reply = message.reply_to_message
+    doc = getattr(reply, "document", None) if reply else None
+    if doc is None:
+        await safe_reply(message, "Backup file par reply karke /import likho 🙂 (/export wali .json file)")
+        return
+    name = getattr(doc, "file_name", "") or ""
+    if not name.lower().endswith(".json"):
+        await safe_reply(message, "Ye .json file nahi hai — /export wali backup file honi chahiye 🙂")
+        return
+    if (getattr(doc, "file_size", 0) or 0) > _IMPORT_MAX_MB * 1024 * 1024:
+        await safe_reply(message, f"File bahut badi hai ({_IMPORT_MAX_MB} MB se zyada) — import nahi kar sakti 🙂")
+        return
+    try:
+        path = await app.download_media(doc)
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        obj = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        await safe_reply(message, "File padh nahi payi — kharab ya galat file hai 🙂")
+        return
+    ok, error, summary = _validate_backup(obj)
+    if not ok:
+        await safe_reply(message, error)
+        return
+    _IMPORT_PENDING[OWNER_ID] = obj
+    await safe_reply(
+        message,
+        f"📥 **Backup mil gaya — import karun?**\n\n"
+        f"👥 Users: {summary['users']}\n👥 Groups: {summary['groups']}\n"
+        f"💰 Total coins: {fmt_coins(summary['coins'])}\n"
+        f"💕 Backup version: {summary['version']}\n\n"
+        f"⚠️ Confirm karte hi PURANA data replace ho jayega — pehle safety backup save kar lungi.\n"
+        f"⚠️ Ye file kisi aur ki ho to import mat karna — isme API keys hote hain.",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Haan, import karo", callback_data="own:imp_yes"),
+             InlineKeyboardButton("❌ Cancel", callback_data="own:imp_no")],
+        ]),
+    )
 
 
 @app.on_message(filters.command(["auth"]))
@@ -11533,7 +11917,7 @@ async def handle_plus_action(message: Message) -> bool:
 # gone from the code and from help; the button is the only way in.
 # ---------------------------------------------------------------------------
 def owner_panel_text() -> str:
-    users = len(DATA["users"])
+    dm_users, grp_members = _user_split_counts()
     groups = len(DATA["chats"])
     total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
     uptime = int(time.time() - START_TIME)
@@ -11545,7 +11929,7 @@ def owner_panel_text() -> str:
     provider = ai_provider()
     panel = (
         f"👑 **OWNER PANEL — Chulbuli**\n\n"
-        f"👥 Users: {users} | 👥 Groups: {groups}\n"
+        f"💬 DM Users: {dm_users} | 👥 Group Members: {grp_members} | 👥 Groups: {groups}\n"
         f"💰 Total coins: {fmt_coins(total_coins)}\n"
         f"⏱️ Uptime: {hrs}h {mins}m | v{VERSION}\n\n"
         f"🔌 Provider: {AI_PROVIDERS[provider]['label']}\n"
@@ -12052,13 +12436,13 @@ async def owner_callbacks(client: Client, query):
     action = query.data.split(":", 1)[1]
     try:
         if action == "stats":
-            users = len(DATA["users"])
+            dm_users, grp_members = _user_split_counts()
             groups = len(DATA["chats"])
             total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
             uptime = int(time.time() - START_TIME)
             hrs, rem = divmod(uptime, 3600)
             await query.message.edit_text(
-                f"📊 **Bot Stats**\n\n👥 Total users: {users}\n👥 Total groups: {groups}\n"
+                f"📊 **Bot Stats**\n\n💬 DM Users: {dm_users}\n👥 Group Members: {grp_members}\n👥 Total groups: {groups}\n"
                 f"💰 Total coins: {fmt_coins(total_coins)}\n🎮 Games played: {DATA['meta'].get('games_played', 0)}\n"
                 f"⏱️ Uptime: {hrs}h {rem // 60}m\n💕 Version: {VERSION}",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -12092,19 +12476,60 @@ async def owner_callbacks(client: Client, query):
                 "✅ Unban karne ke liye user ki ID bhejo.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
-        elif action == "groups":
-            chats = list(DATA["chats"].items())[:15]
-            if not chats:
+        elif action == "groups" or action.startswith("groups:"):
+            # v2.6.40: har group — title + member count + khulne wala button.
+            # Public group -> t.me/<username>; private -> bot admin ho to
+            # invite link, warna "private" (koi link nahi). 20 groups/page.
+            page = 0
+            if ":" in action:
+                try:
+                    page = int(action.split(":", 1)[1])
+                except ValueError:
+                    page = 0
+            items = sorted(DATA["chats"].items(),
+                           key=lambda kv: (kv[1].get("title") or "").lower())
+            _GRP_PAGE = 20
+            total_pages = max(1, (len(items) + _GRP_PAGE - 1) // _GRP_PAGE)
+            page = max(0, min(page, total_pages - 1))
+            chunk = items[page * _GRP_PAGE:(page + 1) * _GRP_PAGE]
+            if not chunk:
                 text = "👥 **Groups**\nAbhi bot kisi group me nahi hai."
+                kb = [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]
             else:
-                lines = ["👥 **Groups — bot kahan-kahan hai**\n"]
-                for cid, c in chats:
-                    lines.append(f"• {c.get('title') or cid} (`{cid}`)")
+                lines = [f"👥 **Groups — bot kahan-kahan hai** (page {page + 1}/{total_pages})\n"]
+                kb = []
+                for cid, c in chunk:
+                    title = c.get("title") or str(cid)
+                    try:
+                        count = await app.get_chat_members_count(int(cid))
+                    except Exception:  # noqa: BLE001
+                        count = None
+                    count_txt = f"{count} members" if count is not None else "?"
+                    url = None
+                    try:
+                        chat = await app.get_chat(int(cid))
+                        username = getattr(chat, "username", None)
+                        if username:
+                            url = f"https://t.me/{username}"
+                        else:
+                            try:
+                                url = await app.export_chat_invite_link(int(cid))
+                            except Exception:  # noqa: BLE001
+                                url = None
+                    except Exception:  # noqa: BLE001
+                        url = None
+                    lines.append(f"• {title} — {count_txt}" + ("" if url else " 🔒 private"))
+                    if url:
+                        kb.append([InlineKeyboardButton(f"➡️ {title[:16]}", url=url)])
+                nav = []
+                if page > 0:
+                    nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"own:groups:{page - 1}"))
+                if page + 1 < total_pages:
+                    nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"own:groups:{page + 1}"))
+                nav.append(InlineKeyboardButton("⬅️ Back", callback_data="own:back"))
+                kb.append(nav)
                 text = "\n".join(lines)
-            await query.message.edit_text(
-                text,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
-            )
+            await query.message.edit_text(text, reply_markup=InlineKeyboardMarkup(kb))
         elif action == "toggles":
             t = DATA.get("toggles", {})
             kb = InlineKeyboardMarkup([
@@ -12172,6 +12597,26 @@ async def owner_callbacks(client: Client, query):
                 await query.answer("Broadcast rok di — current batch ke baad ruk jayega 🙂")
             else:
                 await query.answer("Koi broadcast nahi chal raha 🙂")
+        elif action == "imp_yes":
+            # v2.6.40: import confirm — only now replace DATA (safety
+            # backup is saved inside _import_apply first).
+            obj = _IMPORT_PENDING.pop(OWNER_ID, None)
+            if obj is None:
+                await query.answer("Preview expire ho gaya — dobara /import karo 🙂", show_alert=True)
+                return
+            result = _import_apply(obj)
+            await query.message.edit_text(
+                f"📥 **Import ho gaya!** ✅\n\n👥 Users: {result['users']}\n👥 Groups: {result['groups']}\n"
+                f"💾 Purana data safety backup me save hai"
+                + (f" ({result['safety_file']})" if result["safety_file"] else " (memory me)"),
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
+        elif action == "imp_no":
+            _IMPORT_PENDING.pop(OWNER_ID, None)
+            await query.message.edit_text(
+                "📥 Import cancel kar diya 🙂 purana data waisa hi hai.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
         elif action == "export":
             # v2.6.39: data backup — same file /export sends, from the panel.
             await query.answer()
@@ -12287,11 +12732,12 @@ async def owner_callbacks(client: Client, query):
                                           reply_markup=_owner_music_keyboard())
         elif action == "status":
             import pyrogram as _pg
+            dm_users, grp_members = _user_split_counts()
             uptime = int(time.time() - START_TIME)
             hrs, rem = divmod(uptime, 3600)
             await query.message.edit_text(
                 f"🔄 **Status**\n\n💕 Chulbuli v{VERSION}\n📦 Pyrogram {_pg.__version__}\n"
-                f"⏱️ Uptime: {hrs}h {rem // 60}m\n👥 Users: {len(DATA['users'])} | Groups: {len(DATA['chats'])}\n"
+                f"⏱️ Uptime: {hrs}h {rem // 60}m\n💬 DM Users: {dm_users} | 👥 Group Members: {grp_members} | Groups: {len(DATA['chats'])}\n"
                 f"💾 Data file: {'OK' if os.path.exists(DATA_FILE) else 'fresh'}",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("🔄 Restart Bot", callback_data="own:restart")],

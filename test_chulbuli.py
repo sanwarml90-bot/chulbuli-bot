@@ -228,6 +228,10 @@ class FakeChatMember:
 class FakeApp:
     """Stand-in for the module-global Pyrogram client (DM sends in games)."""
     calls = []
+    send_message_fail_ids = set()  # v2.6.40: ids whose DM must fail (never started bot)
+    chat_username_by_id = {}  # v2.6.40: chat_id -> public username (groups list)
+    download_path = None  # v2.6.40: path FakeApp.download_media returns (/import)
+    invite_fail_ids = set()  # v2.6.40: ids where invite export must fail (private)
     me = FakeUser(8405203833, "Chulbuli")
     # The bot's own admin rights in the test group (real ChatPrivileges object,
     # like get_chat_member returns for an admin). Tests may narrow it.
@@ -255,6 +259,9 @@ class FakeApp:
             # Mirror the real server (v2.4.1): web_app buttons are rejected
             # over MTProto — sends carrying one must go via the Bot API.
             raise ButtonTypeInvalid("The type of one of the buttons you provided is invalid")
+        if chat_id in FakeApp.send_message_fail_ids:
+            # v2.6.40: this user never started the bot — DM fails silently.
+            raise B.PeerIdInvalid("user never started the bot")
         FakeMessage.outbox.append((chat_id, text))
         FakeMessage.outbox_full.append((chat_id, text, kwargs))
         m = FakeMessage.__new__(FakeMessage)
@@ -293,6 +300,10 @@ class FakeApp:
         FakeMessage._id += 1
         m.id = FakeMessage._id
         return m
+
+    async def download_media(self, message, **kwargs):
+        # v2.6.40: /import reads the replied backup file from this path.
+        return FakeApp.download_path
 
     async def send_chat_action(self, chat_id, action):
         FakeApp.calls.append(("chat_action", chat_id, str(action)))
@@ -386,6 +397,9 @@ class FakeApp:
         return True
 
     async def export_chat_invite_link(self, chat_id):
+        if chat_id in FakeApp.invite_fail_ids:
+            # v2.6.40: bot is not admin here — no invite link (private).
+            raise B.ChatAdminRequired("no invite right")
         return "https://t.me/+fakeinvite"
 
     get_chat_calls = []
@@ -403,7 +417,7 @@ class FakeApp:
             raise FakeApp.get_chat_fail[chat_id]
 
         class _C:
-            username = None
+            username = FakeApp.chat_username_by_id.get(chat_id)
             invite_link = None
         return _C()
 
@@ -7333,7 +7347,7 @@ async def main():
         _exp = B._do_export()
         _exp_date = datetime.now().strftime("%Y-%m-%d")
         check("export filename dated + version",
-              _exp["name"] == f"chulbuli-backup-{_exp_date}-v2.6.39.json",
+              _exp["name"] == f"chulbuli-backup-{_exp_date}-v{B.VERSION}.json",
               _exp["name"])
         check("export caption counts + key warning",
               "Users: 2" in _exp["caption"] and "Groups: 1" in _exp["caption"]
@@ -7689,6 +7703,448 @@ async def main():
               str(FakeMessage.outbox))
     finally:
         B.DATA["toggles"] = _mus_toggles
+
+    # ---- v2.6.40: dispatch routing for the new commands ----
+    for _cmd2640, _h2640 in {"duel": "cmd_duel", "slot": "cmd_slot",
+                            "import": "cmd_import"}.items():
+        check(f"dispatch v2640 /{_cmd2640} -> {_h2640}",
+              DISPATCH_MAP.get(_cmd2640) == _h2640, f"got {DISPATCH_MAP.get(_cmd2640)}")
+    check("dispatch v2640 duel callback registered",
+          any("duel_callbacks" in v for v in HANDLER_GROUPS.values()),
+          str({k: len(v) for k, v in HANDLER_GROUPS.items()}))
+
+    # ---- v2.6.40 duel ----
+    _app2640 = FakeApp()
+    _bot2640 = FakeUser(999, "SomeBot")
+    _bot2640.is_bot = True
+    FakeApp.users_by_name = {"ravi": FakeUser(333, "Ravi"), "somebot": _bot2640}
+    _d_users = B.DATA["users"]
+    _d_chats = B.DATA["chats"]
+    _d_toggles = dict(B.DATA.get("toggles", {}))
+    try:
+        B.DATA["toggles"] = {"games": True, "economy": True, "chat": True, "ai": True, "music": True}
+        B.DATA["users"] = {"111": dict(B.DEFAULT_USER, name="Tester", coins=5000),
+                           "333": dict(B.DEFAULT_USER, name="Ravi", coins=5000)}
+        B.DATA["chats"] = {"-100123": {"title": "Test Group", "msgs": {}, "warns": {}}}
+        B._DUELS.clear()
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=333, name="Ravi", chat_id=-100123))
+        check("duel self-duel blocked",
+              any("Khud se duel" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @somebot 500", uid=111, name="Tester", chat_id=-100123))
+        check("duel bot target blocked",
+              any("Bot se duel nahi hota" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @nobody 500", uid=111, name="Tester", chat_id=-100123))
+        check("duel unknown user refused",
+              any("nahi mila" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 50", uid=111, name="Tester", chat_id=-100123))
+        check("duel min bet 100",
+              any("kam se kam $100" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 200000", uid=111, name="Tester", chat_id=-100123))
+        check("duel max bet 100000",
+              any("zyada se zyada $100,000" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.DATA["users"]["111"]["coins"] = 150
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
+        check("duel insufficient coins blocked",
+              any("Itne coins nahi hain" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.DATA["users"]["111"]["coins"] = 5000
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester",
+                                               chat_id=111, ctype="private"))
+        check("duel group-only",
+              any("sirf group me" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
+        _duel_msg = FakeMessage.outbox_full[-1] if FakeMessage.outbox_full else None
+        check("duel challenge created with accept/decline buttons",
+              B._DUELS.get(333, {}).get("amount") == 500
+              and _duel_msg is not None and "DUEL!" in _duel_msg[1]
+              and "duel:accept:111" in _cbs_of(_duel_msg[2].get("reply_markup"))
+              and "duel:decline:111" in _cbs_of(_duel_msg[2].get("reply_markup")),
+              str(_duel_msg[1][:80]) if _duel_msg else "no outbox")
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
+        check("duel already-challenged refused",
+              any("pehle se ek duel challenge" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        _dq_wrong = FakeCallbackQuery("duel:accept:111", uid=222,
+                                      message=FakeMessage("", uid=222, chat_id=-100123))
+        await B.duel_callbacks(_app2640, _dq_wrong)
+        check("duel only challenged user may press",
+              any("Koi duel challenge nahi hai" in (a[0] or "") for a in _dq_wrong.answers)
+              and 333 in B._DUELS, str(_dq_wrong.answers))
+        FakeMessage.edits.clear()
+        _dq_dec = FakeCallbackQuery("duel:decline:111", uid=333,
+                                    message=FakeMessage("", uid=333, chat_id=-100123))
+        await B.duel_callbacks(_app2640, _dq_dec)
+        check("duel decline cancels challenge",
+              B._DUELS == {} and any("decline kar diya" in e[1] for e in FakeMessage.edits),
+              str([e[1][:60] for e in FakeMessage.edits]))
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
+        FakeMessage.edits.clear()
+        _dq_acc = FakeCallbackQuery("duel:accept:111", uid=333,
+                                    message=FakeMessage("", uid=333, chat_id=-100123))
+        await B.duel_callbacks(_app2640, _dq_acc)
+        _c111 = B.DATA["users"]["111"]["coins"]
+        _c333 = B.DATA["users"]["333"]["coins"]
+        check("duel accept transfers pot (winner 5500, loser 4500)",
+              B._DUELS == {} and sorted([_c111, _c333]) == [4500, 5500]
+              and max(B.DATA["users"]["111"].get("games_won", 0),
+                      B.DATA["users"]["333"].get("games_won", 0)) == 1
+              and any("DUEL RESULT" in e[1] for e in FakeMessage.edits),
+              f"coins={_c111},{_c333} edits={[e[1][:60] for e in FakeMessage.edits]}")
+        B.DATA["users"]["111"]["coins"] = 5000
+        B.DATA["users"]["333"]["coins"] = 5000
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
+        B._DUELS[333]["expires"] = int(time.time()) - 1
+        _dq_exp = FakeCallbackQuery("duel:accept:111", uid=333,
+                                    message=FakeMessage("", uid=333, chat_id=-100123))
+        await B.duel_callbacks(_app2640, _dq_exp)
+        check("duel expired challenge refused",
+              B._DUELS == {} and any("expire ho gaya" in (a[0] or "") for a in _dq_exp.answers),
+              str(_dq_exp.answers))
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
+        B.DATA["users"]["333"]["coins"] = 100
+        _dq_poor = FakeCallbackQuery("duel:accept:111", uid=333,
+                                     message=FakeMessage("", uid=333, chat_id=-100123))
+        await B.duel_callbacks(_app2640, _dq_poor)
+        check("duel challenged without coins cannot accept",
+              B._DUELS == {} and any("Tumhare pass itne coins nahi hain" in (a[0] or "")
+                                     for a in _dq_poor.answers)
+              and B.DATA["users"]["111"]["coins"] == 5000
+              and B.DATA["users"]["333"]["coins"] == 100, str(_dq_poor.answers))
+        B.DATA["users"]["333"]["coins"] = 5000
+        await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
+        B.DATA["users"]["111"]["coins"] = 100
+        _dq_poor2 = FakeCallbackQuery("duel:accept:111", uid=333,
+                                      message=FakeMessage("", uid=333, chat_id=-100123))
+        await B.duel_callbacks(_app2640, _dq_poor2)
+        check("duel challenger broke by accept time refused",
+              B._DUELS == {} and any("Challenger ke pass" in (a[0] or "") for a in _dq_poor2.answers),
+              str(_dq_poor2.answers))
+        B.DATA["users"]["111"]["coins"] = 5000
+        # ---- slot (pure + handler) ----
+        check("slot spin 3 symbols from set",
+              all(len(B.slot_spin()) == 3 and all(s in B.SLOT_SYMBOLS for s in B.slot_spin())
+                  for _ in range(20)))
+        check("slot payout 3 same 10x, diamonds 20x, 2 same refund, else 0",
+              B.slot_payout(("🍒", "🍒", "🍒"), 100) == 1000
+              and B.slot_payout(("💎", "💎", "💎"), 100) == 2000
+              and B.slot_payout(("🍒", "🍒", "⭐"), 100) == 100
+              and B.slot_payout(("🍒", "🍋", "⭐"), 100) == 0)
+        FakeMessage.outbox.clear()
+        await B.cmd_slot(_app2640, FakeMessage("/slot", uid=111, name="Tester", chat_id=-100123))
+        check("slot needs amount",
+              any("/slot <bet>" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_slot(_app2640, FakeMessage("/slot 50", uid=111, name="Tester", chat_id=-100123))
+        check("slot min bet 100",
+              any("kam se kam $100" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.DATA["users"]["111"]["coins"] = 150
+        FakeMessage.outbox.clear()
+        await B.cmd_slot(_app2640, FakeMessage("/slot 500", uid=111, name="Tester", chat_id=-100123))
+        check("slot insufficient coins blocked",
+              any("Itne coins nahi hain" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.DATA["users"]["111"]["coins"] = 5000
+        B._SLOT_LAST.clear()
+        FakeMessage.outbox.clear()
+        await B.cmd_slot(_app2640, FakeMessage("/slot 100", uid=111, name="Tester", chat_id=-100123))
+        check("slot plays, coins move by -bet+payout",
+              any("🎰" in t for _, t in FakeMessage.outbox)
+              and B.DATA["users"]["111"]["coins"] in (4900, 5000, 5900, 6900),
+              f"coins={B.DATA['users']['111']['coins']} outbox={FakeMessage.outbox}")
+        FakeMessage.outbox.clear()
+        await B.cmd_slot(_app2640, FakeMessage("/slot 100", uid=111, name="Tester", chat_id=-100123))
+        check("slot 5s cooldown blocks spam",
+              any("ruk ke khelo" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B._SLOT_LAST.clear()
+        FakeMessage.outbox.clear()
+        await B.cmd_slot(_app2640, FakeMessage("/slot 100", uid=111, name="Tester",
+                                               chat_id=111, ctype="private"))
+        check("slot works in DM too",
+              any("🎰" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+    finally:
+        FakeApp.users_by_name = {}
+        B._DUELS.clear()
+        B._SLOT_LAST.clear()
+        B.DATA["users"] = _d_users
+        B.DATA["chats"] = _d_chats
+        B.DATA["toggles"] = _d_toggles
+        B.save_data()
+
+    # ---- v2.6.40 welcome DM to new joiners ----
+    try:
+        FakeApp.send_message_fail_ids = set()
+        FakeMessage.outbox.clear()
+        _wm2640 = FakeMessage("", uid=999, name="X", chat_id=-100700)
+        _wm2640.new_chat_members = [FakeUser(555, "Ravi")]
+        await B.welcome_new(client, _wm2640)
+        check("welcome DM sent to joiner with group name",
+              any(c == 555 and "hello kese ho" in t and "Test Group me aap bhi aa gye" in t
+                  for c, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeApp.send_message_fail_ids = {555}
+        FakeMessage.outbox.clear()
+        await B.welcome_new(client, _wm2640)
+        check("welcome DM failure silently skipped (group welcome still sent)",
+              any("Ravi" in t and "welcome" in t.lower() for _, t in FakeMessage.outbox)
+              and not any(c == 555 for c, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+    finally:
+        FakeApp.send_message_fail_ids = set()
+
+    # ---- v2.6.40 stats fix: DM users vs group members ----
+    _st_users = B.DATA["users"]
+    _st_chats = B.DATA["chats"]
+    _st_hist = B.DATA["history"]
+    _st_recent = B.DATA["recent"]
+    try:
+        _now2640 = int(time.time())
+        B.DATA["users"] = {
+            "111": dict(B.DEFAULT_USER, name="DMUser", coins=0, dm=True),
+            "222": dict(B.DEFAULT_USER, name="GroupUser", coins=0),
+            "333": dict(B.DEFAULT_USER, name="BothUser", coins=0, dm=True),
+            "444": dict(B.DEFAULT_USER, name="Ghost", coins=0),
+            "555": dict(B.DEFAULT_USER, name="OldDM", coins=0),
+            "666": dict(B.DEFAULT_USER, name="OldDM2", coins=0)}
+        B.DATA["chats"] = {"-1001": {"title": "G1", "msgs": {"222": 5, "333": 3}, "warns": {}}}
+        B.DATA["recent"] = {
+            "-1001": [{"u": 222, "n": "GroupUser", "t": "hi", "ts": _now2640, "m": 1, "bot": False}],
+            "555": [{"u": 555, "n": "OldDM", "t": "hi", "ts": _now2640, "m": 1, "bot": False}]}
+        B.DATA["history"] = {"666": [{"u": "OldDM2", "t": "hi", "c": 0}]}
+        check("stats split counts DM vs group (backfill from history)",
+              B._user_split_counts() == (4, 2), str(B._user_split_counts()))
+        check("owner panel shows DM + group split, no inflated total",
+              "DM Users: 4" in B.owner_panel_text()
+              and "Group Members: 2" in B.owner_panel_text()
+              and "Total users" not in B.owner_panel_text(),
+              B.owner_panel_text())
+        _sq = FakeCallbackQuery("own:stats", uid=7966027018,
+                                message=FakeMessage("", uid=7966027018, chat_id=7966027018,
+                                                    ctype="private"))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _sq)
+        check("stats action shows DM + group split",
+              any("DM Users: 4" in e[1] and "Group Members: 2" in e[1]
+                  and "Total groups: 1" in e[1] for e in FakeMessage.edits),
+              str([e[1][:120] for e in FakeMessage.edits]))
+        B.track_user(FakeMessage("/bal", uid=777, name="NewDM", chat_id=777, ctype="private"))
+        B.track_user(FakeMessage("hi", uid=888, name="NewGrp", chat_id=-1001))
+        check("track_user sets dm flag only for private chats",
+              B.DATA["users"]["777"].get("dm") is True
+              and B.DATA["users"]["888"].get("dm") is False
+              and B._user_split_counts() == (5, 3), str(B._user_split_counts()))
+    finally:
+        B.DATA["users"] = _st_users
+        B.DATA["chats"] = _st_chats
+        B.DATA["history"] = _st_hist
+        B.DATA["recent"] = _st_recent
+        B.save_data()
+
+    # ---- v2.6.40 groups list: clickable links + pagination ----
+    _g_chats = B.DATA["chats"]
+    try:
+        B.DATA["chats"] = {"-1001": {"title": "Alpha"}, "-1002": {"title": "Beta"}}
+        FakeApp.member_count = 42
+        FakeApp.chat_username_by_id = {-1001: "alphagroup"}
+        FakeApp.invite_fail_ids = set()
+
+        def _urls2640(markup):
+            return [b.url for row in (markup.inline_keyboard if markup else [])
+                    for b in row if getattr(b, "url", None)]
+
+        _gq = FakeCallbackQuery("own:groups", uid=7966027018,
+                                message=FakeMessage("", uid=7966027018, chat_id=7966027018,
+                                                    ctype="private"))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _gq)
+        _g_edit = FakeMessage.edits[-1] if FakeMessage.edits else None
+        _g_urls = _urls2640(_g_edit[2].get("reply_markup")) if _g_edit else []
+        check("groups list shows titles + counts + clickable links",
+              _g_edit is not None and "Alpha — 42 members" in _g_edit[1]
+              and "Beta — 42 members" in _g_edit[1]
+              and "https://t.me/alphagroup" in _g_urls
+              and "https://t.me/+fakeinvite" in _g_urls,
+              str(_g_edit[1][:160]) if _g_edit else "no edit")
+        FakeApp.invite_fail_ids = {-1002}
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _gq)
+        _g_edit2 = FakeMessage.edits[-1] if FakeMessage.edits else None
+        _g_urls2 = _urls2640(_g_edit2[2].get("reply_markup")) if _g_edit2 else []
+        check("groups list marks no-link group private",
+              _g_edit2 is not None and "Beta — 42 members 🔒 private" in _g_edit2[1]
+              and "https://t.me/+fakeinvite" not in _g_urls2
+              and "https://t.me/alphagroup" in _g_urls2,
+              str(_g_edit2[1][:160]) if _g_edit2 else "no edit")
+        FakeApp.invite_fail_ids = set()
+        B.DATA["chats"] = {f"-100{i}": {"title": f"G{i:02d}"} for i in range(25)}
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _gq)
+        _g_p1 = FakeMessage.edits[-1] if FakeMessage.edits else None
+        check("groups list paginates past 20 (page 1/2, Next button)",
+              _g_p1 is not None and "page 1/2" in _g_p1[1]
+              and "own:groups:1" in _cbs_of(_g_p1[2].get("reply_markup")),
+              str(_g_p1[1][:120]) if _g_p1 else "no edit")
+        _gq2 = FakeCallbackQuery("own:groups:1", uid=7966027018,
+                                 message=FakeMessage("", uid=7966027018, chat_id=7966027018,
+                                                     ctype="private"))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _gq2)
+        _g_p2 = FakeMessage.edits[-1] if FakeMessage.edits else None
+        check("groups list page 2 shows rest + Prev button",
+              _g_p2 is not None and "page 2/2" in _g_p2[1] and "G24" in _g_p2[1]
+              and "own:groups:0" in _cbs_of(_g_p2[2].get("reply_markup")),
+              str(_g_p2[1][:120]) if _g_p2 else "no edit")
+        B.DATA["chats"] = {}
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _gq)
+        check("groups list empty state",
+              FakeMessage.edits and "kisi group me nahi hai" in FakeMessage.edits[-1][1],
+              str([e[1][:60] for e in FakeMessage.edits]))
+    finally:
+        FakeApp.chat_username_by_id = {}
+        FakeApp.invite_fail_ids = set()
+        FakeApp.member_count = 42
+        B.DATA["chats"] = _g_chats
+        B.save_data()
+
+    # ---- v2.6.40 /import restore ----
+    _imp_data = json.loads(json.dumps(B.DATA))
+    _imp_files = ["/tmp/test_import_good.json", "/tmp/test_import_bad.json",
+                  "/tmp/test_import_corrupt.json"]
+    try:
+        check("import validation rejects non-backup",
+              B._validate_backup({})[0] is False
+              and B._validate_backup({"users": {}, "chats": {}})[0] is True
+              and B._validate_backup({"users": {"1": "bad"}, "chats": {}})[0] is False
+              and B._validate_backup({"users": {}, "chats": {"-1": "bad"}})[0] is False
+              and B._validate_backup("hello")[0] is False, "")
+        _ok2640, _err2640, _sum2640 = B._validate_backup(
+            {"users": {"1": {"coins": 5, "bank": 3}}, "chats": {"-1": {"title": "G"}},
+             "meta": {"version": "2.6.39"}})
+        check("import validation summary counts coins + version",
+              _ok2640 is True and _sum2640["users"] == 1 and _sum2640["groups"] == 1
+              and _sum2640["coins"] == 8 and _sum2640["version"] == "2.6.39",
+              str(_sum2640))
+        FakeMessage.outbox.clear()
+        await B.cmd_import(client, FakeMessage("/import", uid=111, name="Tester",
+                                               chat_id=111, ctype="private"))
+        check("import non-owner refused",
+              any("sirf owner" in t for _, t in FakeMessage.outbox)
+              and B._IMPORT_PENDING == {}, str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_import(client, FakeMessage("/import", uid=7966027018, name="Sanji",
+                                               chat_id=7966027018, ctype="private"))
+        check("import without reply asks for the file",
+              any("reply karke /import" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+
+        class _Doc2640:
+            def __init__(self, name, size=100):
+                self.file_name = name
+                self.file_size = size
+
+        def _imp_msg2640(doc):
+            _r = FakeMessage("backup", uid=7966027018, name="Sanji",
+                             chat_id=7966027018, ctype="private")
+            _r.document = doc
+            return FakeMessage("/import", uid=7966027018, name="Sanji",
+                               chat_id=7966027018, ctype="private", reply_to=_r)
+
+        FakeApp.download_path = "/tmp/test_import_bad.json"
+        with open("/tmp/test_import_bad.json", "w", encoding="utf-8") as _f:
+            json.dump({"hello": "world"}, _f)
+        FakeMessage.outbox.clear()
+        await B.cmd_import(client, _imp_msg2640(_Doc2640("chulbuli-backup.json")))
+        check("import rejects non-backup file, DATA unchanged",
+              any("Chulbuli backup nahi hai" in t for _, t in FakeMessage.outbox)
+              and B._IMPORT_PENDING == {}, str(FakeMessage.outbox))
+        FakeApp.download_path = "/tmp/test_import_corrupt.json"
+        with open("/tmp/test_import_corrupt.json", "w", encoding="utf-8") as _f:
+            _f.write("{not json")
+        FakeMessage.outbox.clear()
+        await B.cmd_import(client, _imp_msg2640(_Doc2640("chulbuli-backup.json")))
+        check("import rejects corrupt JSON",
+              any("padh nahi payi" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_import(client, _imp_msg2640(_Doc2640("notes.txt")))
+        check("import rejects non-json filename",
+              any(".json file nahi hai" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        _good2640 = {"users": {"111": dict(B.DEFAULT_USER, name="Old", coins=777, bank=100),
+                               "999": dict(B.DEFAULT_USER, name="New", coins=100, bank=0)},
+                     "chats": {"-100555": {"title": "Imported Group", "msgs": {}, "warns": {}}},
+                     "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True},
+                     "meta": {"started_at": 1, "games_played": 3, "version": "2.6.39"}}
+        with open("/tmp/test_import_good.json", "w", encoding="utf-8") as _f:
+            json.dump(_good2640, _f)
+        FakeApp.download_path = "/tmp/test_import_good.json"
+        _old_users2640 = set(B.DATA["users"].keys())
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        await B.cmd_import(client, _imp_msg2640(_Doc2640("chulbuli-backup-2026-12-07-v2.6.39.json")))
+        _pv2640 = FakeMessage.outbox_full[-1] if FakeMessage.outbox_full else None
+        check("import preview shows counts + key warning, DATA unchanged before confirm",
+              _pv2640 is not None and "Backup mil gaya" in _pv2640[1]
+              and "Users: 2" in _pv2640[1] and "Groups: 1" in _pv2640[1]
+              and "API keys" in _pv2640[1]
+              and "own:imp_yes" in _cbs_of(_pv2640[2].get("reply_markup"))
+              and "own:imp_no" in _cbs_of(_pv2640[2].get("reply_markup"))
+              and set(B.DATA["users"].keys()) == _old_users2640
+              and 7966027018 in B._IMPORT_PENDING,
+              str(_pv2640[1][:140]) if _pv2640 else "no preview")
+        _iq_no = FakeCallbackQuery("own:imp_no", uid=7966027018,
+                                   message=FakeMessage("", uid=7966027018, chat_id=7966027018,
+                                                       ctype="private"))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _iq_no)
+        check("import cancel keeps old DATA, clears pending",
+              B._IMPORT_PENDING == {} and set(B.DATA["users"].keys()) == _old_users2640
+              and any("cancel kar diya" in e[1] for e in FakeMessage.edits),
+              str([e[1][:60] for e in FakeMessage.edits]))
+        await B.cmd_import(client, _imp_msg2640(_Doc2640("chulbuli-backup-2026-12-07-v2.6.39.json")))
+        _iq_yes = FakeCallbackQuery("own:imp_yes", uid=7966027018,
+                                    message=FakeMessage("", uid=7966027018, chat_id=7966027018,
+                                                        ctype="private"))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _iq_yes)
+        _pre2640 = [f for f in os.listdir("/tmp")
+                    if f.startswith("test_chulbuli_data.json.pre-import-")]
+        check("import confirm replaces DATA + keeps safety backup",
+              B._IMPORT_PENDING == {}
+              and "999" in B.DATA["users"] and "-100555" in B.DATA["chats"]
+              and B.DATA["users"]["111"]["coins"] == 777
+              and B._IMPORT_SAFETY.get("users", {}).keys() == _old_users2640
+              and len(_pre2640) >= 1
+              and any("Import ho gaya" in e[1] for e in FakeMessage.edits),
+              f"users={sorted(B.DATA['users'].keys())} safety_files={_pre2640}")
+        _iq_exp = FakeCallbackQuery("own:imp_yes", uid=7966027018,
+                                    message=FakeMessage("", uid=7966027018, chat_id=7966027018,
+                                                        ctype="private"))
+        await B.owner_callbacks(client, _iq_exp)
+        check("import confirm without preview says expired",
+              any("expire ho gaya" in (a[0] or "") for a in _iq_exp.answers),
+              str(_iq_exp.answers))
+    finally:
+        FakeApp.download_path = None
+        B._IMPORT_PENDING.clear()
+        B.DATA.clear()
+        B.DATA.update(_imp_data)
+        B.save_data()
+        for _pf2640 in _imp_files:
+            with contextlib.suppress(OSError):
+                os.remove(_pf2640)
+        for _pf2640 in [f for f in os.listdir("/tmp")
+                        if f.startswith("test_chulbuli_data.json.pre-import-")]:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join("/tmp", _pf2640))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
