@@ -7756,8 +7756,11 @@ async def main():
         FakeMessage.outbox.clear()
         await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester",
                                                chat_id=111, ctype="private"))
-        check("duel group-only",
-              any("sirf group me" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        check("duel DM vs bot (v2.6.41)",
+              any("DUEL vs CHULBULI" in t for _, t in FakeMessage.outbox)
+              and B.DATA["users"]["111"]["coins"] in (4500, 5500),
+              str(FakeMessage.outbox) + f" coins={B.DATA['users']['111']['coins']}")
+        B.DATA["users"]["111"]["coins"] = 5000
         FakeMessage.outbox.clear()
         FakeMessage.outbox_full.clear()
         await B.cmd_duel(_app2640, FakeMessage("/duel @ravi 500", uid=111, name="Tester", chat_id=-100123))
@@ -8145,6 +8148,372 @@ async def main():
                         if f.startswith("test_chulbuli_data.json.pre-import-")]:
             with contextlib.suppress(OSError):
                 os.remove(os.path.join("/tmp", _pf2640))
+
+    # ---- v2.6.41: dispatch routing for the new commands ----
+    for _cmd2641, _h2641 in {"topweek": "cmd_topweek", "story": "cmd_story",
+                            "mathquiz": "cmd_mathquiz", "mode": "cmd_mode",
+                            "roleplay": "cmd_roleplay",
+                            "autoengage": "cmd_autoengage"}.items():
+        check(f"dispatch v2641 /{_cmd2641} -> {_h2641}",
+              DISPATCH_MAP.get(_cmd2641) == _h2641, f"got {DISPATCH_MAP.get(_cmd2641)}")
+    check("dispatch v2641 mode callback registered",
+          any("mode_callbacks" in v for v in HANDLER_GROUPS.values()),
+          str({k: len(v) for k, v in HANDLER_GROUPS.items()}))
+    check("dispatch v2641 roleplay callback registered",
+          any("roleplay_callbacks" in v for v in HANDLER_GROUPS.values()),
+          str({k: len(v) for k, v in HANDLER_GROUPS.items()}))
+
+    # ---- v2.6.41 features ----
+    _app2641 = FakeApp()
+    _u2641 = B.DATA["users"]
+    _c2641 = B.DATA["chats"]
+    _t2641 = dict(B.DATA.get("toggles", {}))
+    _r2641 = B.DATA.get("recent", {})
+    _real_admin2641 = B.is_chat_admin
+
+    async def _not_admin2641(c, cid, uid):
+        return False
+
+    try:
+        B.DATA["toggles"] = {"games": True, "economy": True, "chat": True, "ai": True, "music": True}
+        B.DATA["users"] = {"111": dict(B.DEFAULT_USER, name="Tester", coins=5000),
+                           "222": dict(B.DEFAULT_USER, name="Ravi", coins=5000),
+                           "333": dict(B.DEFAULT_USER, name="Meena", coins=5000)}
+        B.DATA["chats"] = {"-100123": {"title": "Test Group", "msgs": {}, "warns": {}}}
+        B.DATA["recent"] = {}
+        B._MATH_QUIZ.clear()
+        B._STORIES.clear()
+        B._ROLEPLAY.clear()
+        B._WEEK_PENDING.clear()
+
+        # week helpers
+        check("week_key is Monday-based ISO week",
+              B.week_key(datetime(2026, 12, 7, tzinfo=timezone.utc)) == "2026-W50")
+        check("ist hour is UTC+5:30",
+              B._ist_hour(datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)) == 17)
+
+        # explicit-content boundary
+        check("explicit detection: sex/horny/nudes True",
+              B.is_explicit_text("let's have sex tonight")
+              and B.is_explicit_text("i am so horny")
+              and B.is_explicit_text("send nudes")
+              and B.is_explicit_text("show me your boobs"))
+        check("explicit detection: normal chat False",
+              not B.is_explicit_text("hello kaisi ho")
+              and not B.is_explicit_text("you look sexy today")
+              and not B.is_explicit_text("this sucks, yaar")
+              and not B.is_explicit_text(""))
+        _rep2641 = await B.chat_reply_ai("let's have sex", "Tester", -100123, 111, "group", "Test Group")
+        check("chat_reply_ai deflects explicit input",
+              _rep2641 in B.EXPLICIT_DEFLECTS, _rep2641)
+
+        # ---- modes ----
+        check("mode default is Flirty, blocks per mode",
+              B._resolve_mode(-100123, 111, "group") == "flirty"
+              and B.mode_system_block("flirty") == ""
+              and "SWEET MODE" in B.mode_system_block("sweet")
+              and "FUNNY MODE" in B.mode_system_block("funny")
+              and "SAVAGE MODE" in B.mode_system_block("savage")
+              and "SHY MODE" in B.mode_system_block("shy"))
+        check("mode set unknown rejected (no horny mode)",
+              not B._set_mode(-100123, 111, "horny", False)
+              and B._resolve_mode(-100123, 111, "group") == "flirty")
+        FakeMessage.outbox.clear()
+        await B.cmd_mode(_app2641, FakeMessage("/mode sweet", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("mode DM sets user mode",
+              B.DATA["users"]["111"].get("mode") == "sweet"
+              and any("Sweet" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_mode(_app2641, FakeMessage("/mode funny", uid=7966027018, name="Sanji", chat_id=-100123))
+        check("mode group sets chat mode (admin fake)",
+              B.DATA["chats"]["-100123"].get("mode") == "funny"
+              and any("Funny" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.is_chat_admin = _not_admin2641
+        try:
+            FakeMessage.outbox.clear()
+            await B.cmd_mode(_app2641, FakeMessage("/mode shy", uid=222, name="Ravi", chat_id=-100123))
+            check("mode group non-admin refused",
+                  "Sirf admins" in FakeMessage.outbox[-1][1]
+                  and B.DATA["chats"]["-100123"].get("mode") == "funny", str(FakeMessage.outbox))
+        finally:
+            B.is_chat_admin = _real_admin2641
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        await B.cmd_mode(_app2641, FakeMessage("/mode", uid=111, name="Tester", chat_id=111, ctype="private"))
+        _mode_kb = FakeMessage.outbox_full[-1][2].get("reply_markup")
+        check("mode shows 5 buttons",
+              _cbs_of(_mode_kb) == ["mode:flirty", "mode:sweet", "mode:funny", "mode:savage", "mode:shy"],
+              str(_cbs_of(_mode_kb)))
+        _mq2641 = FakeCallbackQuery("mode:shy", uid=111,
+                                    message=FakeMessage("", uid=111, chat_id=111, ctype="private"))
+        FakeMessage.edits.clear()
+        await B.mode_callbacks(_app2641, _mq2641)
+        check("mode callback sets DM mode",
+              B.DATA["users"]["111"].get("mode") == "shy"
+              and any("Shy" in e[1] for e in FakeMessage.edits), str(FakeMessage.edits))
+        check("owner panel shows default mode",
+              "Default mode" in B.owner_panel_text() and "Flirty" in B.owner_panel_text(),
+              B.owner_panel_text())
+
+        # ---- topweek ----
+        B.DATA["chats"]["-100123"]["msgs_week"] = {"week": B.week_key(), "counts": {}}
+        for _ in range(5):
+            B.track_user(FakeMessage("hello", uid=111, name="Tester", chat_id=-100123))
+        for _ in range(3):
+            B.track_user(FakeMessage("hi", uid=222, name="Ravi", chat_id=-100123))
+        B.track_user(FakeMessage("yo", uid=333, name="Meena", chat_id=-100123))
+        FakeMessage.outbox.clear()
+        await B.cmd_topweek(_app2641, FakeMessage("/topweek", uid=111, name="Tester", chat_id=-100123))
+        check("topweek lists top chatters with counts",
+              "Tester" in FakeMessage.outbox[-1][1] and "6 messages" in FakeMessage.outbox[-1][1]
+              and "Ravi" in FakeMessage.outbox[-1][1] and "3 messages" in FakeMessage.outbox[-1][1],
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_topweek(_app2641, FakeMessage("/topweek", uid=222, name="Ravi", chat_id=222, ctype="private"))
+        check("topweek DM shows own weekly stats + rank",
+              "Messages: 3" in FakeMessage.outbox[-1][1] and "Rank: #2" in FakeMessage.outbox[-1][1],
+              str(FakeMessage.outbox))
+        B.DATA["users"]["111"]["coins"] = 5000
+        B.DATA["chats"]["-100123"]["msgs_week"] = {"week": "2000-W01",
+                                                   "counts": {"111": 7, "222": 2}}
+        B._WEEK_PENDING.clear()
+        B.track_user(FakeMessage("new week hi", uid=222, name="Ravi", chat_id=-100123))
+        check("topweek rollover awards last week #1 +500",
+              B.DATA["users"]["111"]["coins"] == 5500 and -100123 in B._WEEK_PENDING,
+              f"coins={B.DATA['users']['111']['coins']} pending={list(B._WEEK_PENDING)}")
+        FakeMessage.outbox.clear()
+        await B.group_text_handler(_app2641, FakeMessage("morning all", uid=222, name="Ravi", chat_id=-100123))
+        check("topweek rollover announcement sent on next group message",
+              any("TOP CHATTER" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+
+        # ---- story chain ----
+        FakeMessage.outbox.clear()
+        await B.cmd_story(_app2641, FakeMessage("/story start", uid=111, name="Tester", chat_id=-100123))
+        check("story start posts opener",
+              -100123 in B._STORIES and any("KAHANI SHURU" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_story(_app2641, FakeMessage("/story add aur phir wo bhaag gaya", uid=222, name="Ravi", chat_id=-100123))
+        check("story add earns +50 coins",
+              B.DATA["users"]["222"]["coins"] == 5050
+              and len(B._STORIES[-100123]["lines"]) == 2
+              and any("+50 coins" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_story(_app2641, FakeMessage("/story add " + "x" * 201, uid=222, name="Ravi", chat_id=-100123))
+        check("story add over 200 chars refused",
+              any("200 characters" in t for _, t in FakeMessage.outbox)
+              and len(B._STORIES[-100123]["lines"]) == 2, str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_story(_app2641, FakeMessage("/story read", uid=111, name="Tester", chat_id=-100123))
+        check("story read shows lines",
+              "aur phir wo bhaag gaya" in FakeMessage.outbox[-1][1], str(FakeMessage.outbox))
+        B.is_chat_admin = _not_admin2641
+        try:
+            FakeMessage.outbox.clear()
+            await B.cmd_story(_app2641, FakeMessage("/story end", uid=333, name="Meena", chat_id=-100123))
+            check("story end by non-starter non-admin refused",
+                  any("shuru karne wala" in t for _, t in FakeMessage.outbox)
+                  and -100123 in B._STORIES, str(FakeMessage.outbox))
+        finally:
+            B.is_chat_admin = _real_admin2641
+        B._STORIES[-100123]["lines"] = [(0, "Chulbuli", "x")] * 20
+        FakeMessage.outbox.clear()
+        await B.cmd_story(_app2641, FakeMessage("/story add ek aur", uid=111, name="Tester", chat_id=-100123))
+        check("story add at 20 lines refused",
+              any("poori ho gayi" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B._STORIES.pop(-100123, None)
+        FakeMessage.outbox.clear()
+        await B.cmd_story(_app2641, FakeMessage("/story start", uid=111, name="Tester", chat_id=-100123))
+        await B.cmd_story(_app2641, FakeMessage("/story add ek line", uid=111, name="Tester", chat_id=-100123))
+        await B.cmd_story(_app2641, FakeMessage("/story end", uid=111, name="Tester", chat_id=-100123))
+        check("story end by starter posts ending + clears",
+              -100123 not in B._STORIES and any("THE END" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_story(_app2641, FakeMessage("/story start", uid=111, name="Tester", chat_id=111, ctype="private"))
+        await B.cmd_story(_app2641, FakeMessage("/story add ek din main bazaar gaya", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("story DM: bot adds its own line too",
+              len(B._STORIES[111]["lines"]) == 3
+              and B._STORIES[111]["lines"][2][1] == "Chulbuli"
+              and any("meri line:" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B._STORIES.pop(111, None)
+
+        # ---- math quiz ----
+        FakeMessage.outbox.clear()
+        await B.cmd_mathquiz(_app2641, FakeMessage("/mathquiz", uid=111, name="Tester", chat_id=-100123))
+        _mq_state = B._MATH_QUIZ.get(-100123)
+        check("mathquiz starts with a question",
+              _mq_state is not None and _mq_state.get("answer") is not None
+              and any("MATH QUIZ" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        _ans2641 = _mq_state["answer"]
+        check("mathquiz wrong number falls through",
+              await B.handle_mathquiz_answer(FakeMessage(str(_ans2641 + 1), uid=222, name="Ravi", chat_id=-100123)) is False
+              and -100123 in B._MATH_QUIZ)
+        B.DATA["users"]["222"]["coins"] = 5000
+        FakeMessage.outbox.clear()
+        _won2641 = await B.handle_mathquiz_answer(FakeMessage(str(_ans2641), uid=222, name="Ravi", chat_id=-100123))
+        check("mathquiz exact answer wins +100",
+              _won2641 is True and -100123 not in B._MATH_QUIZ
+              and B.DATA["users"]["222"]["coins"] == 5100
+              and any("sahi jawab" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.set_game(-100123, {"kind": "math", "difficulty": "easy", "scores": {}, "answer": 1, "q": 1, "answered": False})
+        FakeMessage.outbox.clear()
+        await B.cmd_mathquiz(_app2641, FakeMessage("/mathquiz", uid=111, name="Tester", chat_id=-100123))
+        check("mathquiz refused while a game runs",
+              any("pehle se ek game" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.set_game(-100123, None)
+        await B.cmd_mathquiz(_app2641, FakeMessage("/mathquiz", uid=111, name="Tester", chat_id=-100123))
+        _mq_gid = B._MATH_QUIZ[-100123]["gid"]
+        _mq_ans = B._MATH_QUIZ[-100123]["answer"]
+        FakeMessage.outbox.clear()
+        await B._mathquiz_timeout(-100123, _mq_gid, 0)
+        check("mathquiz timeout reveals answer + clears",
+              -100123 not in B._MATH_QUIZ
+              and any("Time up" in t and str(_mq_ans) in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_mathquiz(_app2641, FakeMessage("/mathquiz", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("mathquiz works in DM",
+              111 in B._MATH_QUIZ and any("MATH QUIZ" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        _dm_ans = B._MATH_QUIZ[111]["answer"]
+        await B.handle_mathquiz_answer(FakeMessage(str(_dm_ans), uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("mathquiz DM answer wins", 111 not in B._MATH_QUIZ, "")
+        B.DATA["recent"] = {"-100123": [{"u": 111, "n": "Tester", "t": "hi",
+                                         "ts": int(time.time()), "m": 1, "bot": False}]}
+        B.DATA["chats"]["-100123"]["last_math_post"] = 0
+        check("math poster picks active group",
+              B._pick_math_group() == -100123, str(B._pick_math_group()))
+        B._MATH_QUIZ[-100123] = {"answer": 1, "reward": 100, "gid": "x", "expires": 9999999999}
+        check("math poster skips active mathquiz group",
+              B._pick_math_group() is None, str(B._pick_math_group()))
+        B._MATH_QUIZ.pop(-100123, None)
+        B.DATA["recent"] = {}
+
+        # ---- duel DM extras ----
+        FakeMessage.outbox.clear()
+        B.DATA["users"]["111"]["coins"] = 5000
+        await B.cmd_duel(_app2641, FakeMessage("/duel 50", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("duel DM min bet 100",
+              any("kam se kam $100" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_duel(_app2641, FakeMessage("/duel", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("duel DM without amount shows usage",
+              any("/duel <amount>" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+
+        # ---- roleplay ----
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        await B.cmd_roleplay(_app2641, FakeMessage("/roleplay", uid=111, name="Tester", chat_id=-100123))
+        _rp_kb = FakeMessage.outbox_full[-1][2].get("reply_markup")
+        check("roleplay shows 5 scenario buttons",
+              _cbs_of(_rp_kb) == ["rp:coffee", "rp:movie", "rp:drive", "rp:rain", "rp:stars"],
+              str(_cbs_of(_rp_kb)))
+        check("roleplay scenarios are all non-explicit",
+              all(not B.is_explicit_text(v["opener"] + " " + " ".join(v["lines"]) + " " + v["end"])
+                  for v in B.RP_SCENARIOS.values()))
+        _rq2641 = FakeCallbackQuery("rp:coffee", uid=111,
+                                    message=FakeMessage("", uid=111, chat_id=-100123))
+        FakeMessage.edits.clear()
+        await B.roleplay_callbacks(_app2641, _rq2641)
+        check("roleplay coffee starts with opener",
+              -100123 in B._ROLEPLAY and B._ROLEPLAY[-100123]["scenario"] == "coffee"
+              and any("coffee date" in e[1] for e in FakeMessage.edits), str(FakeMessage.edits))
+        FakeMessage.outbox.clear()
+        _rp_ok = await B.handle_roleplay_message(FakeMessage("coffee bahut achhi hai", uid=111, name="Tester", chat_id=-100123))
+        check("roleplay starter message gets in-character reply",
+              _rp_ok is True and B._ROLEPLAY[-100123]["turns"] == 1
+              and any("coffee" in t.lower() for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        _rp_other = await B.handle_roleplay_message(FakeMessage("main bhi bolunga", uid=222, name="Ravi", chat_id=-100123))
+        check("roleplay ignores non-starter in group",
+              _rp_other is False and B._ROLEPLAY[-100123]["turns"] == 1)
+        FakeMessage.outbox.clear()
+        _rp_exp = await B.handle_roleplay_message(FakeMessage("let's have sex", uid=111, name="Tester", chat_id=-100123))
+        check("roleplay deflects explicit input without advancing",
+              _rp_exp is True and B._ROLEPLAY[-100123]["turns"] == 1
+              and any(t in B.EXPLICIT_DEFLECTS for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        for _i2641 in range(5):
+            await B.handle_roleplay_message(FakeMessage("haan, aur batao", uid=111, name="Tester", chat_id=-100123))
+        check("roleplay wraps up sweetly after 6 turns",
+              -100123 not in B._ROLEPLAY
+              and any("coffee khatam" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        await B.cmd_roleplay(_app2641, FakeMessage("/roleplay movie", uid=111, name="Tester", chat_id=-100123))
+        check("roleplay starts by name", -100123 in B._ROLEPLAY and B._ROLEPLAY[-100123]["scenario"] == "movie")
+        FakeMessage.outbox.clear()
+        await B.cmd_roleplay(_app2641, FakeMessage("/roleplay end", uid=111, name="Tester", chat_id=-100123))
+        check("roleplay end clears", -100123 not in B._ROLEPLAY
+              and any("khatam" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        await B.cmd_roleplay(_app2641, FakeMessage("/roleplay rain", uid=111, name="Tester", chat_id=111, ctype="private"))
+        _rp_dm = await B.handle_roleplay_message(FakeMessage("baarish achhi lag rahi hai", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("roleplay works in DM",
+              _rp_dm is True and 111 in B._ROLEPLAY and B._ROLEPLAY[111]["turns"] == 1)
+        B._ROLEPLAY.pop(111, None)
+
+        # ---- auto-engagement ----
+        _now2641 = int(time.time())
+        _hr2641 = B._ist_hour()
+        B.DATA["chats"]["-100123"] = {"title": "Test Group", "msgs": {}, "warns": {},
+                                      "last_seen": _now2641,
+                                      "hour_hist": {str(_hr2641): 10, str((_hr2641 + 1) % 24): 3},
+                                      "autoengage": True, "chat_on": True,
+                                      "last_autoengage": 0}
+        check("autoengage peak hour is busiest hour",
+              B._peak_hour(B.DATA["chats"]["-100123"]) == _hr2641)
+        check("autoengage picks due group at peak hour",
+              -100123 in B._pick_autoengage_groups(_now2641),
+              str(B._pick_autoengage_groups(_now2641)))
+        FakeMessage.outbox.clear()
+        _sent2641 = await B._autoengage_tick(_now2641)
+        check("autoengage tick sends one opener + stamps time",
+              _sent2641 == 1 and len(FakeMessage.outbox) == 1
+              and B.DATA["chats"]["-100123"]["last_autoengage"] == _now2641,
+              str(FakeMessage.outbox))
+        check("autoengage does not repeat within 23h",
+              -100123 not in B._pick_autoengage_groups(_now2641 + 3600))
+        B.DATA["chats"]["-100123"]["last_seen"] = _now2641 - 3 * 24 * 3600
+        B.DATA["chats"]["-100123"]["last_autoengage"] = 0
+        check("autoengage skips group inactive 48h+",
+              -100123 not in B._pick_autoengage_groups(_now2641))
+        B.DATA["chats"]["-100123"]["last_seen"] = _now2641
+        B.DATA["chats"]["-100123"]["autoengage"] = False
+        check("autoengage respects off toggle",
+              -100123 not in B._pick_autoengage_groups(_now2641))
+        _ae_chat = B.DATA["chats"]["-100123"]
+        _ae_chat["autoengage_idx"] = 0
+        check("autoengage rotates fun/game/flirty",
+              B._autoengage_opener(_ae_chat) in B.AUTOENGAGE_FUN
+              and B._autoengage_opener(_ae_chat) in B.AUTOENGAGE_GAME
+              and B._autoengage_opener(_ae_chat) in B.AUTOENGAGE_FLIRTY)
+        B.is_chat_admin = _not_admin2641
+        try:
+            FakeMessage.outbox.clear()
+            await B.cmd_autoengage(_app2641, FakeMessage("/autoengage off", uid=222, name="Ravi", chat_id=-100123))
+            check("autoengage non-admin refused",
+                  "Sirf admins" in FakeMessage.outbox[-1][1], str(FakeMessage.outbox))
+        finally:
+            B.is_chat_admin = _real_admin2641
+        FakeMessage.outbox.clear()
+        await B.cmd_autoengage(_app2641, FakeMessage("/autoengage off", uid=7966027018, name="Sanji", chat_id=-100123))
+        check("autoengage off sets toggle",
+              B.DATA["chats"]["-100123"].get("autoengage") is False
+              and any("OFF" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+
+        # help lists the new commands
+        check("help lists new commands",
+              "/mathquiz" in B.HELP_TEXT and "/story" in B.HELP_TEXT
+              and "/topweek" in B.HELP_TEXT and "/roleplay" in B.HELP_TEXT
+              and "/mode" in B.HELP_TEXT and "/autoengage" in B.HELP_TEXT)
+    finally:
+        B.DATA["users"] = _u2641
+        B.DATA["chats"] = _c2641
+        B.DATA["toggles"] = _t2641
+        B.DATA["recent"] = _r2641
+        B.is_chat_admin = _real_admin2641
+        B._MATH_QUIZ.clear()
+        B._STORIES.clear()
+        B._ROLEPLAY.clear()
+        B._WEEK_PENDING.clear()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

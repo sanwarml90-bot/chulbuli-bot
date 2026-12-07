@@ -215,7 +215,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.40"
+VERSION = "2.6.41"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -278,6 +278,7 @@ DEFAULT_USER = {
     "grid_points": 0, "wc_wins": 0, "last_free": 0,
     "miniapp_reward_day": "", "miniapp_rewarded_today": 0,
     "dm": False,  # v2.6.40: True when the user ever DM'd the bot (stats split)
+    "mode": "flirty",  # v2.6.41: personality mode (Flirty default)
 }
 
 
@@ -287,7 +288,8 @@ def _blank_data() -> dict:
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
             "ai_model": "auto", "ai_system": "",
-            "force_join": {"channel": 0, "username": "", "title": "", "invite": ""}}
+            "force_join": {"channel": 0, "username": "", "title": "", "invite": ""},
+            "default_mode": "flirty"}
 
 
 def load_data() -> dict:
@@ -314,6 +316,7 @@ def load_data() -> dict:
         data.setdefault("scheduled_broadcasts", [])
         data.setdefault("chess_matches", {})
         data.setdefault("force_join", {"channel": 0, "username": "", "title": "", "invite": ""})
+        data.setdefault("default_mode", "flirty")
         return data
     except FileNotFoundError:
         return _blank_data()
@@ -1058,6 +1061,28 @@ def track_user(message: Message) -> dict | None:
             day["date"] = today_key()
         counts = day.setdefault("counts", {})
         counts[str(user.id)] = counts.get(str(user.id), 0) + 1
+        # v2.6.41: weekly counts (ISO week, Monday reset) + peak-hour histogram.
+        # Week rollover: last week's #1 gets +500 coins; the announcement is
+        # stashed for group_text_handler to send (track_user is sync).
+        wk = chat.setdefault("msgs_week", {})
+        cur_week = week_key()
+        if wk.get("week") != cur_week:
+            prev = wk.get("counts") or {}
+            if prev:
+                top_uid = max(prev, key=lambda u: prev[u])
+                top_user = get_user(int(top_uid))
+                add_coins(top_user, 500)
+                _WEEK_PENDING[message.chat.id] = (
+                    f"🏆 **IS HAFTE KA TOP CHATTER: {top_user.get('name') or top_uid}!** "
+                    f"{prev[top_uid]} messages — +500 coins! 🎉")
+            wk.clear()
+            wk["week"] = cur_week
+            wk["counts"] = {}
+        counts_w = wk.setdefault("counts", {})
+        counts_w[str(user.id)] = counts_w.get(str(user.id), 0) + 1
+        hist = chat.setdefault("hour_hist", {})
+        h = _ist_hour()
+        hist[str(h)] = hist.get(str(h), 0) + 1
         save_data()
     return DATA["users"][str(user.id)]
 
@@ -1114,7 +1139,7 @@ START_TEXT = """hiee {name} 💕 main Chulbuli hun — games, masti aur economy,
 ⚔️ Actions: /rob /kill /protect /shield /revive
 ✨ Powers: /powers /act /mypowers
 🎵 Music: /play /queue /skip /pause /resume /stop /playlist /autoplay
-🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble /duel /slot
+🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble /duel /slot /mathquiz /story /topweek /roleplay /mode
 💬 Mujhse baat karo — main hamesha reply dungi!
 💞 Romance: /propose /marry /ship /divorce
 🛡️ Mods (admins): /warn /mute /ban /kick /pin /purge /del /tmute /tban /lock /unlock /slowmode /zombies /link /ginfo /utag /joining
@@ -1170,8 +1195,14 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 /bomb — pass the bomb, /pass
 /roulette <amount> <red/black/green/number>
 /bluff — bluff card game, /claim, /call
-/duel @user <amount> — duel challenge, jeetne wala poora pot le jata hai
+/duel @user <amount> — duel challenge, jeetne wala poora pot le jata hai (DM me mujhse duel karo)
 /slot <bet> — slot machine, 3 same = 10x, 💎💎💎 = 20x
+/mathquiz — ek sawal, pehla sahi jawab +100 coins (group + DM)
+/story — sab milke kahani likho, har line +50 coins (group + DM)
+/topweek — is hafte ke top chatters (DM me apna score)
+/roleplay — coffee/movie/drive date roleplay (group + DM)
+/mode — mera style badlo: Flirty / Sweet / Funny / Savage / Shy
+/autoengage — admin: peak time pe roz ek opener (on/off)
 /subway — solo runner, /jump /slide /dodge, /subwaytop
 /scribble — draw & guess (3 rounds)
 /end — active game khatam karo
@@ -6930,6 +6961,9 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
                         + "\n".join(f"- {f}" for f in facts[-15:]))
         parts.append(memory_block)
     parts.append(system)
+    mode_block = mode_system_block(_resolve_mode(chat_id, user_id, chat_type))
+    if mode_block:
+        parts.append(mode_block)
     system = "\n\n".join(parts)
     messages = [{"role": "system", "content": system}]
     if chat_id is not None:
@@ -7002,7 +7036,11 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
             if mem_name:
                 user_name = mem_name
         ongoing = _conversation_ongoing(chat_id, user_id)
-        if is_name_call(text):
+        if is_explicit_text(text):
+            # v2.6.41 boundary — explicit 18+ content: deflect playfully
+            # in character, never engage, in groups AND in DM.
+            reply = random.choice(EXPLICIT_DEFLECTS)
+        elif is_name_call(text):
             # Bare name call — Baka/Mimi style: short greeting, NO long AI reply.
             # But mid-conversation it is a continuation, never a greeting again.
             reply = _continue(user_name) if ongoing else _greet(user_name)
@@ -7223,7 +7261,7 @@ def _pick_math_group(now: int | None = None) -> int | None:
             continue
         if chat_id >= 0:
             continue
-        if game_state(chat_id) is not None or chat_id in _MATH_SINGLE:
+        if game_state(chat_id) is not None or chat_id in _MATH_SINGLE or chat_id in _MATH_QUIZ:
             continue
         if not chat_on() or not _chat_data(chat_id).get("chat_on", True):
             continue
@@ -7305,6 +7343,7 @@ def _schedule_background_tasks() -> None:
     loop.create_task(_proactive_loop())
     loop.create_task(_math_poster_loop())
     loop.create_task(_scheduled_broadcast_loop())  # v2.6.39: scheduled broadcasts
+    loop.create_task(_autoengage_loop())  # v2.6.41: daily peak-hour openers
     _chess_restore()  # v2.6.2: live chess matches survive a restart
 
 
@@ -9736,11 +9775,31 @@ async def cmd_duel(client: Client, message: Message):
     user = track_user(message)
     if user is None or is_banned(message.from_user.id):
         return
-    if message.chat.type == ChatType.PRIVATE:
-        await safe_reply(message, "Duel sirf group me hota hai 🙂")
-        return
     if not economy_on():
         await safe_reply(message, "Economy off hai 🙂")
+        return
+    if message.chat.type == ChatType.PRIVATE:
+        # v2.6.41: DM me user bot se duel karta hai — house stake, fair random.
+        _dm_parts = message.command or []
+        _dm_amount_text = ""
+        for _p in _dm_parts[1:]:
+            if parse_amount(_p, user) is not None:
+                _dm_amount_text = _p
+                break
+        _dm_amount = parse_amount(_dm_amount_text, user)
+        _dm_err = _validate_bet(_dm_amount, user)
+        if _dm_err:
+            await safe_reply(message, _dm_err if _dm_amount_text else "/duel <amount> likho — jaise /duel 500 🙂")
+            return
+        add_coins(user, -_dm_amount)
+        if random.choice([True, False]):
+            add_coins(user, _dm_amount * 2)
+            user["games_won"] = user.get("games_won", 0) + 1
+            save_data()
+            await safe_reply(message, f"⚔️ **DUEL vs CHULBULI!** {fmt_coins(_dm_amount)} vs {fmt_coins(_dm_amount)}\n🏆 **TUM JEET GAYE!** +{fmt_coins(_dm_amount * 2)} coins 🎉")
+        else:
+            save_data()
+            await safe_reply(message, f"⚔️ **DUEL vs CHULBULI!** {fmt_coins(_dm_amount)} vs {fmt_coins(_dm_amount)}\n😭 **MAIN JEET GAYI!** tumhare {fmt_coins(_dm_amount)} gaye. Dobara try karo!")
         return
     parts = message.command or []
     target = _target_user(message)
@@ -9895,6 +9954,670 @@ async def cmd_slot(client: Client, message: Message):
         await safe_reply(message, f"🎰 **[ {board} ]**\n😌 2 same aaye — paise wapas! {fmt_coins(amount)} mil gaye.")
     else:
         await safe_reply(message, f"🎰 **[ {board} ]**\n😭 Haar gaye — {fmt_coins(amount)} gaye. Dobara try karo!")
+
+
+# ---------------------------------------------------------------------------
+# Weekly top chatters + Story chain + Math quiz + Modes + Roleplay +
+# Auto-engagement (v2.6.41 — Sanji ka pick, 2026-12-07: ideas #29, #30, #34
+# + auto-engagement + personality modes + roleplay)
+# BOUNDARY: no explicit 18+ content, no sexual roleplay — flirty/teasing is
+# the cap, in groups AND in DM. Explicit input is deflected playfully.
+# ---------------------------------------------------------------------------
+MODES = {
+    "flirty": "💋 Flirty",
+    "sweet": "🍯 Sweet",
+    "funny": "😂 Funny",
+    "savage": "🔥 Savage",
+    "shy": "🙈 Shy",
+}
+MODE_PROMPTS = {
+    "flirty": "",  # base persona itself is flirty — nothing to add
+    "sweet": ("STYLE — SWEET MODE: extra sweet, caring aur soft bolo — jaise best "
+              "friend jo hamesha pyaar se baat karti hai. Roast mat karo, tease "
+              "halka rakho, hamesha warm raho."),
+    "funny": ("STYLE — FUNNY MODE: har jawab me humour daalo — funny one-liners, "
+              "mazedaar comparisons, hasi-mazaak. Roast bhi funny rakho, tez nahi."),
+    "savage": ("STYLE — SAVAGE MODE: tez roast style — witty comebacks, attitude, "
+               "beizzati wali funny lines, jaise group me dost ek dusre ko roast "
+               "karte hain. Phir bhi friendly raho, dil se dost hi ho."),
+    "shy": ("STYLE — SHY MODE: sharmili aur hesitant bolo — chhote jawab, 'umm', "
+            "'hehe', blush wali baatein. Zyada bold mat bano, dheere dheere khulo."),
+}
+_EXPLICIT_TERMS = [
+    "sex", "nude", "nudes", "naked", "porn", "boobs", "breast", "dick", "pussy",
+    "vagina", "penis", "blowjob", "handjob", "orgasm", "horny", "condom",
+    "xxx", "fuck me", "suck me", "suck my", "make love", "have sex",
+]
+_EXPLICIT_RE = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in _EXPLICIT_TERMS) + r")\b")
+EXPLICIT_DEFLECTS = [
+    "arre arre, itni jaldi nahi 🙈 chalo coffee peete hain, wahi kaafi hai",
+    "hehe, ye wali baatein nahi — kuch aur batao na, aaj kya chal raha hai",
+    "oye hoye, sharma gayi main to 🙈 topic change karte hain — gaana sunoge?",
+    "bas bas, ye line yahin rukti hai 😄 chalo koi game khelte hain",
+]
+_WEEK_PENDING: dict[int, str] = {}  # chat_id -> last week's winner announcement
+_MATH_QUIZ: dict[int, dict] = {}  # chat_id -> {answer, reward, gid, expires}
+MATH_QUIZ_REWARD = 100
+MATH_QUIZ_TTL = 30  # seconds to answer a /mathquiz question
+_STORIES: dict[int, dict] = {}  # chat_id -> {starter, lines, started_at, gid}
+STORY_MAX_LINES = 20
+STORY_LINE_MAX = 200
+STORY_LINE_COINS = 50
+_ROLEPLAY: dict[int, dict] = {}  # chat_id -> {scenario, starter, turns, last}
+RP_MAX_TURNS = 6
+RP_TTL = 600  # 10 min inactivity ends a roleplay quietly
+AUTOENGAGE_INTERVAL = 900  # 15 min between sweeps
+AUTOENGAGE_MIN_GAP = 23 * 3600  # ~once a day per group
+AUTOENGAGE_ACTIVE_WINDOW = 48 * 3600  # only groups active in the last 48h
+
+STORY_OPENERS = [
+    "ek baar ki baat hai, ek chhota sa gaon tha jahan ek billi rehti thi jo har raat chand ko dekh ke gaana gaati thi…",
+    "ek din ek chhota sa robot jungle me kho gaya, aur usse ek bolne wala ped mila…",
+    "kal raat mujhe ek sapna aaya — main ek udne wali cycle pe thi, aur neeche pura sheher roshni se jagmag tha…",
+    "ek purani haveli me ek khazana chhupa tha, aur uska raaz sirf ek toota hua khilona jaanta tha…",
+]
+STORY_BOT_LINES = [
+    "aur phir achanak bijli kadki, aur sab kuch badal gaya…",
+    "tabhi peeche se ek awaaz aayi — 'ruk jao, main bhi saath chalunga!'",
+    "ye sunke sab hasne lage, par kahani abhi khatam nahi hui thi…",
+    "aur usi waqt ek chhota sa titli aake unke kandhe pe baith gayi…",
+    "phir to jo hua, wo kisi ne socha bhi nahi tha…",
+]
+STORY_ENDINGS = [
+    "aur is tarah kahani khatam — sab khush, sab haste hue, aur billi aaj bhi chand ko dekh ke gaana gaati hai. THE END 😄",
+    "aur aakhir me sabko pata chala — asli khazana to dosti thi. THE END 💕",
+    "bas, kahani yahin khatam — par agle hafte phir milenge, nayi kahani ke saath! THE END 🎉",
+]
+
+RP_SCENARIOS = {
+    "coffee": {
+        "label": "☕ Coffee date",
+        "opener": "☕ coffee date shuru! hum dono ek cute si cafe me baithe hain, tumne do coffee order ki hain — ab bolo, pehle kya poochoge? 🙂",
+        "lines": [
+            "coffee to bahut achhi hai, par tumhari baatein usse bhi zyada achhi hain 🙂",
+            "tumhe pata hai, main pehli baar kisi ke saath aise coffee pe aayi hun",
+            "ek aur coffee? ya chalein thoda walk pe?",
+            "tumhari smile dekh ke coffee aur meethi lag rahi hai",
+            "agle hafte phir milte hain? same time, same cafe?",
+        ],
+        "end": "☕ coffee khatam, par baat-cheet nahi — aaj bahut maza aaya, phir kabhi coffee pe milte hain 🙂",
+    },
+    "movie": {
+        "label": "🎬 Movie date",
+        "opener": "🎬 movie date! hum dono popcorn leke baithe hain, lights dim ho rahi hain — kaunsi movie dekhni hai, tum choose karo 🙂",
+        "lines": [
+            "ye scene dekh ke to main darr gayi 🙈 popcorn share kar lo na",
+            "popcorn khatam ho gaya, tumhara wala loon?",
+            "interval me ice cream khaate hain!",
+            "ye wala gaana kitna achha hai, mujhe ye movie bahut pasand aa rahi hai",
+            "movie khatam hone ke baad bahar walk karte hain",
+        ],
+        "end": "🎬 movie khatam — aaj ka din yaad rahega, phir kabhi movie date pe chalte hain 🙂",
+    },
+    "drive": {
+        "label": "🚗 Long drive",
+        "opener": "🚗 long drive! main passenger seat pe baithi hun, tum drive kar rahe ho — music kaunsa lagau? 🙂",
+        "lines": [
+            "ye road kitni sundar hai, khidki khol ke hawa aane do",
+            "tum drive bahut achhe karte ho, main to so gayi thi thodi der 😄",
+            "chalo kisi dhabe pe ruk ke chai peete hain",
+            "raat ho gayi, lights kitni sundar lag rahi hain",
+            "ek aur round? mujhe ghar jaane ka mann nahi kar raha",
+        ],
+        "end": "🚗 drive khatam — ghar pahunch gaye, aaj bahut maza aaya, phir kabhi long drive pe chalte hain 🙂",
+    },
+    "rain": {
+        "label": "🌧️ Rain walk",
+        "opener": "🌧️ baarish me walk! hum dono bheeg rahe hain, chhata ek hi hai — paas aao na 🙂",
+        "lines": [
+            "baarish kitni achhi lag rahi hai, bheegna kitna maza aata hai",
+            "tumhare baal bheeg gaye, kitne cute lag rahe ho 😄",
+            "chalo pakode khaate hain, baarish + pakode = best combo",
+            "bijli kadki, main darr gayi 🙈",
+            "baarish ruk gayi, par ye walk yaad rahegi",
+        ],
+        "end": "🌧️ baarish ruk gayi — aaj ki walk bahut achhi thi, phir kabhi baarish me milte hain 🙂",
+    },
+    "stars": {
+        "label": "✨ Stargazing",
+        "opener": "✨ stargazing! hum dono chhat pe baithe hain, taare dekh rahe hain — wo wala taara dekha? 🙂",
+        "lines": [
+            "aaj aasmaan kitna saaf hai, kitne taare dikh rahe hain",
+            "tumhe pata hai, main taaron ko dekh ke hamesha kuch wish karti hun",
+            "wo wala taara sabse chamkila hai, bilkul tumhari tarah 😄",
+            "thand lag rahi hai, paas aao na",
+            "ek shooting star! jaldi wish maango!",
+        ],
+        "end": "✨ taare dekhna khatam — aaj ki raat yaad rahegi, phir kabhi stargazing karte hain 🙂",
+    },
+}
+
+AUTOENGAGE_FUN = [
+    "aaj ka sawal: chai ya coffee? ☕ sach sach batao",
+    "sabse funny movie kaunsi hai? batao batao, mujhe bhi dekhni hai 😄",
+    "agar tumhe ek superpower mile to kya loge? main to flying lungi ✈️",
+    "aaj mood kaisa hai sabka? 🙂 mujhe bhi batao na",
+    "kya khaaya aaj? sach sach batao, bhookh lag gayi mujhe 😄",
+]
+AUTOENGAGE_GAME = [
+    "chalo /wordguess khelte hain, kaun jeetega dekhte hain 🙂",
+    "koi /mathquiz khele? pehla sahi jawab +100 coins! 🧮",
+    "bore ho rahe ho? /slot try karo, jackpot bhi hai 🎰",
+    "story sunni hai? /story start karo, sab milke likhte hain 📖",
+    "aaj /topweek dekha? is hafte ka top chatter kaun hai 👀",
+]
+AUTOENGAGE_FLIRTY = [
+    "miss kar rahi thi tum sabko, kahan gaye the sab? 🙈",
+    "itni der se koi baat hi nahi kar raha, main bore ho gayi 😄",
+    "hiee, kya chal raha hai? mujhe bhi batao na 💕",
+    "aaj to main full mood me hun, baat karo na yaar",
+    "tum sab itne chup kyun ho? main yahin hun, bolo na 🙂",
+]
+
+
+def is_explicit_text(text: str) -> bool:
+    """True when the text pushes explicit 18+ / sexual content (v2.6.41
+    boundary — flirty/teasing is the cap, never explicit)."""
+    if not text:
+        return False
+    low = re.sub(r"[^a-z0-9 ]", " ", text.lower())
+    return bool(_EXPLICIT_RE.search(f" {low} "))
+
+
+def week_key(now: datetime | None = None) -> str:
+    """ISO week key (Monday-based) — weekly counters reset on this."""
+    d = (now or datetime.now(timezone.utc)).date()
+    iso = d.isocalendar()
+    return f"{iso[0]}-W{iso[1]:02d}"
+
+
+def _ist_hour(now: datetime | None = None) -> int:
+    """Current hour in IST (Asia/Kolkata, UTC+5:30) — peak-hour tracking."""
+    dt = now or datetime.now(timezone.utc)
+    return dt.astimezone(timezone(timedelta(hours=5, minutes=30))).hour
+
+
+def mode_system_block(mode: str) -> str:
+    """Extra system-prompt block for a personality mode (Flirty is the base
+    persona itself, so it adds nothing)."""
+    return MODE_PROMPTS.get(mode or "flirty", "")
+
+
+def _resolve_mode(chat_id: int | None, user_id: int | None, chat_type: str | None) -> str:
+    """Which mode applies here: DM -> the user's personal mode, group -> the
+    group's mode (admin-set). Default everywhere is Flirty."""
+    if chat_type == "private":
+        if user_id is not None:
+            return (DATA.get("users", {}).get(str(user_id)) or {}).get("mode", "flirty") or "flirty"
+        return DATA.get("default_mode", "flirty") or "flirty"
+    chat = (DATA.get("chats", {}) or {}).get(str(chat_id)) or {}
+    return chat.get("mode", "flirty") or "flirty"
+
+
+def _set_mode(chat_id: int, uid: int, mode: str, is_group: bool) -> bool:
+    """Store a mode (DM -> user record, group -> chat record). False when the
+    mode name is unknown."""
+    if mode not in MODES:
+        return False
+    if is_group:
+        _chat_data(chat_id)["mode"] = mode
+    else:
+        get_user(uid)["mode"] = mode
+    save_data()
+    return True
+
+
+# --- Weekly top chatters (#29) ---
+def _week_top(chat_id: int, limit: int = 10) -> list[tuple[str, int]]:
+    """Top chatters of the current week in this group, (uid, count)."""
+    chat = DATA.get("chats", {}).get(str(chat_id)) or {}
+    wk = chat.get("msgs_week") or {}
+    if wk.get("week") != week_key():
+        return []
+    counts = wk.get("counts") or {}
+    return sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+
+
+def _week_user_total(uid: int) -> tuple[int, int]:
+    """(total messages this week across all groups, rank) for one user."""
+    cur = week_key()
+    totals: dict[str, int] = {}
+    for chat in DATA.get("chats", {}).values():
+        wk = chat.get("msgs_week") or {}
+        if wk.get("week") != cur:
+            continue
+        for u, c in (wk.get("counts") or {}).items():
+            totals[u] = totals.get(u, 0) + int(c)
+    total = totals.get(str(uid), 0)
+    rank = 1 + sum(1 for v in totals.values() if v > total) if total else 0
+    return total, rank
+
+
+@app.on_message(filters.command(["topweek"]))
+@guarded
+async def cmd_topweek(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if message.chat.type == ChatType.PRIVATE:
+        # v2.6.41: DM me apne khud ke weekly stats/rank dikhao
+        total, rank = _week_user_total(message.from_user.id)
+        if not total:
+            await safe_reply(message, "is hafte tumne kisi group me message nahi bheja — group me baat karo, yahan rank banega 🙂")
+            return
+        await safe_reply(message, f"📊 **Tumhara is hafte ka score**\n💬 Messages: {total}\n🏆 Rank: #{rank}")
+        return
+    top = _week_top(message.chat.id)
+    if not top:
+        await safe_reply(message, "is hafte abhi kisi ne message nahi bheja — pehle baat karo, phir top list banegi 🙂")
+        return
+    lines = ["🏆 **IS HAFTE KE TOP CHATTERS**\n"]
+    for i, (uid, count) in enumerate(top, 1):
+        name = DATA["users"].get(uid, {}).get("name") or uid
+        medal = ["🥇", "🥈", "🥉"][i - 1] if i <= 3 else f"{i}."
+        lines.append(f"{medal} {name} — {count} messages")
+    lines.append("\n#1 ko hafte ke end pe +500 coins milenge! 🎉")
+    await safe_reply(message, "\n".join(lines))
+
+
+# --- Story chain (#30) ---
+def _story_text(chat_id: int) -> str:
+    st = _STORIES.get(chat_id)
+    if not st:
+        return ""
+    lines = [f"📖 **KAHANI** — {len(st['lines'])}/{STORY_MAX_LINES} lines\n"]
+    for i, (_, name, text) in enumerate(st["lines"], 1):
+        lines.append(f"{i}. {name}: {text}")
+    return "\n".join(lines)
+
+
+@app.on_message(filters.command(["story"]))
+@guarded
+async def cmd_story(client: Client, message: Message):
+    if not games_on():
+        await safe_reply(message, "Games abhi off hain 🙂")
+        return
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    parts = message.command or []
+    sub = parts[1].lower() if len(parts) >= 2 else ""
+    is_dm = message.chat.type == ChatType.PRIVATE
+    if sub == "start":
+        if message.chat.id in _STORIES:
+            await safe_reply(message, "ek kahani pehle se chal rahi hai — /story read se padho ya /story end se khatam karo 🙂")
+            return
+        opener = random.choice(STORY_OPENERS)
+        _STORIES[message.chat.id] = {"starter": message.from_user.id,
+                                     "lines": [(0, "Chulbuli", opener)],
+                                     "started_at": int(time.time()),
+                                     "gid": f"story-{int(time.time() * 1000)}"}
+        await safe_reply(message, f"📖 **KAHANI SHURU!**\n\n{opener}\n\napni line jodne ke liye /story add <line> likho (+50 coins, max {STORY_MAX_LINES} lines) 🙂")
+        return
+    if sub == "add":
+        st = _STORIES.get(message.chat.id)
+        if not st:
+            await safe_reply(message, "pehle /story start karo — kahani shuru karo phir line jodo 🙂")
+            return
+        line = " ".join(parts[2:]).strip()
+        if not line:
+            await safe_reply(message, "/story add <line> likho — jaise /story add aur phir wo bhaag gaya 🙂")
+            return
+        if len(line) > STORY_LINE_MAX:
+            await safe_reply(message, f"line bahut lambi hai — {STORY_LINE_MAX} characters se kam likho 🙂")
+            return
+        if len(st["lines"]) >= STORY_MAX_LINES:
+            await safe_reply(message, "kahani poori ho gayi — /story end se khatam karo 🙂")
+            return
+        st["lines"].append((message.from_user.id, display_name(message.from_user), line))
+        add_coins(user, STORY_LINE_COINS)
+        add_xp(user, 5)
+        save_data()
+        if is_dm and len(st["lines"]) < STORY_MAX_LINES:
+            # DM me bot bhi kahani likhta hai — user ke saath milke
+            bot_line = random.choice(STORY_BOT_LINES)
+            st["lines"].append((0, "Chulbuli", bot_line))
+            await safe_reply(message, f"line add ho gayi! +{STORY_LINE_COINS} coins 🪙\n\nmeri line: {bot_line}")
+        else:
+            await safe_reply(message, f"line add ho gayi! +{STORY_LINE_COINS} coins 🪙 ({len(st['lines'])}/{STORY_MAX_LINES})")
+        return
+    if sub == "read":
+        if message.chat.id not in _STORIES:
+            await safe_reply(message, "koi kahani chal nahi rahi — /story start karo 🙂")
+            return
+        await safe_reply(message, _story_text(message.chat.id))
+        return
+    if sub == "end":
+        st = _STORIES.get(message.chat.id)
+        if not st:
+            await safe_reply(message, "koi kahani chal nahi rahi — /story start karo 🙂")
+            return
+        if not is_dm and message.from_user.id != st["starter"] \
+                and not await is_chat_admin(client, message.chat.id, message.from_user.id):
+            await safe_reply(message, "kahani sirf shuru karne wala ya admin khatam kar sakta hai 🙂")
+            return
+        _STORIES.pop(message.chat.id, None)
+        ending = random.choice(STORY_ENDINGS)
+        await safe_reply(message, _story_text(message.chat.id) + f"\n\n{ending}")
+        return
+    await safe_reply(message, "📖 **Story Chain** — sab milke ek kahani likhte hain!\n"
+                              "/story start — kahani shuru karo\n"
+                              f"/story add <line> — apni line jodo (+{STORY_LINE_COINS} coins, max {STORY_LINE_MAX} chars)\n"
+                              "/story read — kahani abhi tak\n"
+                              "/story end — kahani khatam karo (funny ending ke saath)")
+
+
+# --- Math quiz (#34) ---
+async def _mathquiz_timeout(chat_id: int, gid: str, seconds: int) -> None:
+    """Reveal the answer when nobody answers in time (quiet expiry)."""
+    await asyncio.sleep(seconds)
+    state = _MATH_QUIZ.get(chat_id)
+    if state and state.get("gid") == gid:
+        _MATH_QUIZ.pop(chat_id, None)
+        try:
+            await app.send_message(chat_id, f"⏰ Time up! Jawab tha: **{state['answer']}**")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@app.on_message(filters.command(["mathquiz"]))
+@guarded
+async def cmd_mathquiz(client: Client, message: Message):
+    if not games_on():
+        await safe_reply(message, "Games abhi off hain 🙂")
+        return
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if game_state(message.chat.id):
+        await safe_reply(message, "Is chat me pehle se ek game chal raha hai 🙂")
+        return
+    if message.chat.id in _MATH_SINGLE:
+        await safe_reply(message, "Ek math question pehle se khula hai — pehle uska jawab do 🙂")
+        return
+    if message.chat.id in _MATH_QUIZ:
+        await safe_reply(message, "Ek math quiz pehle se chal raha hai 🙂")
+        return
+    difficulty = random.choice(["easy", "easy", "medium"])
+    question, answer = math_question(difficulty)
+    gid = f"mq-{int(time.time() * 1000)}"
+    _MATH_QUIZ[message.chat.id] = {"answer": answer, "reward": MATH_QUIZ_REWARD,
+                                   "gid": gid, "expires": int(time.time()) + MATH_QUIZ_TTL}
+    await safe_reply(message, f"🧮 **MATH QUIZ!**\n{question}\npehla sahi jawab = +{MATH_QUIZ_REWARD} coins! ({MATH_QUIZ_TTL} sec)")
+    asyncio.create_task(_mathquiz_timeout(message.chat.id, gid, MATH_QUIZ_TTL))
+
+
+async def handle_mathquiz_answer(message: Message) -> bool:
+    """First exact-number answer wins the quiz; wrong numbers fall through
+    so normal chat is never eaten."""
+    state = _MATH_QUIZ.get(message.chat.id)
+    if not state:
+        return False
+    text = (message.text or "").strip()
+    if not re.fullmatch(r"-?\d+", text):
+        return False
+    if int(text) == state["answer"]:
+        _MATH_QUIZ.pop(message.chat.id, None)
+        user = get_user(message.from_user.id)
+        add_coins(user, state["reward"])
+        add_xp(user, 5)
+        save_data()
+        await safe_reply(message,
+                         f"✅ sahi jawab! **{display_name(message.from_user)}** +{state['reward']} coins! 🎉",
+                         reply_to_message_id=message.id)
+        return True
+    return False
+
+
+# --- Personality modes ---
+@app.on_message(filters.command(["mode"]))
+@guarded
+async def cmd_mode(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    parts = message.command or []
+    is_group = message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+    if len(parts) >= 2:
+        mode = parts[1].lower()
+        if mode not in MODES:
+            await safe_reply(message, "ye mode nahi hai 🙂 modes: " + ", ".join(MODES))
+            return
+        if is_group and not await is_chat_admin(client, message.chat.id, message.from_user.id):
+            await safe_reply(message, "Sirf admins group ka mode badal sakte hain 🙂")
+            return
+        _set_mode(message.chat.id, message.from_user.id, mode, is_group)
+        await safe_reply(message, f"🎭 Mode set: **{MODES[mode]}** 🙂")
+        return
+    cur = _resolve_mode(message.chat.id, message.from_user.id,
+                        "private" if message.chat.type == ChatType.PRIVATE else "group")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"mode:{key}")]
+                               for key, label in MODES.items()])
+    await safe_reply(message, f"🎭 **Apna mode chuno** — abhi: {MODES.get(cur, cur)}",
+                     reply_markup=kb)
+
+
+@app.on_callback_query(filters.regex(r"^mode:"))
+@guarded
+async def mode_callbacks(client: Client, query):
+    try:
+        mode = query.data.split(":", 1)[1]
+    except (ValueError, AttributeError, IndexError):
+        return
+    if mode not in MODES:
+        await query.answer("Ye mode nahi hai 🙂", show_alert=True)
+        return
+    chat = query.message.chat if query.message else None
+    if chat is None or query.from_user is None:
+        return
+    is_group = chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+    if is_group and not await is_chat_admin(client, chat.id, query.from_user.id):
+        await query.answer("Sirf admins group ka mode badal sakte hain 🙂", show_alert=True)
+        return
+    _set_mode(chat.id, query.from_user.id, mode, is_group)
+    try:
+        await query.message.edit_text(f"🎭 Mode set: **{MODES[mode]}** 🙂")
+    except Exception:  # noqa: BLE001
+        pass
+    await query.answer(f"Mode: {MODES[mode]}")
+
+
+# --- Roleplay (wholesome/flirty only — never explicit) ---
+def _rp_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton(v["label"], callback_data=f"rp:{k}")]
+                                 for k, v in RP_SCENARIOS.items()])
+
+
+async def _rp_start(client: Client, message: Message, scenario: str) -> None:
+    if message.chat.id in _ROLEPLAY:
+        await safe_reply(message, "ek roleplay pehle se chal rahi hai — khatam karne ke liye /roleplay end likho 🙂")
+        return
+    _ROLEPLAY[message.chat.id] = {"scenario": scenario, "starter": message.from_user.id,
+                                  "turns": 0, "last": int(time.time())}
+    await safe_reply(message, RP_SCENARIOS[scenario]["opener"])
+
+
+@app.on_message(filters.command(["roleplay"]))
+@guarded
+async def cmd_roleplay(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    parts = message.command or []
+    if len(parts) >= 2 and parts[1].lower() == "end":
+        if message.chat.id in _ROLEPLAY:
+            _ROLEPLAY.pop(message.chat.id, None)
+            await safe_reply(message, "roleplay khatam 🙂 phir kabhi!")
+        else:
+            await safe_reply(message, "koi roleplay chal hi nahi rahi 🙂")
+        return
+    if len(parts) >= 2 and parts[1].lower() in RP_SCENARIOS:
+        await _rp_start(client, message, parts[1].lower())
+        return
+    if message.chat.id in _ROLEPLAY:
+        await safe_reply(message, "ek roleplay pehle se chal rahi hai — khatam karne ke liye /roleplay end likho 🙂")
+        return
+    await safe_reply(message, "🎭 **Roleplay — scenario chuno:**", reply_markup=_rp_keyboard())
+
+
+@app.on_callback_query(filters.regex(r"^rp:"))
+@guarded
+async def roleplay_callbacks(client: Client, query):
+    try:
+        scenario = query.data.split(":", 1)[1]
+    except (ValueError, AttributeError, IndexError):
+        return
+    if scenario not in RP_SCENARIOS:
+        await query.answer("Ye scenario nahi hai 🙂", show_alert=True)
+        return
+    chat = query.message.chat if query.message else None
+    if chat is None or query.from_user is None:
+        return
+    if chat.id in _ROLEPLAY:
+        await query.answer("Ek roleplay pehle se chal rahi hai 🙂", show_alert=True)
+        return
+    _ROLEPLAY[chat.id] = {"scenario": scenario, "starter": query.from_user.id,
+                          "turns": 0, "last": int(time.time())}
+    try:
+        await query.message.edit_text(RP_SCENARIOS[scenario]["opener"])
+    except Exception:  # noqa: BLE001
+        pass
+    await query.answer("Roleplay shuru! 🎭")
+
+
+async def handle_roleplay_message(message: Message) -> bool:
+    """In-character replies while a roleplay is active. Only the starter's
+    messages count in a group (others chat normally); in DM it is the user.
+    Explicit input is deflected and does NOT advance the roleplay."""
+    st = _ROLEPLAY.get(message.chat.id)
+    if not st:
+        return False
+    if message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) \
+            and message.from_user.id != st["starter"]:
+        return False
+    if int(time.time()) - int(st.get("last", 0)) > RP_TTL:
+        _ROLEPLAY.pop(message.chat.id, None)
+        return False
+    text = message.text or ""
+    if is_explicit_text(text):
+        await safe_reply(message, random.choice(EXPLICIT_DEFLECTS))
+        return True
+    sc = RP_SCENARIOS[st["scenario"]]
+    st["turns"] = int(st.get("turns", 0)) + 1
+    st["last"] = int(time.time())
+    if st["turns"] >= RP_MAX_TURNS:
+        _ROLEPLAY.pop(message.chat.id, None)
+        await safe_reply(message, sc["end"])
+        return True
+    line = sc["lines"][(st["turns"] - 1) % len(sc["lines"])]
+    await safe_reply(message, line)
+    return True
+
+
+# --- Auto-engagement: one opener a day at the group's peak active hour ---
+def _peak_hour(chat: dict) -> int | None:
+    """Busiest message hour (IST) for this group, or None with no history.
+    Ties go to the earliest hour (deterministic)."""
+    hist = chat.get("hour_hist") or {}
+    if not hist:
+        return None
+    best: int | None = None
+    best_count = -1
+    for h in sorted(hist, key=lambda x: int(x)):
+        c = int(hist[h])
+        if c > best_count:
+            best_count = c
+            best = int(h)
+    return best
+
+
+def _pick_autoengage_groups(now: int | None = None) -> list[int]:
+    """Groups due for their daily opener right now: autoengage ON, chat ON,
+    active in the last 48h, current IST hour is their peak hour, and no
+    opener in the last ~23h. Pure selection logic."""
+    now = int(now if now is not None else time.time())
+    cur_hour = _ist_hour()
+    out: list[int] = []
+    for key, chat in DATA.get("chats", {}).items():
+        try:
+            chat_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        if chat_id >= 0:
+            continue
+        if not chat.get("autoengage", True):
+            continue
+        if not chat_on() or not chat.get("chat_on", True):
+            continue
+        last_seen = int(chat.get("last_seen", 0) or 0)
+        if not last_seen or now - last_seen > AUTOENGAGE_ACTIVE_WINDOW:
+            continue
+        if _peak_hour(chat) != cur_hour:
+            continue
+        last = int(chat.get("last_autoengage", 0) or 0)
+        if now - last < AUTOENGAGE_MIN_GAP:
+            continue
+        out.append(chat_id)
+    return out
+
+
+def _autoengage_opener(chat: dict) -> str:
+    """Rotate fun question -> game invite -> flirty line, one per day."""
+    idx = int(chat.get("autoengage_idx", 0) or 0)
+    chat["autoengage_idx"] = idx + 1
+    pool = [AUTOENGAGE_FUN, AUTOENGAGE_GAME, AUTOENGAGE_FLIRTY][idx % 3]
+    return random.choice(pool)
+
+
+async def _autoengage_tick(now: int | None = None) -> int:
+    """Send today's opener to every due group. Returns how many got one."""
+    now = int(now if now is not None else time.time())
+    sent = 0
+    for chat_id in _pick_autoengage_groups(now):
+        chat = _chat_data(chat_id)
+        text = _autoengage_opener(chat)
+        try:
+            await app.send_message(chat_id, text)
+            chat["last_autoengage"] = now
+            chat["last_bot_spoke"] = now
+            record_recent(chat_id, 0, "Chulbuli", text, None, is_bot=True)
+            sent += 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] autoengage failed ({chat_id}): {exc!r}")
+    if sent:
+        save_data()
+    return sent
+
+
+async def _autoengage_loop() -> None:
+    """Every 15 minutes, check for groups due their daily opener. Never dies."""
+    while True:
+        try:
+            await asyncio.sleep(AUTOENGAGE_INTERVAL)
+            await _autoengage_tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] autoengage loop error: {exc!r}")
+
+
+@app.on_message(filters.command(["autoengage"]))
+@guarded
+async def cmd_autoengage(client: Client, message: Message):
+    if not await _group_admin_gate(client, message, "auto-engagement"):
+        return
+    parts = message.command or []
+    chat = _chat_data(message.chat.id)
+    if len(parts) >= 2 and parts[1].lower() in ("on", "off"):
+        chat["autoengage"] = parts[1].lower() == "on"
+        save_data()
+        if chat["autoengage"]:
+            await safe_reply(message, "auto-engagement ON hai — har 24 ghante me ek baar peak time pe main baat shuru karungi 🙂")
+        else:
+            await safe_reply(message, "auto-engagement OFF — ab main khud se baat shuru nahi karungi 🙂")
+        return
+    cur = chat.get("autoengage", True)
+    await safe_reply(message, f"auto-engagement abhi {'ON ✅' if cur else 'OFF ❌'} hai — badalne ke liye /autoengage on ya /autoengage off likho 🙂")
 
 
 # ---------------------------------------------------------------------------
@@ -10411,6 +11134,8 @@ def _chat_data(chat_id: int) -> dict:
     chat.setdefault("welcome", "")
     chat.setdefault("goodbye", "")
     chat.setdefault("wordfilter", [])
+    chat.setdefault("mode", "flirty")  # v2.6.41: group personality mode
+    chat.setdefault("autoengage", True)  # v2.6.41: daily peak-hour opener
     return chat
 
 
@@ -11936,6 +12661,7 @@ def owner_panel_text() -> str:
         f"🤖 AI Model: {model}\n"
         f"🔑 API Key: {_ai_key_masked(provider)}\n"
         f"✏️ System Prompt: {'custom ✅' if custom_prompt else 'default'}\n"
+        f"🎭 Default mode: {MODES.get(DATA.get('default_mode', 'flirty'), 'Flirty')}\n"
     )
     if _AI_LAST_ERROR:
         # v2.6.8: last AI error is visible in the panel too.
@@ -13283,6 +14009,13 @@ async def group_text_handler(client: Client, message: Message):
     _music_schedule_startup()
     _schedule_background_tasks()
     _schedule_peer_cache_population()
+    # v2.6.41: last week's top-chatter announcement (set by track_user on rollover)
+    _wp = _WEEK_PENDING.pop(message.chat.id, None)
+    if _wp:
+        try:
+            await app.send_message(message.chat.id, _wp)
+        except Exception:  # noqa: BLE001
+            pass
     # Baka-style . / ! mod commands
     if text.startswith((".", "!")):
         if await handle_dot_command(client, message):
@@ -13378,6 +14111,8 @@ async def group_text_handler(client: Client, message: Message):
         return
     if await handle_math_answer(message):
         return
+    if await handle_mathquiz_answer(message):
+        return
     if await handle_number_guess(message):
         return
     if await handle_jumble_guess(message):
@@ -13385,6 +14120,8 @@ async def group_text_handler(client: Client, message: Message):
     if await handle_charades_guess(message):
         return
     if await handle_scribble_guess(message):
+        return
+    if await handle_roleplay_message(message):
         return
     # Mimi-style +actions (reply-based: +hug, +kiss, ...)
     if await handle_plus_action(message):
@@ -13438,6 +14175,10 @@ async def private_text_handler(client: Client, message: Message):
     _schedule_background_tasks()
     _schedule_peer_cache_population()
     if await handle_owner_pending(message):
+        return
+    if await handle_mathquiz_answer(message):
+        return
+    if await handle_roleplay_message(message):
         return
     if not chat_on():
         return
