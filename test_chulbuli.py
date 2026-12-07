@@ -7437,10 +7437,9 @@ async def main():
         FakeApp.calls.clear()
         await B.do_broadcast("media cap", kind="photo", file_id="PHOTO1")
         _photos = [c for c in FakeApp.calls if c[0] == "send_photo"]
-        check("broadcast media photo: send_photo with announcement caption",
+        check("broadcast media photo: send_photo with exact caption, no header",
               len(_photos) == 3 and all(p[2] == "PHOTO1" for p in _photos)
-              and all("media cap" in (p[3].get("caption") or "") for p in _photos)
-              and all("Chulbuli Announcement" in (p[3].get("caption") or "") for p in _photos),
+              and all((p[3].get("caption") or "") == "media cap" for p in _photos),
               str(_photos))
         FakeApp.calls.clear()
         await B.do_broadcast("vid cap", kind="video", file_id="VID1")
@@ -7794,13 +7793,15 @@ async def main():
         FakeMessage.edits.clear()
         _dq_acc = FakeCallbackQuery("duel:accept:111", uid=333,
                                     message=FakeMessage("", uid=333, chat_id=-100123))
+        _gw111 = B.DATA["users"]["111"].get("games_won", 0)
+        _gw333 = B.DATA["users"]["333"].get("games_won", 0)
         await B.duel_callbacks(_app2640, _dq_acc)
         _c111 = B.DATA["users"]["111"]["coins"]
         _c333 = B.DATA["users"]["333"]["coins"]
         check("duel accept transfers pot (winner 5500, loser 4500)",
               B._DUELS == {} and sorted([_c111, _c333]) == [4500, 5500]
-              and max(B.DATA["users"]["111"].get("games_won", 0),
-                      B.DATA["users"]["333"].get("games_won", 0)) == 1
+              and (B.DATA["users"]["111"].get("games_won", 0) - _gw111,
+                   B.DATA["users"]["333"].get("games_won", 0) - _gw333) in [(1, 0), (0, 1)]
               and any("DUEL RESULT" in e[1] for e in FakeMessage.edits),
               f"coins={_c111},{_c333} edits={[e[1][:60] for e in FakeMessage.edits]}")
         B.DATA["users"]["111"]["coins"] = 5000
@@ -8514,6 +8515,324 @@ async def main():
         B._STORIES.clear()
         B._ROLEPLAY.clear()
         B._WEEK_PENDING.clear()
+
+    # ---- v2.6.42: dispatch routing for the new commands ----
+    for _cmd2642, _h2642 in {"hug": "cmd_action", "kiss": "cmd_action",
+                            "slap": "cmd_action", "couple": "cmd_couple",
+                            "love": "cmd_love", "streak": "cmd_streak",
+                            "crush": "cmd_crush", "crushhint": "cmd_crushhint",
+                            "dailymsg": "cmd_dailymsg"}.items():
+        check(f"dispatch v2642 /{_cmd2642} -> {_h2642}",
+              DISPATCH_MAP.get(_cmd2642) == _h2642, f"got {DISPATCH_MAP.get(_cmd2642)}")
+
+    # ---- v2.6.42 features ----
+    _app2642 = FakeApp()
+    _u2642 = B.DATA["users"]
+    _c2642 = B.DATA["chats"]
+    _t2642 = dict(B.DATA.get("toggles", {}))
+    _r2642 = B.DATA.get("recent", {})
+    _names2642 = dict(FakeApp.users_by_name)
+
+    try:
+        B.DATA["toggles"] = {"games": True, "economy": True, "chat": True, "ai": True, "music": True}
+        B.DATA["users"] = {"111": dict(B.DEFAULT_USER, name="Tester", coins=5000),
+                           "222": dict(B.DEFAULT_USER, name="Ravi", coins=5000),
+                           "333": dict(B.DEFAULT_USER, name="Meena", coins=5000)}
+        B.DATA["chats"] = {"-100123": {"title": "Test Group", "msgs": {"111": 5, "222": 3, "333": 1}, "warns": {}}}
+        B.DATA["recent"] = {}
+        FakeApp.users_by_name = {"ravi": FakeUser(222, "Ravi", "ravi"),
+                                 "meena": FakeUser(333, "Meena", "meena")}
+
+        # ---- pure helpers: IST dates, streak, love, couple ----
+        check("ist prev date rolls back across year boundary",
+              B._prev_date_key("2026-01-01") == "2025-12-31"
+              and B._prev_date_key("2026-12-07") == "2026-12-06")
+        _su2642 = dict(B.DEFAULT_USER, name="S", streak=3, streak_best=5,
+                       streak_last=B._ist_date_key(-1))
+        check("streak +1 on consecutive day, best kept",
+              B._streak_touch(_su2642) is True and _su2642["streak"] == 4
+              and _su2642["streak_best"] == 5
+              and _su2642["streak_last"] == B._ist_date_key(), str(_su2642))
+        check("streak same day is a no-op",
+              B._streak_touch(_su2642) is False and _su2642["streak"] == 4)
+        _su2642b = dict(B.DEFAULT_USER, name="S", streak=3, streak_best=5,
+                        streak_last=B._ist_date_key(-3))
+        check("streak resets after a missed day",
+              B._streak_touch(_su2642b) is True and _su2642b["streak"] == 1
+              and _su2642b["streak_best"] == 5)
+        _su2642c = dict(B.DEFAULT_USER, name="S", streak=0, streak_best=0, streak_last="")
+        check("streak starts at 1 on first day",
+              B._streak_touch(_su2642c) is True and _su2642c["streak"] == 1
+              and _su2642c["streak_best"] == 1)
+        _su2642d = dict(B.DEFAULT_USER, name="S", streak=1, streak_best=1,
+                        streak_last="2026-12-06")
+        check("streak explicit dates: consecutive +1",
+              B._streak_touch(_su2642d, "2026-12-07") is True and _su2642d["streak"] == 2)
+        _su2642e = dict(B.DEFAULT_USER, name="S", streak=9, streak_best=9,
+                        streak_last="2026-12-01")
+        check("streak explicit dates: gap resets to 1",
+              B._streak_touch(_su2642e, "2026-12-07") is True and _su2642e["streak"] == 1)
+        _lp2642 = B._love_percent(111, 222, "2026-12-07")
+        check("love % deterministic per pair per day + order-independent",
+              0 <= _lp2642 <= 100
+              and _lp2642 == B._love_percent(222, 111, "2026-12-07")
+              and _lp2642 == B._love_percent(111, 222, "2026-12-07"), str(_lp2642))
+        check("love verdict bands",
+              "Perfect" in B._love_verdict(95) and "Strong" in B._love_verdict(75)
+              and "dost" in B._love_verdict(10))
+        _cp2642 = B._couple_pick(-100123, [111, 222, 333], "2026-12-07")
+        check("couple deterministic per group per day, distinct pair",
+              _cp2642 is not None and len(set(_cp2642)) == 2
+              and set(_cp2642) <= {111, 222, 333}
+              and _cp2642 == B._couple_pick(-100123, [111, 222, 333], "2026-12-07"),
+              str(_cp2642))
+        check("couple needs at least 2 candidates",
+              B._couple_pick(-100123, [111], "2026-12-07") is None
+              and B._couple_pick(-100123, [], "2026-12-07") is None)
+
+        # ---- streak via track_user ----
+        B.DATA["users"]["111"]["streak"] = 3
+        B.DATA["users"]["111"]["streak_best"] = 5
+        B.DATA["users"]["111"]["streak_last"] = B._ist_date_key(-1)
+        B.track_user(FakeMessage("hello", uid=111, name="Tester", chat_id=-100123))
+        check("track_user bumps streak on consecutive day",
+              B.DATA["users"]["111"]["streak"] == 4
+              and B.DATA["users"]["111"]["streak_best"] == 5,
+              f"streak={B.DATA['users']['111']['streak']}")
+        B.DATA["users"]["111"]["streak"] = 4
+        B.DATA["users"]["111"]["streak_best"] = 7
+        B.DATA["users"]["111"]["streak_last"] = B._ist_date_key()
+        FakeMessage.outbox.clear()
+        await B.cmd_streak(_app2642, FakeMessage("/streak", uid=111, name="Tester", chat_id=-100123))
+        check("streak command shows current + best",
+              "4 din" in FakeMessage.outbox[-1][1] and "7 din" in FakeMessage.outbox[-1][1],
+              str(FakeMessage.outbox))
+
+        # ---- hug / kiss / slap ----
+        FakeMessage.outbox.clear()
+        await B.cmd_action(_app2642, FakeMessage("/hug", uid=111, name="Tester", chat_id=-100123,
+                                                 reply_to=FakeMessage("hi", uid=222, name="Ravi", chat_id=-100123)))
+        check("hug by reply names both users",
+              any("Tester" in t and "Ravi" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_action(_app2642, FakeMessage("/kiss @ravi", uid=111, name="Tester", chat_id=-100123))
+        check("kiss by @username",
+              any("@ravi" in t and "kiss" in t.lower() for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_action(_app2642, FakeMessage("/slap @nobody", uid=111, name="Tester", chat_id=-100123))
+        check("slap unknown username refused",
+              any("nahi mila" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_action(_app2642, FakeMessage("/hug", uid=111, name="Tester", chat_id=-100123))
+        check("hug no target in group shows usage",
+              any("/hug @user" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_action(_app2642, FakeMessage("/hug", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("hug in DM hugs Chulbuli",
+              any("Chulbuli" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_action(_app2642, FakeMessage("/hug", uid=111, name="Tester", chat_id=-100123,
+                                                 reply_to=FakeMessage("hi", uid=111, name="Tester", chat_id=-100123)))
+        check("hug self gets self line",
+              any("khud ko hug" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        _bot_reply2642 = FakeMessage("bot msg", uid=999, name="SomeBot", chat_id=-100123)
+        _bot_reply2642.from_user.is_bot = True
+        FakeMessage.outbox.clear()
+        await B.cmd_action(_app2642, FakeMessage("/hug", uid=111, name="Tester", chat_id=-100123,
+                                                 reply_to=_bot_reply2642))
+        check("hug bot target refused",
+              any("bot ko hug" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+
+        # ---- couple of the day ----
+        B.DATA["chats"]["-100123"]["msgs"] = {"111": 5, "222": 3, "333": 1}
+        FakeMessage.outbox.clear()
+        await B.cmd_couple(_app2642, FakeMessage("/couple", uid=111, name="Tester", chat_id=-100123))
+        _cpl2642 = FakeMessage.outbox[-1][1]
+        check("couple picks a pair from group chatters",
+              "AAJ KA COUPLE" in _cpl2642 and "❤️" in _cpl2642
+              and any(n in _cpl2642 for n in ("Tester", "Ravi", "Meena")), _cpl2642)
+        FakeMessage.outbox.clear()
+        await B.cmd_couple(_app2642, FakeMessage("/couple", uid=111, name="Tester", chat_id=-100123))
+        _pair_line2642 = [l for l in _cpl2642.split("\n") if "❤️" in l][0]
+        _pair_names2642 = [n.strip() for n in _pair_line2642.split("❤️")]
+        check("couple same pair all day (deterministic)",
+              all(n in FakeMessage.outbox[-1][1] for n in _pair_names2642),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_couple(_app2642, FakeMessage("/couple", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("couple in DM pairs user with Chulbuli",
+              "Tester" in FakeMessage.outbox[-1][1] and "Chulbuli" in FakeMessage.outbox[-1][1],
+              str(FakeMessage.outbox))
+        B.DATA["chats"]["-100123"]["msgs"] = {"111": 1}
+        FakeMessage.outbox.clear()
+        await B.cmd_couple(_app2642, FakeMessage("/couple", uid=111, name="Tester", chat_id=-100123))
+        check("couple with <2 chatters refused",
+              any("kam se kam 2" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B.DATA["chats"]["-100123"]["msgs"] = {"111": 5, "222": 3, "333": 1}
+
+        # ---- love % ----
+        FakeMessage.outbox.clear()
+        await B.cmd_love(_app2642, FakeMessage("/love @ravi", uid=111, name="Tester", chat_id=-100123))
+        _lv2642 = FakeMessage.outbox[-1][1]
+        check("love @user shows pair percent",
+              "Tester" in _lv2642 and "@ravi" in _lv2642
+              and f"{B._love_percent(111, 222)}%" in _lv2642, _lv2642)
+        FakeMessage.outbox.clear()
+        await B.cmd_love(_app2642, FakeMessage("/love @meena @ravi", uid=111, name="Tester", chat_id=-100123))
+        _lv2642b = FakeMessage.outbox[-1][1]
+        check("love @user1 @user2 shows percent between them",
+              "@meena" in _lv2642b and "@ravi" in _lv2642b
+              and f"{B._love_percent(333, 222)}%" in _lv2642b, _lv2642b)
+        FakeMessage.outbox.clear()
+        await B.cmd_love(_app2642, FakeMessage("/love @ravi @meena", uid=111, name="Tester", chat_id=-100123))
+        check("love percent same for swapped order",
+              f"{B._love_percent(333, 222)}%" in FakeMessage.outbox[-1][1], str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_love(_app2642, FakeMessage("/love", uid=111, name="Tester", chat_id=-100123))
+        check("love no target in group shows usage",
+              any("/love @user" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_love(_app2642, FakeMessage("/love", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("love no target in DM is self-love 100%",
+              "100%" in FakeMessage.outbox[-1][1], str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_love(_app2642, FakeMessage("/love", uid=111, name="Tester", chat_id=-100123,
+                                               reply_to=FakeMessage("hi", uid=333, name="Meena", chat_id=-100123)))
+        check("love by reply works",
+              "Meena" in FakeMessage.outbox[-1][1]
+              and f"{B._love_percent(111, 333)}%" in FakeMessage.outbox[-1][1],
+              str(FakeMessage.outbox))
+
+        # ---- DM daily message ----
+        _now2642 = int(time.time())
+        _hr2642 = B._ist_hour()
+        B.DATA["users"]["111"].update({"dm": True, "dailymsg": True, "last_dm_seen": _now2642,
+                                       "hour_hist": {str(_hr2642): 5, str((_hr2642 + 1) % 24): 1},
+                                       "last_daily_dm": 0, "streak": 0, "streak_last": ""})
+        B.DATA["users"]["222"].update({"dm": True, "dailymsg": True, "last_dm_seen": _now2642,
+                                       "hour_hist": {str((_hr2642 + 2) % 24): 5},
+                                       "last_daily_dm": 0})
+        B.DATA["users"]["333"].update({"dm": False, "dailymsg": True, "last_dm_seen": _now2642,
+                                       "hour_hist": {str(_hr2642): 5}, "last_daily_dm": 0})
+        check("daily DM peak hour is busiest hour",
+              B._user_peak_hour(B.DATA["users"]["111"]) == _hr2642)
+        check("daily DM picks only due user",
+              B._pick_daily_dm_users(_now2642) == [111],
+              str(B._pick_daily_dm_users(_now2642)))
+        FakeMessage.outbox.clear()
+        _dm_sent2642 = await B._daily_dm_tick(_now2642)
+        check("daily DM tick sends one DM + stamps time",
+              _dm_sent2642 == 1 and len(FakeMessage.outbox) == 1
+              and B.DATA["users"]["111"]["last_daily_dm"] == _now2642, str(FakeMessage.outbox))
+        check("daily DM does not repeat within 23h",
+              B._pick_daily_dm_users(_now2642 + 3600) == [])
+        B.DATA["users"]["111"]["last_daily_dm"] = 0
+        B.DATA["users"]["111"]["dailymsg"] = False
+        check("daily DM respects /dailymsg off",
+              B._pick_daily_dm_users(_now2642) == [])
+        B.DATA["users"]["111"]["dailymsg"] = True
+        B.DATA["users"]["111"]["last_dm_seen"] = _now2642 - 3 * 24 * 3600
+        check("daily DM skips user inactive 48h+",
+              B._pick_daily_dm_users(_now2642) == [])
+        B.DATA["users"]["111"]["last_dm_seen"] = _now2642
+        _du2642 = dict(B.DEFAULT_USER, name="Tester")
+        check("daily DM morning is a good-morning line",
+              B._daily_dm_text(_du2642, hour=9) in B.GOOD_MORNING_LINES)
+        _du2642b = dict(B.DEFAULT_USER, name="Tester", streak=5,
+                        streak_last=B._ist_date_key(-1))
+        _dm_txt2642 = B._daily_dm_text(_du2642b, hour=15)
+        check("daily DM streak reminder when streak about to break",
+              "streak" in _dm_txt2642 and "5-day" in _dm_txt2642, _dm_txt2642)
+        check("morning opener is a good-morning line",
+              B._morning_opener(B.DATA["chats"]["-100123"]) in B.GOOD_MORNING_LINES)
+
+        # ---- /dailymsg command ----
+        FakeMessage.outbox.clear()
+        await B.cmd_dailymsg(_app2642, FakeMessage("/dailymsg off", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("dailymsg off sets toggle",
+              B.DATA["users"]["111"]["dailymsg"] is False
+              and any("OFF" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_dailymsg(_app2642, FakeMessage("/dailymsg on", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("dailymsg on sets toggle",
+              B.DATA["users"]["111"]["dailymsg"] is True
+              and any("ON" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_dailymsg(_app2642, FakeMessage("/dailymsg", uid=111, name="Tester", chat_id=-100123))
+        check("dailymsg in group refused (DM only)",
+              any("sirf DM" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+
+        # ---- crush + crush hint ----
+        FakeMessage.outbox.clear()
+        await B.cmd_crush(_app2642, FakeMessage("/crush @ravi", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("crush set in DM stores target first name (private)",
+              B.DATA["users"]["111"]["crush"] is not None
+              and B.DATA["users"]["111"]["crush"]["uid"] == 222
+              and B.DATA["users"]["111"]["crush"]["name"] == "Ravi"
+              and any("@ravi" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_crush(_app2642, FakeMessage("/crush", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("crush show in DM names the crush",
+              "Ravi" in FakeMessage.outbox[-1][1], str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_crush(_app2642, FakeMessage("/crush @meena", uid=222, name="Ravi", chat_id=-100123))
+        check("crush set in group never names the crush",
+              B.DATA["users"]["222"]["crush"] is not None
+              and B.DATA["users"]["222"]["crush"]["uid"] == 333
+              and not any("Meena" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_crush(_app2642, FakeMessage("/crush", uid=111, name="Tester", chat_id=-100123))
+        check("crush show in group says DM me aao",
+              any("DM me aao" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_crushhint(_app2642, FakeMessage("/crushhint", uid=333, name="Meena", chat_id=-100123))
+        _hint2642 = FakeMessage.outbox[-1][1]
+        check("crushhint drops anonymous hint, never names crusher",
+              ("'R'" in _hint2642 or "'M'" in _hint2642)
+              and "Tester" not in _hint2642 and "Ravi" not in _hint2642, _hint2642)
+        B.DATA["users"]["111"]["crush"] = None
+        B.DATA["users"]["222"]["crush"] = None
+        FakeMessage.outbox.clear()
+        await B.cmd_crushhint(_app2642, FakeMessage("/crushhint", uid=333, name="Meena", chat_id=-100123))
+        check("crushhint with no crushes says so",
+              any("koi crush saved nahi" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_crushhint(_app2642, FakeMessage("/crushhint", uid=111, name="Tester", chat_id=111, ctype="private"))
+        check("crushhint in DM says group me chalega",
+              any("group me" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+
+        # ---- broadcast header fix ----
+        FakeMessage.outbox.clear()
+        await B.do_broadcast("hii", targets="users")
+        check("broadcast sends exactly the owner text, no header",
+              all(t == "hii" for _, t in FakeMessage.outbox) and len(FakeMessage.outbox) == 3,
+              str(FakeMessage.outbox))
+        FakeApp.calls.clear()
+        await B.do_broadcast("media cap", kind="photo", file_id="PHOTO1", targets="users")
+        _photos2642 = [c for c in FakeApp.calls if c[0] == "send_photo"]
+        check("broadcast media caption is exactly the text, no header",
+              len(_photos2642) == 3
+              and all((p[3].get("caption") or "") == "media cap" for p in _photos2642),
+              str(_photos2642))
+        B._BC_DRAFT[7966027018] = "hii"
+        _pv2642 = B._bc_preview_text()
+        check("broadcast preview shows exactly what will be sent",
+              "hii" in _pv2642 and "Announcement" not in _pv2642, _pv2642)
+        B._BC_DRAFT.pop(7966027018, None)
+
+        # help lists the new commands
+        check("help lists new commands",
+              "/hug" in B.HELP_TEXT and "/couple" in B.HELP_TEXT and "/love" in B.HELP_TEXT
+              and "/streak" in B.HELP_TEXT and "/crush" in B.HELP_TEXT
+              and "/dailymsg" in B.HELP_TEXT)
+    finally:
+        B.DATA["users"] = _u2642
+        B.DATA["chats"] = _c2642
+        B.DATA["toggles"] = _t2642
+        B.DATA["recent"] = _r2642
+        FakeApp.users_by_name = _names2642
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

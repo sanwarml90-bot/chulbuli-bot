@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import math
 import os
@@ -215,7 +216,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.41"
+VERSION = "2.6.42"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -279,6 +280,11 @@ DEFAULT_USER = {
     "miniapp_reward_day": "", "miniapp_rewarded_today": 0,
     "dm": False,  # v2.6.40: True when the user ever DM'd the bot (stats split)
     "mode": "flirty",  # v2.6.41: personality mode (Flirty default)
+    "streak": 0, "streak_best": 0, "streak_last": "",  # v2.6.42: daily streak (IST date)
+    "crush": None,  # v2.6.42: {uid, name, chat} or None — one crush at a time
+    "dailymsg": True,  # v2.6.42: daily DM opener on/off
+    "hour_hist": {},  # v2.6.42: per-user IST hour histogram (DM active hour)
+    "last_dm_seen": 0, "last_daily_dm": 0, "daily_dm_idx": 0,  # v2.6.42: DM daily
 }
 
 
@@ -1045,6 +1051,15 @@ def track_user(message: Message) -> dict | None:
     # Group-only chatters never get it, so stats can tell them apart.
     if message.chat and message.chat.type == ChatType.PRIVATE:
         rec["dm"] = True
+        # v2.6.42: DM activity — last seen + per-user IST hour histogram.
+        # Copy-on-write: DEFAULT_USER's {} is shared, never mutate in place.
+        rec["last_dm_seen"] = int(time.time())
+        _uh = _ist_hour()
+        _uhist = dict(rec.get("hour_hist") or {})
+        _uhist[str(_uh)] = _uhist.get(str(_uh), 0) + 1
+        rec["hour_hist"] = _uhist
+        _streak_touch(rec)
+        save_data()
     if message.chat and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         chat = DATA["chats"].setdefault(str(message.chat.id), {
             "title": message.chat.title or "group", "msgs": {}, "warns": {},
@@ -1083,6 +1098,8 @@ def track_user(message: Message) -> dict | None:
         hist = chat.setdefault("hour_hist", {})
         h = _ist_hour()
         hist[str(h)] = hist.get(str(h), 0) + 1
+        # v2.6.42: any message (DM or group) counts as an active day.
+        _streak_touch(rec)
         save_data()
     return DATA["users"][str(user.id)]
 
@@ -1139,7 +1156,7 @@ START_TEXT = """hiee {name} 💕 main Chulbuli hun — games, masti aur economy,
 ⚔️ Actions: /rob /kill /protect /shield /revive
 ✨ Powers: /powers /act /mypowers
 🎵 Music: /play /queue /skip /pause /resume /stop /playlist /autoplay
-🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble /duel /slot /mathquiz /story /topweek /roleplay /mode
+🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble /duel /slot /mathquiz /story /topweek /roleplay /mode /hug /kiss /slap /couple /love /streak /crush /dailymsg
 💬 Mujhse baat karo — main hamesha reply dungi!
 💞 Romance: /propose /marry /ship /divorce
 🛡️ Mods (admins): /warn /mute /ban /kick /pin /purge /del /tmute /tban /lock /unlock /slowmode /zombies /link /ginfo /utag /joining
@@ -1203,6 +1220,12 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 /roleplay — coffee/movie/drive date roleplay (group + DM)
 /mode — mera style badlo: Flirty / Sweet / Funny / Savage / Shy
 /autoengage — admin: peak time pe roz ek opener (on/off)
+/hug /kiss /slap — reply karke ya @user likh ke cute action (group + DM)
+/couple — aaj ka couple (group + DM)
+/love @user — love % (do users ke liye /love @user1 @user2)
+/streak — apna daily streak dekho 🔥
+/crush @user — apna crush batao (DM me safe), /crushhint — group me anonymous hint
+/dailymsg on/off — roz ka DM message, tumhare active time pe (DM only)
 /subway — solo runner, /jump /slide /dodge, /subwaytop
 /scribble — draw & guess (3 rounds)
 /end — active game khatam karo
@@ -10570,12 +10593,14 @@ def _autoengage_opener(chat: dict) -> str:
 
 
 async def _autoengage_tick(now: int | None = None) -> int:
-    """Send today's opener to every due group. Returns how many got one."""
+    """Send today's opener to every due group. Returns how many got one.
+    v2.6.42: in the morning hours the opener is a good-morning line."""
     now = int(now if now is not None else time.time())
     sent = 0
+    morning = 5 <= _ist_hour(datetime.fromtimestamp(now, timezone.utc)) < 12
     for chat_id in _pick_autoengage_groups(now):
         chat = _chat_data(chat_id)
-        text = _autoengage_opener(chat)
+        text = _morning_opener(chat) if morning else _autoengage_opener(chat)
         try:
             await app.send_message(chat_id, text)
             chat["last_autoengage"] = now
@@ -10590,11 +10615,14 @@ async def _autoengage_tick(now: int | None = None) -> int:
 
 
 async def _autoengage_loop() -> None:
-    """Every 15 minutes, check for groups due their daily opener. Never dies."""
+    """Every 15 minutes, check for groups due their daily opener. Never dies.
+    v2.6.42: the same loop also sends the DM daily message — one shared
+    daily loop, never a second competing one."""
     while True:
         try:
             await asyncio.sleep(AUTOENGAGE_INTERVAL)
             await _autoengage_tick()
+            await _daily_dm_tick()
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -10618,6 +10646,432 @@ async def cmd_autoengage(client: Client, message: Message):
         return
     cur = chat.get("autoengage", True)
     await safe_reply(message, f"auto-engagement abhi {'ON ✅' if cur else 'OFF ❌'} hai — badalne ke liye /autoengage on ya /autoengage off likho 🙂")
+
+
+# ---------------------------------------------------------------------------
+# Hug/Kiss/Slap + Couple of the day + Love % + Streak + Crush hint +
+# DM daily message + Good morning (v2.6.42 — Sanji ka pick, 2026-12-07:
+# ideas #43, #44, #45, #46, #50, #52 + DM daily message + broadcast fix)
+# BOUNDARY: playful/cute only — never explicit (see v2.6.41 boundary).
+# Good morning is the MORNING variant of the daily opener, NOT a third
+# scheduler: the shared auto-engagement loop sends it (groups + DM).
+# ---------------------------------------------------------------------------
+DM_DAILY_MIN_GAP = 23 * 3600  # ~once a day per user
+DM_DAILY_ACTIVE_WINDOW = 48 * 3600  # only users who DM'd in the last 48h
+
+ACTION_LINES = {
+    "hug": [
+        "{a} ne {b} ko zor se hug kiya 🤗",
+        "{a} ne {b} ko pyaar se gale lagaya 💕",
+        "{a} ne {b} ko ek bada sa hug diya 🤗💕",
+    ],
+    "kiss": [
+        "{a} ne {b} ko gaal pe ek pyaari si kiss di 😘",
+        "{a} ne {b} ke gaal pe kiss karke sharma gaya 🙈💕",
+        "{a} ne {b} ko ek cute si kiss di 😘",
+    ],
+    "slap": [
+        "{a} ne {b} ko halke se thappad mara 😂",
+        "{a} ne {b} ke gaal pe halka sa thappad lagaya — mazak tha! 😄",
+        "{a} ne {b} ko thappad mara, par pyaar wala 😂",
+    ],
+}
+ACTION_SELF_LINES = {
+    "hug": "{a} ne khud ko hug kar liya 🤗 aww, self-love!",
+    "kiss": "{a} ne khud ko kiss karne ki koshish ki 😂 self-love level 100!",
+    "slap": "{a} ne khud ko thappad mara 😂 are, khud ko kyun?",
+}
+
+COUPLE_LINES = [
+    "aaj ki sabse pyaari jodi! 💕",
+    "inko dekh ke lagta hai — made for each other! 💕",
+    "aaj ka couple — dono ko badhai! 🎉💕",
+]
+
+GOOD_MORNING_LINES = [
+    "good morning ☀️ subah ho gayi, chai pee li? aaj ka din achha jayega 🙂",
+    "good morning! 🌸 aaj kya plans hain? mujhe bhi batao na",
+    "suprabhat ☀️ uth gaye? aaj kuch maza karte hain!",
+    "good morning 💕 aaj ka din tumhara ho — pehle ek smile to do 🙂",
+    "utho utho, subah ho gayi ☀️ aaj ka pehla kaam — mujhse baat karo 😄",
+]
+
+
+def _ist_date_key(offset_days: int = 0) -> str:
+    """Today's date in IST (Asia/Kolkata) — streaks + daily love/couple use IST days."""
+    dt = datetime.now(timezone.utc) + timedelta(days=offset_days)
+    return dt.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
+
+
+def _prev_date_key(date_key: str) -> str:
+    """The IST date one day before `date_key` (YYYY-MM-DD)."""
+    d = datetime.strptime(date_key, "%Y-%m-%d").date() - timedelta(days=1)
+    return d.strftime("%Y-%m-%d")
+
+
+def _streak_touch(user: dict, date_key: str | None = None) -> bool:
+    """Update the daily streak for one active day. True when it changed:
+    same day -> nothing; yesterday -> +1; older/missing -> reset to 1."""
+    today = date_key or _ist_date_key()
+    last = user.get("streak_last") or ""
+    if last == today:
+        return False
+    if last == _prev_date_key(today):
+        user["streak"] = int(user.get("streak", 0) or 0) + 1
+    else:
+        user["streak"] = 1
+    user["streak_best"] = max(int(user.get("streak_best", 0) or 0), user["streak"])
+    user["streak_last"] = today
+    return True
+
+
+def _love_percent(uid_a: int, uid_b: int, date_key: str | None = None) -> int:
+    """Deterministic love % for a pair, per IST day — same for both orders."""
+    a, b = sorted((int(uid_a), int(uid_b)))
+    key = f"love|{a}|{b}|{date_key or _ist_date_key()}"
+    return int(hashlib.sha256(key.encode()).hexdigest(), 16) % 101
+
+
+def _love_verdict(pct: int) -> str:
+    if pct >= 90:
+        return "Perfect jodi! 💕🔥"
+    if pct >= 70:
+        return "Strong connection hai! 💕"
+    if pct >= 50:
+        return "Theek thaak hai — thodi masti aur karo 😄"
+    if pct >= 30:
+        return "Mehnat karni padegi… par pyaar me sab chalta hai 🙂"
+    return "Arre… dost hi rehne do 😂"
+
+
+def _couple_pick(chat_id: int, candidates: list[int], date_key: str | None = None):
+    """Deterministic couple for one group, per IST day — same pair all day."""
+    if len(candidates) < 2:
+        return None
+    n = int(hashlib.sha256(
+        f"couple|{chat_id}|{date_key or _ist_date_key()}".encode()).hexdigest(), 16)
+    i = n % len(candidates)
+    j = (n // len(candidates)) % (len(candidates) - 1)
+    if j >= i:
+        j += 1
+    return candidates[i], candidates[j]
+
+
+def _user_peak_hour(user: dict) -> int | None:
+    """Busiest DM hour (IST) for this user, or None with no history."""
+    hist = user.get("hour_hist") or {}
+    if not hist:
+        return None
+    best: int | None = None
+    best_count = -1
+    for h in sorted(hist, key=lambda x: int(x)):
+        c = int(hist[h])
+        if c > best_count:
+            best_count = c
+            best = int(h)
+    return best
+
+
+def _pick_daily_dm_users(now: int | None = None) -> list[int]:
+    """DM users due their daily message: DM'd the bot, dailymsg ON, active
+    in the last 48h, current IST hour is their peak DM hour, and no DM
+    opener in the last ~23h. Pure selection logic."""
+    now = int(now if now is not None else time.time())
+    cur_hour = _ist_hour()
+    out: list[int] = []
+    for key, u in DATA.get("users", {}).items():
+        try:
+            uid = int(key)
+        except (TypeError, ValueError):
+            continue
+        if not u.get("dm"):
+            continue
+        if u.get("dailymsg", True) is False:
+            continue
+        if is_banned(uid):
+            continue
+        last_seen = int(u.get("last_dm_seen", 0) or 0)
+        if not last_seen or now - last_seen > DM_DAILY_ACTIVE_WINDOW:
+            continue
+        if _user_peak_hour(u) != cur_hour:
+            continue
+        last = int(u.get("last_daily_dm", 0) or 0)
+        if now - last < DM_DAILY_MIN_GAP:
+            continue
+        out.append(uid)
+    return out
+
+
+def _daily_dm_text(user: dict, hour: int | None = None) -> str:
+    """One daily DM: good-morning in the morning, streak reminder when the
+    streak is about to break, else a rotating fun/flirty line."""
+    h = _ist_hour() if hour is None else hour
+    idx = int(user.get("daily_dm_idx", 0) or 0)
+    user["daily_dm_idx"] = idx + 1
+    if 5 <= h < 12:
+        return GOOD_MORNING_LINES[idx % len(GOOD_MORNING_LINES)]
+    streak = int(user.get("streak", 0) or 0)
+    if streak >= 2 and (user.get("streak_last") or "") == _ist_date_key(-1):
+        return (f"🔥 tumhara {streak}-day streak tutne wala hai! "
+                f"aaj mujhse baat karo, streak bachao 🙂")
+    pool = [AUTOENGAGE_FUN, AUTOENGAGE_FLIRTY][idx % 2]
+    return random.choice(pool)
+
+
+def _morning_opener(chat: dict) -> str:
+    """Good-morning variant of the daily group opener — shares the
+    auto-engagement rotation counter, so no line repeats across days."""
+    idx = int(chat.get("autoengage_idx", 0) or 0)
+    chat["autoengage_idx"] = idx + 1
+    return GOOD_MORNING_LINES[idx % len(GOOD_MORNING_LINES)]
+
+
+async def _daily_dm_tick(now: int | None = None) -> int:
+    """Send today's DM to every due user. Returns how many got one."""
+    now = int(now if now is not None else time.time())
+    sent = 0
+    for uid in _pick_daily_dm_users(now):
+        user = DATA["users"].get(str(uid)) or {}
+        text = _daily_dm_text(user)
+        try:
+            await app.send_message(uid, text)
+            user["last_daily_dm"] = now
+            record_recent(uid, 0, "Chulbuli", text, None, is_bot=True)
+            sent += 1
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] daily DM failed ({uid}): {exc!r}")
+    if sent:
+        save_data()
+    return sent
+
+
+def _crush_candidates(chat_id: int) -> list[dict]:
+    """Saved crushes that belong to this group: set in this group, or set
+    by someone who chats in this group. Never includes the crusher."""
+    chat = DATA.get("chats", {}).get(str(chat_id)) or {}
+    msgs = chat.get("msgs") or {}
+    out = []
+    for uid, u in DATA.get("users", {}).items():
+        crush = u.get("crush")
+        if not crush:
+            continue
+        if crush.get("chat") == chat_id or uid in msgs:
+            out.append(crush)
+    return out
+
+
+def _crush_hint_text(crush: dict) -> str:
+    """An anonymous hint about a crush — first letter only, never the crusher."""
+    name = (crush.get("name") or "").strip()
+    if name:
+        return (f"👀 hint: kisi ka crush isi group me hai… "
+                f"uska naam '{name[0].upper()}' se shuru hota hai! guess karo kaun? 😄")
+    return "👀 hint: kisi ka crush isi group me hai… guess karo kaun? 😄"
+
+
+async def _resolve_named_target(client, message, args):
+    """Reply target first, else an @username/ID arg. Returns (user, not_found)."""
+    t = _target_user(message)
+    if t is not None:
+        return t, False
+    if args:
+        raw = args[0].lstrip("@")
+        try:
+            return await client.get_users(int(raw) if raw.isdigit() else raw), False
+        except Exception:  # noqa: BLE001
+            return None, True
+    return None, False
+
+
+@app.on_message(filters.command(["hug", "kiss", "slap"]))
+@guarded
+async def cmd_action(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    action = (message.command or [""])[0]
+    parts = message.command or []
+    target, not_found = await _resolve_named_target(client, message, parts[1:])
+    if not_found:
+        await safe_reply(message, "us naam ka user nahi mila 🙂 sahi username likho")
+        return
+    actor = display_name(message.from_user)
+    is_dm = message.chat.type == ChatType.PRIVATE
+    if target is None:
+        if is_dm:
+            # DM me bina naam ke — Chulbuli ko hi hug/kiss/slap
+            await safe_reply(message, random.choice(ACTION_LINES[action]).format(a=actor, b="Chulbuli"))
+        else:
+            await safe_reply(message, f"/{action} @user likho, ya kisi ke message par reply karke /{action} likho 🙂")
+        return
+    if getattr(target, "is_bot", False):
+        await safe_reply(message, f"bot ko {action} nahi karte 😄 kisi real user ko chuno")
+        return
+    if target.id == message.from_user.id:
+        await safe_reply(message, ACTION_SELF_LINES[action].format(a=actor))
+        return
+    await safe_reply(message, random.choice(ACTION_LINES[action]).format(a=actor, b=display_name(target)))
+
+
+@app.on_message(filters.command(["couple"]))
+@guarded
+async def cmd_couple(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if message.chat.type == ChatType.PRIVATE:
+        await safe_reply(message, f"💕 **AAJ KA COUPLE** 💕\n\n{display_name(message.from_user)} ❤️ Chulbuli\n{random.choice(COUPLE_LINES)}")
+        return
+    chat = _chat_data(message.chat.id)
+    candidates = [int(uid) for uid in (chat.get("msgs") or {}) if uid in DATA.get("users", {})]
+    pair = _couple_pick(message.chat.id, candidates)
+    if pair is None:
+        await safe_reply(message, "couple banane ke liye group me kam se kam 2 logon ko baat karni hogi 🙂")
+        return
+    n1 = DATA["users"].get(str(pair[0]), {}).get("name") or str(pair[0])
+    n2 = DATA["users"].get(str(pair[1]), {}).get("name") or str(pair[1])
+    await safe_reply(message, f"💕 **AAJ KA COUPLE** 💕\n\n{n1} ❤️ {n2}\n{random.choice(COUPLE_LINES)}")
+
+
+@app.on_message(filters.command(["love"]))
+@guarded
+async def cmd_love(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    parts = message.command or []
+    args = parts[1:]
+    is_dm = message.chat.type == ChatType.PRIVATE
+    # mentions: reply first, then resolved @args (max 2)
+    mentions = []
+    t = _target_user(message)
+    if t is not None:
+        mentions.append(t)
+    for a in args[:2]:
+        raw = a.lstrip("@")
+        try:
+            mentions.append(await client.get_users(int(raw) if raw.isdigit() else raw))
+        except Exception:  # noqa: BLE001
+            await safe_reply(message, "us naam ka user nahi mila 🙂 sahi username likho")
+            return
+    if not mentions:
+        if is_dm:
+            # khud se pyaar — 100%!
+            await safe_reply(message, f"💘 **{display_name(message.from_user)}** ❤️ **{display_name(message.from_user)}**\nLove: **100%**\nKhud se pyaar — sabse best pyaar! 💕")
+        else:
+            await safe_reply(message, "/love @user likho, ya kisi ke message par reply karke /love likho — do users ke liye /love @user1 @user2 🙂")
+        return
+    if len(mentions) == 1:
+        a_id, b_id = message.from_user.id, mentions[0].id
+        a_name, b_name = display_name(message.from_user), display_name(mentions[0])
+    else:
+        a_id, b_id = mentions[0].id, mentions[1].id
+        a_name, b_name = display_name(mentions[0]), display_name(mentions[1])
+    if a_id == b_id:
+        await safe_reply(message, f"💘 **{a_name}** ❤️ **{a_name}**\nLove: **100%**\nKhud se pyaar — sabse best pyaar! 💕")
+        return
+    pct = _love_percent(a_id, b_id)
+    await safe_reply(message, f"💘 **{a_name}** ❤️ **{b_name}**\nLove: **{pct}%**\n{_love_verdict(pct)}")
+
+
+@app.on_message(filters.command(["streak"]))
+@guarded
+async def cmd_streak(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    streak = int(user.get("streak", 0) or 0)
+    best = int(user.get("streak_best", 0) or 0)
+    if not streak:
+        await safe_reply(message, "🔥 abhi koi streak nahi — aaj se shuru karo, roz mujhse baat karo aur streak badhao 🙂")
+        return
+    await safe_reply(message, f"🔥 **Tumhara Streak: {streak} din!**\nBest: {best} din\nroz baat karo, streak badhta rahega 🙂")
+
+
+@app.on_message(filters.command(["crush"]))
+@guarded
+async def cmd_crush(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    parts = message.command or []
+    args = parts[1:]
+    is_dm = message.chat.type == ChatType.PRIVATE
+    if not args and _target_user(message) is None:
+        # show current crush — only in DM, never in a group
+        if not is_dm:
+            await safe_reply(message, "DM me aao, wahan batata hun 🙂")
+            return
+        crush = user.get("crush")
+        if crush:
+            await safe_reply(message, f"💕 tumhara crush: **{crush.get('name') or '???'}** — chinta mat karo, ye hamare beech rahega 🤫")
+        else:
+            await safe_reply(message, "abhi koi crush set nahi hai — /crush @user likho 🙂")
+        return
+    target, not_found = await _resolve_named_target(client, message, args)
+    if not_found:
+        await safe_reply(message, "us naam ka user nahi mila 🙂 sahi username likho")
+        return
+    if target is None:
+        await safe_reply(message, "/crush @user likho, ya kisi ke message par reply karke /crush likho 🙂")
+        return
+    if getattr(target, "is_bot", False):
+        await safe_reply(message, "bot pe crush? 😂 kisi real user ko chuno")
+        return
+    had = user.get("crush")
+    # Store the FIRST name (not display_name's @username): the crush hint
+    # uses the first letter, and "@ravi" would hint "@" — useless.
+    crush_name = (getattr(target, "first_name", "") or "").strip() or display_name(target)
+    user["crush"] = {"uid": target.id, "name": crush_name,
+                     "chat": None if is_dm else message.chat.id,
+                     "ts": int(time.time())}
+    save_data()
+    if target.id == message.from_user.id:
+        await safe_reply(message, "khud ko crush banana — self-love level 100 💕 note kar liya 🤫")
+        return
+    prefix = "purana wala bhool gayi, " if had and had.get("uid") != target.id else ""
+    if is_dm:
+        await safe_reply(message, f"{prefix}note kar liya 🤫 **{display_name(target)}**… kisi ko nahi batungi 🙂")
+    else:
+        await safe_reply(message, f"{prefix}note kar liya 🤫 kisi ko nahi batungi — agle baar DM me batao, wahan aur safe rahega 🙂")
+
+
+@app.on_message(filters.command(["crushhint"]))
+@guarded
+async def cmd_crushhint(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if message.chat.type == ChatType.PRIVATE:
+        await safe_reply(message, "ye group me chalega — kisi group me /crushhint likho 🙂")
+        return
+    cands = _crush_candidates(message.chat.id)
+    if not cands:
+        await safe_reply(message, "is group me abhi koi crush saved nahi hai — /crush se apna crush batao 🙂")
+        return
+    await safe_reply(message, _crush_hint_text(random.choice(cands)))
+
+
+@app.on_message(filters.command(["dailymsg"]))
+@guarded
+async def cmd_dailymsg(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if message.chat.type != ChatType.PRIVATE:
+        await safe_reply(message, "ye sirf DM me chalega 🙂")
+        return
+    parts = message.command or []
+    if len(parts) >= 2 and parts[1].lower() in ("on", "off"):
+        user["dailymsg"] = parts[1].lower() == "on"
+        save_data()
+        if user["dailymsg"]:
+            await safe_reply(message, "roz ka DM message ON hai — tumhare active time pe ek baar message karungi 🙂")
+        else:
+            await safe_reply(message, "roz ka DM message OFF — ab main khud se DM nahi karungi 🙂")
+        return
+    cur = user.get("dailymsg", True)
+    await safe_reply(message, f"roz ka DM message abhi {'ON ✅' if cur else 'OFF ❌'} hai — badalne ke liye /dailymsg on ya /dailymsg off likho 🙂")
 
 
 # ---------------------------------------------------------------------------
@@ -12761,7 +13215,7 @@ async def _bc_send_once(chat_id: int, text: str, dead_types: tuple,
                         kind: str = "text", file_id: str | None = None) -> str:
     """One broadcast send with a single retry on a short FloodWait.
     Returns "ok" | "dead" (id must be removed from DATA) | "fail" | "flood".
-    kind "photo"/"video" sends the media with the announcement as caption."""
+    kind "photo"/"video" sends the media with the text as caption."""
     for attempt in (0, 1):
         try:
             if kind == "photo":
@@ -12813,7 +13267,9 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
     u_ok/u_fail/u_removed, g_ok/g_fail/g_removed, cancelled."""
     counts = {"u_ok": 0, "u_fail": 0, "u_removed": 0,
               "g_ok": 0, "g_fail": 0, "g_removed": 0, "cancelled": False}
-    msg = f"📢 **Chulbuli Announcement**\n\n{text}"
+    # v2.6.42: NO header — the owner's text goes exactly as typed
+    # ("hii" means only "hii" — no label or header is added).
+    msg = text
     _BC_JOB["active"] = True
     sent = 0
     # v2.6.39: target selection — "active" keeps only users the bot saw
@@ -13017,7 +13473,7 @@ def _bc_preview_text() -> str:
     elif media.get("kind") == "video":
         label = " — Video ke saath"
     return (f"📢 **Broadcast Preview**{label}\n\n"
-            f"📢 **Chulbuli Announcement**\n\n{_BC_DRAFT.get(OWNER_ID, '')}\n\n"
+            f"{_BC_DRAFT.get(OWNER_ID, '')}\n\n"
             f"👥 {len(DATA['users'])} users + 👥 {len(DATA['chats'])} groups ko jayega.\nBhejun?")
 
 
