@@ -53,7 +53,7 @@ from pyrogram import Client, StopPropagation, filters, raw, utils
 from pyrogram.enums import ChatAction, ChatMemberStatus, ChatMembersFilter, ChatType
 from pyrogram.errors import (ChatAdminRequired, ChatWriteForbidden,
                             FloodWait, PeerIdInvalid, UserAlreadyParticipant,
-                            UserBlocked, UserDeactivated)
+                            UserBlocked, UserDeactivated, UserNotParticipant)
 from pyrogram.types import (
     BotCommand,
     ChatPermissions,
@@ -217,7 +217,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.45"
+VERSION = "2.6.46"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -13576,10 +13576,12 @@ def _fj_keyboard() -> InlineKeyboardMarkup:
 # no FloodWait handling, no retry, no dead-user cleanup, no progress and no
 # cancel, so big broadcasts mostly died halfway. Now: small batches with a
 # pause (same idea as /utag's _tag_send_batch), short FloodWait -> wait +
-# retry once, long/repeated FloodWait -> skip honestly, dead ids removed
-# from DATA and saved, progress every ~50 sends, /cancel or the Cancel
-# button stops after the current batch. Preview + confirm happens in the
-# owner panel (own:bc_send / own:bc_cancel) — nothing sends unconfirmed.
+# retry once, long/repeated FloodWait -> skip honestly, only provably-dead
+# ids (UserDeactivated) removed from DATA and saved — v2.6.46: blocked /
+# no-peer ids are skipped, never removed — progress every ~50 sends,
+# /cancel or the Cancel button stops after the current batch. Preview +
+# confirm happens in the owner panel (own:bc_send / own:bc_cancel) —
+# nothing sends unconfirmed.
 # ---------------------------------------------------------------------------
 _BC_BATCH = 20           # targets per batch, then _BC_BATCH_PAUSE
 _BC_BATCH_PAUSE = 1.0    # seconds between batches
@@ -13587,16 +13589,28 @@ _BC_PROGRESS_EVERY = 50  # sends between progress edits
 _BC_JOB: dict = {"active": False}  # running broadcast; /cancel + Cancel button stop it
 _BC_DRAFT: dict[int, str] = {}     # owner uid -> announcement text awaiting confirm
 _BC_MEDIA_DRAFT: dict[int, dict] = {}  # owner uid -> {"kind": photo|video, "file_id": str}
-_BC_DEAD_USER = (UserBlocked, UserDeactivated, PeerIdInvalid)
-_BC_DEAD_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)
+# v2.6.46 — DATA SAFETY: "unreachable for sending" is NOT "dead for storage".
+# get_chat/send to a GROUP-ONLY chatter (never started the bot's DM) raises
+# PeerIdInvalid while they are alive — treating it as dead wiped ~600 users
+# in v2.6.43 (686 -> 78: only DM users survived). UserBlocked is also not
+# death (account alive, just blocked the bot). Only UserDeactivated (account
+# deleted) may delete a USER from DATA. No send error proves the bot left a
+# GROUP, so broadcast NEVER deletes groups — only the cleanup probe
+# (get_chat_member, confirmed "no longer a member") may.
+_BC_DEAD_USER = (UserDeactivated,)  # the ONLY error that deletes a user
+_BC_SKIP_USER = (UserBlocked, PeerIdInvalid)  # unreachable — skip, KEEP in DATA
+_BC_SKIP_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)  # skip, KEEP
 _BC_SCHED_CHECK = 60  # seconds between scheduled-broadcast due checks
 
 
 async def _bc_send_once(chat_id: int, text: str, dead_types: tuple,
-                        kind: str = "text", file_id: str | None = None) -> str:
+                        kind: str = "text", file_id: str | None = None,
+                        skip_types: tuple = ()) -> str:
     """One broadcast send with a single retry on a short FloodWait.
-    Returns "ok" | "dead" (id must be removed from DATA) | "fail" | "flood".
-    kind "photo"/"video" sends the media with the text as caption."""
+    Returns "ok" | "dead" (provably dead — remove from DATA: only
+    UserDeactivated for users; groups never return "dead" from a send) |
+    "fail" (incl. unreachable-but-alive: blocked / no peer access — KEEP in
+    DATA) | "flood". kind "photo"/"video" sends the media with the text as caption."""
     for attempt in (0, 1):
         try:
             if kind == "photo":
@@ -13614,6 +13628,10 @@ async def _bc_send_once(chat_id: int, text: str, dead_types: tuple,
             await asyncio.sleep(secs)
         except dead_types:
             return "dead"
+        except skip_types:
+            # v2.6.46: unreachable is NOT dead — skip this send only, the id
+            # stays in DATA (group-only chatters raise PeerIdInvalid).
+            return "fail"
         except Exception as exc:  # noqa: BLE001
             print(f"[chulbuli] broadcast send to {chat_id} failed: {exc!r}")
             return "fail"
@@ -13661,11 +13679,14 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
         user_ids = [u for u in user_ids if str(u) in active]
     kinds = []
     if targets in ("all", "users", "active"):
-        kinds.append(("user", user_ids, _BC_DEAD_USER))
+        kinds.append(("user", user_ids, _BC_DEAD_USER, _BC_SKIP_USER))
     if targets in ("all", "groups"):
-        kinds.append(("group", list(DATA["chats"].keys()), _BC_DEAD_GROUP))
+        # v2.6.46: groups NEVER return "dead" from a send (no send error
+        # proves the bot left) — dead=() so ChatWriteForbidden /
+        # ChatAdminRequired / PeerIdInvalid only skip, never delete.
+        kinds.append(("group", list(DATA["chats"].keys()), (), _BC_SKIP_GROUP))
     try:
-        for kind_name, ids, dead in kinds:
+        for kind_name, ids, dead, skip in kinds:
             for i in range(0, len(ids), _BC_BATCH):
                 if not _BC_JOB.get("active"):
                     counts["cancelled"] = True
@@ -13679,7 +13700,8 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
                     except (TypeError, ValueError):
                         counts["u_fail" if kind_name == "user" else "g_fail"] += 1
                         continue
-                    result = await _bc_send_once(cid, msg, dead, kind=kind, file_id=file_id)
+                    result = await _bc_send_once(cid, msg, dead, skip_types=skip,
+                                                kind=kind, file_id=file_id)
                     if kind_name == "user":
                         if result == "ok":
                             counts["u_ok"] += 1
@@ -13780,15 +13802,50 @@ async def _scheduled_broadcast_loop() -> None:
             print(f"[chulbuli] scheduled broadcast loop error: {exc!r}")
 
 
-async def _cleanup_dead_ids() -> dict:
-    """Probe every stored user/group with get_chat — NO message is sent.
-    Removes ids Telegram says are dead (same error classes as the broadcast
-    cleanup). Returns counts: u_checked/u_removed, g_checked/g_removed,
-    kept_unknown (probe failed for another reason — kept, not removed)."""
-    counts = {"u_checked": 0, "u_removed": 0, "g_checked": 0, "g_removed": 0,
-              "kept_unknown": 0}
+async def _verify_group_membership(cid: int) -> str:
+    """'admin' | 'member' | 'gone' | 'unknown' — live check via get_chat_member
+    for the bot itself (v2.6.46). 'gone' means CONFIRMED no longer a member:
+    UserNotParticipant, PeerIdInvalid (no peer access to a group the bot
+    left/was removed from), or status left/kicked. FloodWait / other errors
+    -> 'unknown' (keep — never delete on a guess)."""
+    try:
+        me = await app.get_me()
+    except Exception:  # noqa: BLE001
+        return "unknown"
+    try:
+        member = await app.get_chat_member(cid, me.id)
+    except UserNotParticipant:
+        return "gone"
+    except PeerIdInvalid:
+        return "gone"
+    except FloodWait:
+        return "unknown"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] group membership check {cid} failed: {exc!r}")
+        return "unknown"
+    status = getattr(member, "status", None)
+    if status in ("left", "kicked"):
+        return "gone"
+    if status in ("administrator", "creator"):
+        return "admin"
+    return "member"
 
-    async def _probe(cid: int, dead: tuple) -> str:
+
+_CLEANUP_PENDING: dict[int, dict] = {}  # owner uid -> scan awaiting Confirm
+
+
+async def _scan_dead_ids() -> dict:
+    """Probe every stored user/group — NO message is sent, NOTHING is deleted.
+    Returns what WOULD be removed + samples, for the preview step (v2.6.46).
+    Users: ONLY UserDeactivated (account deleted) is dead. UserBlocked /
+    PeerIdInvalid mean the account is alive (blocked the bot / group-only
+    chatter with no DM peer) — kept. Groups: get_chat_member for the bot —
+    'gone' is removed; 'admin' / 'member' / 'unknown' are kept."""
+    scan = {"u_checked": 0, "u_remove": [], "u_samples": [],
+            "g_checked": 0, "g_remove": [], "g_samples": [],
+            "kept_unknown": 0}
+
+    async def _probe_user(cid: int) -> str:
         """'alive' | 'dead' | 'unknown' — never sends a message."""
         for attempt in (0, 1):
             try:
@@ -13799,38 +13856,109 @@ async def _cleanup_dead_ids() -> dict:
                 if secs > 60 or attempt == 1:
                     return "unknown"
                 await asyncio.sleep(secs)
-            except dead:
+            except UserDeactivated:
                 return "dead"
+            except (UserBlocked, PeerIdInvalid):
+                # Alive, not dead: the user blocked the bot, or is a
+                # group-only chatter the bot has no DM peer for. Keep.
+                return "alive"
             except Exception as exc:  # noqa: BLE001
                 print(f"[chulbuli] cleanup probe {cid} failed: {exc!r}")
                 return "unknown"
         return "unknown"
 
-    for kind_name, ids, dead in (("user", list(DATA["users"].keys()), _BC_DEAD_USER),
-                                 ("group", list(DATA["chats"].keys()), _BC_DEAD_GROUP)):
-        for raw_id in ids:
-            try:
-                cid = int(raw_id)
-            except (TypeError, ValueError):
-                continue
-            if kind_name == "user":
-                counts["u_checked"] += 1
-            else:
-                counts["g_checked"] += 1
-            result = await _probe(cid, dead)
-            if result == "dead":
-                if kind_name == "user":
-                    DATA["users"].pop(str(raw_id), None)
-                    counts["u_removed"] += 1
-                else:
-                    DATA["chats"].pop(str(raw_id), None)
-                    counts["g_removed"] += 1
-            elif result == "unknown":
-                counts["kept_unknown"] += 1
-            await asyncio.sleep(0.05)
-    if counts["u_removed"] or counts["g_removed"]:
+    for raw_id in list(DATA["users"].keys()):
+        try:
+            cid = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        scan["u_checked"] += 1
+        result = await _probe_user(cid)
+        if result == "dead":
+            scan["u_remove"].append(raw_id)
+            if len(scan["u_samples"]) < 5:
+                scan["u_samples"].append(
+                    (DATA["users"].get(str(raw_id)) or {}).get("name") or str(raw_id))
+        elif result == "unknown":
+            scan["kept_unknown"] += 1
+        await asyncio.sleep(0.05)
+
+    for raw_id in list(DATA["chats"].keys()):
+        try:
+            cid = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        scan["g_checked"] += 1
+        status = await _verify_group_membership(cid)
+        if status == "gone":
+            scan["g_remove"].append(raw_id)
+            if len(scan["g_samples"]) < 5:
+                scan["g_samples"].append(
+                    (DATA["chats"].get(str(raw_id)) or {}).get("title") or str(raw_id))
+        elif status == "unknown":
+            scan["kept_unknown"] += 1
+        await asyncio.sleep(0.05)
+    return scan
+
+
+def _cleanup_preview_text(scan: dict) -> str:
+    """Preview shown before any deletion (v2.6.46)."""
+    lines = ["🧹 **Cleanup — Preview**\n",
+             f"👥 Users: {len(scan.get('u_remove', []))} hataye jayenge ({scan.get('u_checked', 0)} check kiye)",
+             f"👥 Groups: {len(scan.get('g_remove', []))} hataye jayenge ({scan.get('g_checked', 0)} check kiye)"]
+    if scan.get("u_samples"):
+        lines.append("Users: " + ", ".join(str(s) for s in scan["u_samples"]))
+    if scan.get("g_samples"):
+        lines.append("Groups: " + ", ".join(str(s) for s in scan["g_samples"]))
+    lines.append(f"❓ {scan.get('kept_unknown', 0)} confirm nahi hue — wo reh jayenge 🙂")
+    lines.append("\n⚠️ Confirm karte hi pehle ek backup save kar lungi, phir hatayungi.")
+    lines.append("Sirf delete hue accounts aur chhode gaye groups hatenge — blocked ya group-only users kabhi nahi hatenge.")
+    return "\n".join(lines)
+
+
+def _cleanup_preview_keyboard() -> InlineKeyboardMarkup:
+    """Preview buttons (v2.6.46): confirm the deletion, or cancel."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Haan, saaf karo", callback_data="own:cleanup_yes"),
+         InlineKeyboardButton("❌ Cancel", callback_data="own:cleanup_no")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+    ])
+
+
+async def _cleanup_dead_ids(scan: dict | None = None) -> dict:
+    """Delete EXACTLY the ids a preview scan found (v2.6.46 — never deletes
+    unscanned ids). A timestamped pre-cleanup backup of the data file is
+    saved BEFORE any deletion. Without a scan, scans first (safety net).
+    Returns counts: u_checked/u_removed, g_checked/g_removed,
+    kept_unknown, backup (path or '')."""
+    if scan is None:
+        scan = await _scan_dead_ids()
+    u_remove = list(scan.get("u_remove", []))
+    g_remove = list(scan.get("g_remove", []))
+    backup = ""
+    if u_remove or g_remove:
+        save_data()  # make sure the file on disk is current first
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = f"{DATA_FILE}.pre-cleanup-{stamp}.json"
+        try:
+            import shutil
+            shutil.copyfile(DATA_FILE, backup)
+        except OSError as exc:  # noqa: BLE001
+            print(f"[chulbuli] cleanup backup failed: {exc!r}")
+            backup = ""
+    u_removed = 0
+    for raw_id in u_remove:
+        if DATA["users"].pop(str(raw_id), None) is not None:
+            u_removed += 1
+    g_removed = 0
+    for raw_id in g_remove:
+        if DATA["chats"].pop(str(raw_id), None) is not None:
+            g_removed += 1
+    if u_removed or g_removed:
         save_data()
-    return counts
+    return {"u_checked": scan.get("u_checked", 0), "u_removed": u_removed,
+            "g_checked": scan.get("g_checked", 0), "g_removed": g_removed,
+            "kept_unknown": scan.get("kept_unknown", 0), "backup": backup}
 
 
 def _bc_preview_keyboard() -> InlineKeyboardMarkup:
@@ -14043,23 +14171,55 @@ async def owner_callbacks(client: Client, query):
             # v2.6.40: har group — title + member count + khulne wala button.
             # Public group -> t.me/<username>; private -> bot admin ho to
             # invite link, warna "private" (koi link nahi). 20 groups/page.
+            # v2.6.46: LIVE-VERIFY every group first — ONLY groups where the
+            # bot is CURRENTLY ADMIN are shown (fake list fix). Groups the
+            # bot left get pruned from DATA; member-only groups are HIDDEN
+            # but KEPT (never delete stored data on a display rule). The
+            # count matches the verified list shown.
             page = 0
             if ":" in action:
                 try:
                     page = int(action.split(":", 1)[1])
                 except ValueError:
                     page = 0
-            items = sorted(DATA["chats"].items(),
+            verified = []
+            hidden_members = 0
+            pruned = 0
+            for cid_str, c in list(DATA["chats"].items()):
+                try:
+                    cid = int(cid_str)
+                except (TypeError, ValueError):
+                    continue
+                status = await _verify_group_membership(cid)
+                if status == "gone":
+                    DATA["chats"].pop(cid_str, None)
+                    pruned += 1
+                elif status == "admin":
+                    verified.append((cid_str, c))
+                elif status == "member":
+                    hidden_members += 1
+                # "unknown": hidden, kept — cannot confirm either way.
+            if pruned:
+                save_data()
+            items = sorted(verified,
                            key=lambda kv: (kv[1].get("title") or "").lower())
             _GRP_PAGE = 20
             total_pages = max(1, (len(items) + _GRP_PAGE - 1) // _GRP_PAGE)
             page = max(0, min(page, total_pages - 1))
             chunk = items[page * _GRP_PAGE:(page + 1) * _GRP_PAGE]
             if not chunk:
-                text = "👥 **Groups**\nAbhi bot kisi group me nahi hai."
+                if hidden_members:
+                    text = ("👥 **Groups**\nBot kisi group me admin nahi hai — "
+                            f"{hidden_members} group(s) me sirf member hai, isliye list khaali hai 🙂")
+                else:
+                    text = "👥 **Groups**\nAbhi bot kisi group me nahi hai."
                 kb = [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]
             else:
-                lines = [f"👥 **Groups — bot kahan-kahan hai** (page {page + 1}/{total_pages})\n"]
+                lines = [f"👥 **Groups — bot jahan admin hai** (page {page + 1}/{total_pages})\n"]
+                if hidden_members:
+                    lines.append(f"🔒 {hidden_members} group(s) me bot sirf member hai — list me nahi dikhaye 🙂")
+                if pruned:
+                    lines.append(f"🗑️ {pruned} chhoda hua group hata diya")
                 kb = []
                 for cid, c in chunk:
                     title = c.get("title") or str(cid)
@@ -14199,18 +14359,41 @@ async def owner_callbacks(client: Client, query):
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "cleanup":
-            # v2.6.39: dead-user cleanup — probes only, nobody gets a message.
+            # v2.6.46: preview FIRST — scan only, delete NOTHING yet. The
+            # owner confirms on the preview before anything is removed.
             await query.message.edit_text(
                 "🧹 Dead users/groups check kar rahi hun — thoda time lagega 🙂",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
             await query.answer()
-            counts = await _cleanup_dead_ids()
+            scan = await _scan_dead_ids()
+            _CLEANUP_PENDING[OWNER_ID] = scan
+            await query.message.edit_text(
+                _cleanup_preview_text(scan),
+                reply_markup=_cleanup_preview_keyboard(),
+            )
+        elif action == "cleanup_yes":
+            # v2.6.46: confirm — only now delete, exactly the scanned ids,
+            # after a timestamped pre-cleanup backup of the data file.
+            scan = _CLEANUP_PENDING.pop(OWNER_ID, None)
+            if scan is None:
+                await query.answer("Preview expire ho gaya — dobara check karo 🙂", show_alert=True)
+                return
+            counts = await _cleanup_dead_ids(scan)
+            backup_line = (f"\n💾 Pehle ka backup save hai ({counts['backup']})"
+                           if counts.get("backup") else "")
             await query.message.edit_text(
                 f"🧹 **Cleanup ho gaya!**\n\n"
                 f"👥 Users: {counts['u_checked']} check kiye, {counts['u_removed']} hataye gaye\n"
                 f"👥 Groups: {counts['g_checked']} check kiye, {counts['g_removed']} hataye gaye\n"
-                f"❓ {counts['kept_unknown']} ko confirm nahi kar payi — wo reh gaye 🙂",
+                f"❓ {counts['kept_unknown']} ko confirm nahi kar payi — wo reh gaye 🙂"
+                f"{backup_line}",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
+        elif action == "cleanup_no":
+            _CLEANUP_PENDING.pop(OWNER_ID, None)
+            await query.message.edit_text(
+                "🧹 Cleanup cancel kar diya 🙂 kuch nahi hataya.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "model":
