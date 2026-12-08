@@ -217,7 +217,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.43"
+VERSION = "2.6.44"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -290,7 +290,7 @@ DEFAULT_USER = {
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -309,6 +309,7 @@ def load_data() -> dict:
         data.setdefault("toggles", {"games": True, "economy": True, "chat": True})
         data["toggles"].setdefault("ai", True)
         data["toggles"].setdefault("music", True)
+        data["toggles"].setdefault("join_request_dm", True)
         data.setdefault("banned_users", [])
         data.setdefault("sudos", [])
         data.setdefault("gift_codes", {})
@@ -1036,6 +1037,11 @@ def chat_on() -> bool:
 
 def music_on() -> bool:
     return bool(DATA.get("toggles", {}).get("music", True))
+
+
+def join_request_dm_on() -> bool:
+    """v2.6.44: join-request DM toggle — default ON (key absent = ON)."""
+    return bool(DATA.get("toggles", {}).get("join_request_dm", True))
 
 
 def is_banned(uid: int) -> bool:
@@ -6458,6 +6464,48 @@ async def goodbye_member(client: Client, message: Message):
             _welcome_format(custom, display_name(member), message.chat.title or ""))
     except Exception:  # noqa: BLE001
         pass
+
+
+def _join_request_dm_text(name: str, group: str) -> str:
+    """v2.6.44: the one DM sent to a join requester — original wording,
+    Chulbuli's own voice (sweet/flirty, short). Never copied from Shreya."""
+    return (f"hiee {name} 👋 {group} join karne ki request mil gayi — "
+            f"admins jald hi approve kar denge 🙂 tab tak mere saath baatein "
+            f"karo ya games khelo, bore nahi hogi 💕")
+
+
+def _join_request_dm_markup() -> InlineKeyboardMarkup:
+    """Buttons on the join-request DM: chat with Chulbuli / open the Mini App."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("💬 Chulbuli se baat karo", url="https://t.me/ChulbuliGameBot")],
+        [InlineKeyboardButton("🎮 Games khelo", url=MINIAPP_URL)],
+    ])
+
+
+@app.on_chat_join_request()
+async def join_request_dm(client: Client, request):
+    """v2.6.44: Shreya-style join-request DM — when a user asks to join a
+    group/channel where Chulbuli is admin (join-approval on), DM them once
+    so they can chat/play while the admins approve. Telegram only delivers
+    this update to bots that are admin in the chat, and the DM only goes
+    through for users the bot may message — a failure (blocked / never
+    started) is logged and swallowed, never retried, never spammed.
+    The request itself is left entirely alone: no auto-approve, no
+    auto-decline, no stranger-matching, no ads for other bots."""
+    if not join_request_dm_on():
+        return
+    user = getattr(request, "from_user", None)
+    if user is None or getattr(user, "is_bot", False):
+        return
+    chat = getattr(request, "chat", None)
+    title = (getattr(chat, "title", "") or "").strip() or "group"
+    try:
+        await app.send_message(
+            user.id,
+            _join_request_dm_text(display_name(user), title),
+            reply_markup=_join_request_dm_markup())
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] join-request DM failed for {user.id}: {exc!r}")
 
 
 # ===========================================================================
@@ -12244,6 +12292,7 @@ def _import_apply(obj: dict) -> dict:
     fresh.setdefault("toggles", {"games": True, "economy": True, "chat": True})
     fresh["toggles"].setdefault("ai", True)
     fresh["toggles"].setdefault("music", True)
+    fresh["toggles"].setdefault("join_request_dm", True)
     fresh.setdefault("ai_provider", "openrouter")
     fresh.setdefault("ai_keys", {})
     fresh.setdefault("scheduled_broadcasts", [])
@@ -13979,6 +14028,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💬 Chat: {'ON ✅' if t.get('chat') else 'OFF ❌'}", callback_data="own:tg_chat")],
                 [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
+                [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
@@ -13995,6 +14045,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💬 Chat: {'ON ✅' if t.get('chat') else 'OFF ❌'}", callback_data="own:tg_chat")],
                 [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
+                [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
