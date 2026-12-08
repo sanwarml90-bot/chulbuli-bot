@@ -147,7 +147,7 @@
     <div class="card" onclick="show('uno')"><div class="ico">🃏</div><div class="t">UNO</div><div class="d">Bot ke saath — color/number match karo</div></div>
     <div class="card" onclick="show('mines')"><div class="ico">💣</div><div class="t">Mines</div><div class="d">5×5 grid — mine se bacho, cashout karo</div></div>
     <div class="card" onclick="show('wordgrid')"><div class="ico">🔤</div><div class="t">Word Grid</div><div class="d">Grid me chhupa word dhoondho</div></div>
-    <div class="card" onclick="show('wordguess')"><div class="ico">🎲</div><div class="t">Word Guess</div><div class="d">4-letter word — 6 guesses, +500 coins</div></div>
+    <div class="card" onclick="show('wordguess')"><div class="ico">🎲</div><div class="t">Word Guess</div><div class="d">4-letter word — 20 guesses, +500 coins</div></div>
     <div class="card" onclick="show('rps')"><div class="ico">✂️</div><div class="t">Rock Paper Scissors</div><div class="d">Bot se — jeeto to +50 coins</div></div>
     <div class="card" onclick="show('math')"><div class="ico">🧮</div><div class="t">Math Rush</div><div class="d">60 second — jitne sahi, utne coins</div></div>
     <div class="card" onclick="show('card')"><div class="ico">🎴</div><div class="t">Card Draw</div><div class="d">Bada card jeetega — +100 coins</div></div>
@@ -739,7 +739,7 @@ function wgGuessReset() {
 function renderWg4() {
   const board = document.getElementById("wgBoard");
   board.innerHTML = "";
-  for (let r = 0; r < 6; r++) {
+  for (let r = 0; r < 20; r++) {
     const row = document.createElement("div");
     row.className = "wg-row";
     const guess = wg4Guesses[r];
@@ -786,9 +786,9 @@ function wg4Enter() {
     return;
   }
   wg4Row++;
-  if (wg4Row >= 6) {
+  if (wg4Row >= 20) {
     wg4Over = true; renderWg4();
-    showResult("wgGuessResult", 0, "😅 6 guesses khatam! Word tha: " + wg4Secret.toUpperCase());
+    showResult("wgGuessResult", 0, "😅 20 guesses khatam! Word tha: " + wg4Secret.toUpperCase());
     return;
   }
   renderWg4();

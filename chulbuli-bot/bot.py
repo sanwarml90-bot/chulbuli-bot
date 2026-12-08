@@ -217,7 +217,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.44"
+VERSION = "2.6.45"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -622,7 +622,7 @@ def score_word_guess(secret: str, guess: str) -> list[str]:
     return result
 
 
-def word_guess_board(secret: str, guess: str, round_no: int, total: int = 6) -> str:
+def word_guess_board(secret: str, guess: str, round_no: int, total: int = 20) -> str:
     marks = score_word_guess(secret, guess)
     squares = {"green": "🟩", "blue": "🟦", "white": "⬜"}
     letters = " ".join(c.upper() for c in guess)
@@ -781,6 +781,48 @@ async def safe_reply(message: Message, text: str, **kwargs):
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] safe_reply failed: {exc!r}")
         return None
+
+
+def _split_long_text(text: str, limit: int = 4000) -> list[str]:
+    """Split a long message into parts under Telegram's 4096-char limit.
+
+    v2.6.45 (live bug, Sanji 2026-12-08: /help did nothing): HELP_TEXT is
+    4476 chars, so the single send failed and @guarded showed the error
+    line instead. Splits at blank lines (section boundaries) where
+    possible, otherwise at plain newlines — never mid-line. The 4000-char
+    cap leaves margin under the 4096 limit. Short texts come back as one
+    part, unchanged."""
+    if len(text) <= limit:
+        return [text]
+    parts: list[str] = []
+    cur = ""
+    for block in text.split("\n\n"):
+        if not block:
+            continue
+        if len(block) > limit:
+            # One section alone is over the limit — flush, then split it
+            # at plain newlines (still never mid-line).
+            if cur:
+                parts.append(cur)
+                cur = ""
+            for line in block.split("\n"):
+                add = line if not cur else cur + "\n" + line
+                if len(add) > limit:
+                    if cur:
+                        parts.append(cur)
+                    cur = line
+                else:
+                    cur = add
+            continue
+        add = block if not cur else cur + "\n\n" + block
+        if len(add) > limit:
+            parts.append(cur)
+            cur = block
+        else:
+            cur = add
+    if cur:
+        parts.append(cur)
+    return parts or [text]
 
 
 # ---------------------------------------------------------------------------
@@ -1383,10 +1425,24 @@ async def cmd_start_help(client: Client, message: Message):
     if is_banned(message.from_user.id):
         return
     if message.command and message.command[0] == "start":
+        payload = message.command[1].lower() if len(message.command) >= 2 else ""
+        if payload == "roleplay":
+            # v2.6.45: deep link from the join-request DM — same flow as
+            # the /roleplay command (scenario picker / roleplay start).
+            await _rp_offer(client, message)
+            return
+        # "join" and any unknown/empty payload fall back to the normal welcome.
         await safe_reply(message, START_TEXT.format(name=display_name(message.from_user)),
                          reply_markup=main_menu_keyboard(message.from_user.id))
     else:
-        await safe_reply(message, HELP_TEXT, reply_markup=main_menu_keyboard(message.from_user.id))
+        # v2.6.45: HELP_TEXT is 4476 chars — over Telegram's 4096 limit,
+        # so a single send failed and @guarded showed the error line.
+        # Send it in parts; the first part carries the main menu keyboard.
+        _help_parts = _split_long_text(HELP_TEXT)
+        await safe_reply(message, _help_parts[0],
+                         reply_markup=main_menu_keyboard(message.from_user.id))
+        for _part in _help_parts[1:]:
+            await safe_reply(message, _part)
 
 
 # ---------------------------------------------------------------------------
@@ -1431,7 +1487,7 @@ Board wale message ko REPLY karke guess karo!
 🟦 letter word me hai, jagah galat
 ⬜ letter word me nahi hai
 
-6 guesses, pehla sahi jawab = +500 coins 💰"""
+20 guesses, pehla sahi jawab = +500 coins 💰"""
 
 MENU_ROMANCE_TEXT = """💕 **Romance**
 
@@ -1498,7 +1554,13 @@ async def menu_callbacks(client: Client, query):
         elif action == "romance":
             await _safe_edit(query.message, MENU_ROMANCE_TEXT, reply_markup=menu_back_keyboard())
         elif action == "help":
-            await _safe_edit(query.message, HELP_TEXT, reply_markup=menu_back_keyboard())
+            # v2.6.45: HELP_TEXT is over Telegram's 4096-char limit, so
+            # the edit failed and Help from the menu did nothing. Edit in
+            # part 1, then send the rest as new messages.
+            _help_parts = _split_long_text(HELP_TEXT)
+            await _safe_edit(query.message, _help_parts[0], reply_markup=menu_back_keyboard())
+            for _part in _help_parts[1:]:
+                await safe_reply(query.message, _part)
         elif action == "balance":
             if not economy_on():
                 await query.answer("Economy abhi off hai 🙂", show_alert=True)
@@ -2276,7 +2338,7 @@ async def cmd_extend(client: Client, message: Message):
 # /wordguess (/wg) group-only. WordSeek-style (v2.6.17): just type the
 # 4-letter word directly in the group — no reply needed. Replying to the
 # board message still works too.
-# 6 guesses/round, winner +500 coins, NEW message per guess (spam is fine),
+# 20 guesses/round, winner +500 coins, NEW message per guess (spam is fine),
 # 🟩 right place / 🟦 in word wrong place / ⬜ not in word.
 # ---------------------------------------------------------------------------
 def _wg_new_round(chat_id: int) -> dict:
@@ -2318,7 +2380,7 @@ async def cmd_wordguess(client: Client, message: Message):
         "🔤 **WORD GUESS** — 4-letter word guess karo!\n"
         "Seedha group me **4-letter word likho** — reply ki zarurat nahi 🙂\n"
         "🟩 = sahi jagah | 🟦 = word me hai, galat jagah | ⬜ = word me nahi\n"
-        "6 guesses, jeetne wale ko **+500 coins**! Round 0/6",
+        "20 guesses, jeetne wale ko **+500 coins**! Round 0/20",
         reply_markup=InlineKeyboardMarkup([[
             InlineKeyboardButton("🎮 Mini App me khelo", web_app=WebAppInfo(url=MINIAPP_URL))]]),
     )
@@ -2362,13 +2424,13 @@ async def handle_wordguess_reply(message: Message) -> bool:
         set_game(message.chat.id, None)
         return True
     board = word_guess_board(secret, text, state["guesses"])
-    if state["guesses"] >= 6:
-        await safe_reply(message, f"{board}\n\n😢 6 guesses khatam! Word tha: **{secret.upper()}**\nNaya round: /wordguess")
+    if state["guesses"] >= 20:
+        await safe_reply(message, f"{board}\n\n😢 20 guesses khatam! Word tha: **{secret.upper()}**\nNaya round: /wordguess")
         set_game(message.chat.id, None)
     else:
         msg = await safe_reply(
             message,
-            f"{board}\n\n*{display_name(message.from_user)}* ka guess — {6 - state['guesses']} guesses baaki! Seedha 4-letter word likho 🙂",
+            f"{board}\n\n*{display_name(message.from_user)}* ka guess — {20 - state['guesses']} guesses baaki! Seedha 4-letter word likho 🙂",
         )
         if msg is not None:
             state["board_msg_id"] = msg.id
@@ -3464,8 +3526,8 @@ async def cmd_number(client: Client, message: Message):
         await safe_reply(message, "Is group me pehle se ek game chal raha hai 🙂")
         return
     set_game(message.chat.id, {"kind": "number", "secret": random.randint(100, 500),
-                               "guesses": 0, "max": 15})
-    await safe_reply(message, "🔢 **NUMBER GUESS** — 100 se 500 ke beech ek secret number hai!\n15 guesses me guess karo — jeetne wale ko **9,999 coins**! Number bhejo 🙂")
+                               "guesses": 0, "max": 20})
+    await safe_reply(message, "🔢 **NUMBER GUESS** — 100 se 500 ke beech ek secret number hai!\n20 guesses me guess karo — jeetne wale ko **9,999 coins**! Number bhejo 🙂")
 
 
 async def handle_number_guess(message: Message) -> bool:
@@ -3487,7 +3549,7 @@ async def handle_number_guess(message: Message) -> bool:
         set_game(message.chat.id, None)
         return True
     if state["guesses"] >= state["max"]:
-        await safe_reply(message, f"😢 15 guesses khatam! Number tha: **{state['secret']}**. /number se naya game 🙂")
+        await safe_reply(message, f"😢 20 guesses khatam! Number tha: **{state['secret']}**. /number se naya game 🙂")
         set_game(message.chat.id, None)
         return True
     hint = "upar" if n < state["secret"] else "neeche"
@@ -6475,10 +6537,14 @@ def _join_request_dm_text(name: str, group: str) -> str:
 
 
 def _join_request_dm_markup() -> InlineKeyboardMarkup:
-    """Buttons on the join-request DM: chat with Chulbuli / open the Mini App."""
+    """Buttons on the join-request DM: chat with Chulbuli / roleplay.
+
+    v2.6.45 (Sanji): both are deep links — tapping the chat button opens
+    the bot and auto-runs /start (start=join), and the roleplay button
+    opens the bot with /start roleplay, which shows the scenario picker."""
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💬 Chulbuli se baat karo", url="https://t.me/ChulbuliGameBot")],
-        [InlineKeyboardButton("🎮 Games khelo", url=MINIAPP_URL)],
+        [InlineKeyboardButton("💬 Chulbuli se baat karo", url="https://t.me/ChulbuliGameBot?start=join")],
+        [InlineKeyboardButton("💋 Roleplay karein", url="https://t.me/ChulbuliGameBot?start=roleplay")],
     ])
 
 
@@ -10749,6 +10815,16 @@ async def _rp_start(client: Client, message: Message, scenario: str) -> None:
     await safe_reply(message, RP_SCENARIOS[scenario]["opener"])
 
 
+async def _rp_offer(client: Client, message: Message) -> None:
+    """Shared roleplay entry (v2.6.45): the /roleplay no-arg flow — the
+    scenario picker, or the already-running notice. Used by cmd_roleplay
+    and by /start with the roleplay deep-link payload."""
+    if message.chat.id in _ROLEPLAY:
+        await safe_reply(message, "ek roleplay pehle se chal rahi hai — khatam karne ke liye /roleplay end likho 🙂")
+        return
+    await safe_reply(message, "🎭 **Roleplay — scenario chuno:**", reply_markup=_rp_keyboard())
+
+
 @app.on_message(filters.command(["roleplay"]))
 @guarded
 async def cmd_roleplay(client: Client, message: Message):
@@ -10766,10 +10842,7 @@ async def cmd_roleplay(client: Client, message: Message):
     if len(parts) >= 2 and parts[1].lower() in RP_SCENARIOS:
         await _rp_start(client, message, parts[1].lower())
         return
-    if message.chat.id in _ROLEPLAY:
-        await safe_reply(message, "ek roleplay pehle se chal rahi hai — khatam karne ke liye /roleplay end likho 🙂")
-        return
-    await safe_reply(message, "🎭 **Roleplay — scenario chuno:**", reply_markup=_rp_keyboard())
+    await _rp_offer(client, message)
 
 
 @app.on_callback_query(filters.regex(r"^rp:"))
