@@ -8104,18 +8104,19 @@ async def main():
         await B.owner_callbacks(client, _gq)
         _g_edit2 = FakeMessage.edits[-1] if FakeMessage.edits else None
         _g_urls2 = _urls2640(_g_edit2[2].get("reply_markup")) if _g_edit2 else []
-        check("groups list marks private group, no invite link exported",
+        check("groups list private supergroup clickable, no invite exported",
               _g_edit2 is not None and "Beta — 42 members (admin) 🔒 private" in _g_edit2[1]
               and not any("+fakeinvite" in u for u in _g_urls2)
-              and "https://t.me/alphagroup" in _g_urls2,
+              and "https://t.me/alphagroup" in _g_urls2
+              and "https://t.me/c/2/1" in _g_urls2,
               str(_g_edit2[1][:200]) if _g_edit2 else "no edit")
         B.DATA["chats"] = {f"-100{i}": {"title": f"G{i:02d}"} for i in range(25)}
         B._GROUPS_CACHE["rows"] = None
         FakeMessage.edits.clear()
         await B.owner_callbacks(client, _gq)
         _g_p1 = FakeMessage.edits[-1] if FakeMessage.edits else None
-        check("groups list paginates past 20 (page 1/2, Next button)",
-              _g_p1 is not None and "page 1/2" in _g_p1[1]
+        check("groups list paginates past 8 (page 1/4, Next button)",
+              _g_p1 is not None and "page 1/4" in _g_p1[1]
               and "own:groups:1" in _cbs_of(_g_p1[2].get("reply_markup")),
               str(_g_p1[1][:120]) if _g_p1 else "no edit")
         _gq2 = FakeCallbackQuery("own:groups:1", uid=7966027018,
@@ -8124,8 +8125,10 @@ async def main():
         FakeMessage.edits.clear()
         await B.owner_callbacks(client, _gq2)
         _g_p2 = FakeMessage.edits[-1] if FakeMessage.edits else None
-        check("groups list page 2 shows rest + Prev button",
-              _g_p2 is not None and "page 2/2" in _g_p2[1] and "G24" in _g_p2[1]
+        check("groups list page 2 shows next slice + Back/Next buttons",
+              _g_p2 is not None and "page 2/4" in _g_p2[1] and "G08" in _g_p2[1]
+              and "G24" not in _g_p2[1]
+              and "own:groups:2" in _cbs_of(_g_p2[2].get("reply_markup"))
               and "own:groups:0" in _cbs_of(_g_p2[2].get("reply_markup")),
               str(_g_p2[1][:120]) if _g_p2 else "no edit")
         B.DATA["chats"] = {}
@@ -9490,7 +9493,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2648 version bumped", B.VERSION == "2.6.48", B.VERSION)
+    check("v2649 version bumped", B.VERSION == "2.6.49", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9521,11 +9524,13 @@ async def main():
         FakeApp.member_fail = {-2002: FloodWait(30),
                                -2003: B.PeerIdInvalid("no peer"),
                                -2004: RuntimeError("boom")}
-        check("verify: owner is admin, floodwait/error unknown, no-peer gone",
+        B._botapi_call_sync = _fake_botapi_fail
+        check("verify: owner admin; floodwait/no-peer/error unknown if Bot API fails",
               await B._verify_group_membership(-2001) == "admin"
               and await B._verify_group_membership(-2002) == "unknown"
-              and await B._verify_group_membership(-2003) == "gone"
+              and await B._verify_group_membership(-2003) == "unknown"
               and await B._verify_group_membership(-2004) == "unknown")
+        B._botapi_call_sync = _orig_botapi
         FakeApp.member_fail = {}
         FakeApp.member_status = {}
 
@@ -9548,9 +9553,11 @@ async def main():
         check("group-added public chat gets Group kholo button",
               _mk48 is not None
               and _mk48.inline_keyboard[0][0].url == "https://t.me/moonlightgc")
-        check("group-added private chat gets no button (no invite export)",
-              B._group_added_markup(None) is None
-              and B._group_added_markup("") is None)
+        check("group-added private supergroup gets t.me/c button; basic group none",
+              B._group_added_markup(None, -1001234567890).inline_keyboard[0][0].url
+                  == "https://t.me/c/1234567890/1"
+              and B._group_added_markup(None, -123456) is None
+              and B._group_added_markup(None) is None)
         # (e) handler registered in dispatcher group 1 (force-join owns 0)
         check("bot_added_owner_dm registered in dispatcher group 1",
               "bot_added_owner_dm" in HANDLER_GROUPS.get(1, [])
@@ -9583,7 +9590,7 @@ async def main():
               B.DATA["chats"].get("-100999", {}).get("title") == "Moonlight")
         # private group: details only, no button
         _upd48b = _NS48(
-            chat=_NS48(id=-100888, title="PrivateG", type=_CT48.GROUP,
+            chat=_NS48(id=-100888, title="PrivateG", type=_CT48.SUPERGROUP,
                        username=None, members_count=12),
             from_user=FakeUser(333, "Meena"),
             old_chat_member=None,
@@ -9592,10 +9599,11 @@ async def main():
         FakeMessage.outbox_full.clear()
         await B.bot_added_owner_dm(client, _upd48b)
         _dm48b = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
-        check("bot added private: owner DM, admin status, no button",
+        check("bot added private supergroup: owner DM + clickable button",
               len(_dm48b) == 1 and "PrivateG" in _dm48b[0][1]
               and "admin" in _dm48b[0][1]
-              and _dm48b[0][2].get("reply_markup") is None,
+              and _dm48b[0][2]["reply_markup"].inline_keyboard[0][0].url
+                  == "https://t.me/c/888/1",
               str(_dm48b))
         # promotion: short DM
         _upd48c = _NS48(
@@ -9680,7 +9688,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.48" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.49" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -9695,6 +9703,7 @@ async def main():
         FakeApp.member_status = {-3001: _CMS48.ADMINISTRATOR,
                                  -3002: _CMS48.MEMBER, -3003: _CMS48.LEFT}
         FakeApp.member_fail = {-3004: RuntimeError("boom")}
+        B._botapi_call_sync = _fake_botapi_fail
         _rows48 = await B._check_all_groups(force=True)
         _by48 = {r["cid"]: r["status"] for r in _rows48}
         check("groups check classifies admin/member/dead/unknown",
@@ -9756,10 +9765,12 @@ async def main():
               str([x[1][:60] for x in FakeMessage.outbox_full]))
         check("owner keyboard has Groups check button",
               "own:gcheck" in _cbs_of(B.owner_keyboard()))
+        B._botapi_call_sync = _orig_botapi
         FakeApp.member_status = {}
         FakeApp.member_fail = {}
         FakeApp.chat_username_by_id = {}
     finally:
+        B._botapi_call_sync = _orig_botapi
         FakeApp.member_status = {}
         FakeApp.member_fail = {}
         FakeApp.chat_username_by_id = {}
@@ -9768,6 +9779,172 @@ async def main():
         B.DATA["chats"] = _v48_chats
         B.DATA["history"] = _v48_hist
         B.DATA["recent"] = _v48_recent
+        B.save_data()
+
+
+    # ---- v2.6.49: groups pagination/private links/Bot API fallback ----
+    _v49_users = B.DATA["users"]
+    _v49_chats = B.DATA["chats"]
+    try:
+        B._ME_ID_CACHE["id"] = 8405203833
+        # (a) open URL: public, private supergroup, private basic group
+        check("group open url public/private-super/basic/invalid",
+              B._group_open_url(-1001234567890, "moonlightgc")
+                  == "https://t.me/moonlightgc"
+              and B._group_open_url(-1001234567890, None)
+                  == "https://t.me/c/1234567890/1"
+              and B._group_open_url("-1001234567890", "")
+                  == "https://t.me/c/1234567890/1"
+              and B._group_open_url(-123456, None) is None
+              and B._group_open_url("bad", None) is None
+              and B._group_open_url(None, None) is None)
+        # (b) 12 groups paginate at 8/page, callbacks slice from cache
+        B.DATA["chats"] = {f"-100{1000000000 + i}": {"title": f"P{i:02d}"}
+                           for i in range(1, 13)}
+        B._GROUPS_CACHE["rows"] = None
+        FakeApp.member_status = {}
+        FakeApp.member_fail = {}
+        FakeApp.chat_username_by_id = {}
+        _own49_msg = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                                 chat_id=B.OWNER_ID, ctype="private")
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:groups", uid=B.OWNER_ID, name="Sanji", message=_own49_msg))
+        _p49a = FakeMessage.edits[-1]
+        _urls49a = [b.url for row in _p49a[2]["reply_markup"].inline_keyboard
+                    for b in row if getattr(b, "url", None)]
+        check("12 groups: page 1/2 + Next + private t.me/c buttons",
+              "page 1/2" in _p49a[1] and "P01" in _p49a[1]
+              and "P09" not in _p49a[1]
+              and "own:groups:1" in _cbs_of(_p49a[2].get("reply_markup"))
+              and "https://t.me/c/1000000001/1" in _urls49a,
+              str(_p49a[1][:200]))
+        # Poison live checks: page 2 must come from cache, not re-check.
+        FakeApp.member_fail = {int(cid): RuntimeError("must not recheck")
+                               for cid in B.DATA["chats"]}
+        B._botapi_call_sync = _fake_botapi_fail
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:groups:1", uid=B.OWNER_ID, name="Sanji", message=_own49_msg))
+        _p49b = FakeMessage.edits[-1]
+        check("12 groups: Next callback slices cached page 2 + Back button",
+              len(FakeMessage.edits) == 1 and "page 2/2" in _p49b[1]
+              and "P09" in _p49b[1] and "P12" in _p49b[1]
+              and "P01" not in _p49b[1]
+              and "own:groups:0" in _cbs_of(_p49b[2].get("reply_markup"))
+              and "own:groups:2" not in _cbs_of(_p49b[2].get("reply_markup")),
+              str(_p49b[1][:200]))
+        B._botapi_call_sync = _orig_botapi
+        FakeApp.member_fail = {}
+        # (c) render: private supergroup clickable, basic group no button,
+        # unknown row shows short error reason
+        _rows49 = [
+            {"cid": "-1001234567890", "title": "PrivSuper", "status": "admin",
+             "count": 10, "username": None, "error": None},
+            {"cid": "-123456", "title": "BasicPriv", "status": "member",
+             "count": 5, "username": None, "error": None},
+            {"cid": "-1009876543210", "title": "ErrSuper", "status": "unknown",
+             "count": None, "username": None,
+             "error": "FloodWait: wait 30s; Bot API RuntimeError: down"},
+        ]
+        _txt49, _mk49 = B._groups_list_render(_rows49, 0)
+        _urls49 = [b.url for row in _mk49.inline_keyboard for b in row
+                   if getattr(b, "url", None)]
+        check("groups render private-super button, basic none, error shown",
+              "https://t.me/c/1234567890/1" in _urls49
+              and "https://t.me/c/9876543210/1" in _urls49
+              and len(_urls49) == 2
+              and "❓ error: FloodWait" in _txt49,
+              str((_txt49, _urls49)))
+        # (d) MTProto PeerIdInvalid/generic/FloodWait -> Bot API fallback
+        _botapi49_status = {
+            -4001: "administrator", -4002: "member", -4003: "restricted",
+            -4004: "creator", -4005: "left", -4006: "kicked",
+        }
+        def _fake_botapi49(method, params):
+            _botapi_calls.append((method, params))
+            cid = params["chat_id"]
+            if cid in _botapi49_status:
+                return {"ok": True,
+                        "result": {"status": _botapi49_status[cid]}}
+            if cid == -4007:
+                return {"ok": False,
+                        "description": "Bad Request: chat not found"}
+            if cid == -4008:
+                raise RuntimeError(
+                    "Bot API getChatMember HTTP 403: Forbidden: bot was kicked")
+            if cid == -4009:
+                return {"ok": False,
+                        "description": "Bad Request: user not found"}
+            raise RuntimeError("Bot API down (test)")
+        B._botapi_call_sync = _fake_botapi49
+        FakeApp.member_fail = {
+            cid: B.PeerIdInvalid("no peer cached")
+            for cid in list(_botapi49_status) + [-4007, -4008, -4009, -4010]}
+        FakeApp.member_fail[-4011] = RuntimeError("mtproto boom")
+        FakeApp.member_fail[-4012] = FloodWait(30)
+        _botapi49_status[-4011] = "member"
+        _botapi49_status[-4012] = "administrator"
+        _fallback49 = {}
+        for _cid49 in list(_botapi49_status) + [-4007, -4008, -4009, -4010]:
+            _fallback49[_cid49] = await B._verify_group_membership(_cid49)
+        check("PeerIdInvalid fallback Bot API admin/member/dead cases",
+              _fallback49 == {
+                  -4001: "admin", -4002: "member", -4003: "member",
+                  -4004: "admin", -4005: "gone", -4006: "gone",
+                  -4007: "gone", -4008: "gone", -4009: "unknown",
+                  -4010: "unknown", -4011: "member", -4012: "admin"},
+              str(_fallback49))
+        _st49, _err49 = await B._verify_group_membership_detailed(-4010)
+        check("PeerIdInvalid alone never gone; detailed error has both causes",
+              _st49 == "unknown" and "PeerIdInvalid" in (_err49 or "")
+              and "Bot API" in (_err49 or ""), str((_st49, _err49)))
+        # (e) report markup/text: private dead+unknown open buttons, error
+        _rep_rows49 = [
+            {"cid": "-1001112223334", "title": "DeadPriv", "status": "gone",
+             "count": None, "username": None, "error": None},
+            {"cid": "-1005556667778", "title": "ErrPriv", "status": "unknown",
+             "count": None, "username": None,
+             "error": "PeerIdInvalid: no peer; Bot API RuntimeError: down"},
+        ]
+        _rep_txt49 = B._groups_report_text(_rep_rows49)
+        _rep_mk49 = B._groups_report_markup(_rep_rows49)
+        _rep_urls49 = [b.url for row in _rep_mk49.inline_keyboard for b in row
+                       if getattr(b, "url", None)]
+        check("12h report private dead/unknown clickable + error + delete",
+              "https://t.me/c/1112223334/1" in _rep_urls49
+              and "https://t.me/c/5556667778/1" in _rep_urls49
+              and "own:gdel:-1001112223334" in _cbs_of(_rep_mk49)
+              and "error: PeerIdInvalid" in _rep_txt49,
+              str((_rep_txt49, _rep_urls49)))
+        # (f) promotion DM in a private supergroup is clickable too
+        from pyrogram.enums import ChatMemberStatus as _CMS49, ChatType as _CT49
+        from types import SimpleNamespace as _NS49
+        B.DATA["chats"] = {}
+        FakeMessage.outbox_full.clear()
+        await B.bot_added_owner_dm(client, _NS49(
+            chat=_NS49(id=-1007778889990, title="PrivPromo",
+                       type=_CT49.SUPERGROUP, username=None,
+                       members_count=20),
+            from_user=FakeUser(222, "Ravi"),
+            old_chat_member=FakeChatMember(
+                FakeUser(8405203833, "Chulbuli"), _CMS49.MEMBER),
+            new_chat_member=FakeChatMember(
+                FakeUser(8405203833, "Chulbuli"), _CMS49.ADMINISTRATOR)))
+        _promo49 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
+        check("promotion DM private supergroup clickable",
+              len(_promo49) == 1 and "PrivPromo" in _promo49[0][1]
+              and _promo49[0][2]["reply_markup"].inline_keyboard[0][0].url
+                  == "https://t.me/c/7778889990/1",
+              str(_promo49))
+    finally:
+        B._botapi_call_sync = _orig_botapi
+        FakeApp.member_status = {}
+        FakeApp.member_fail = {}
+        FakeApp.chat_username_by_id = {}
+        B._GROUPS_CACHE["rows"] = None
+        B.DATA["users"] = _v49_users
+        B.DATA["chats"] = _v49_chats
         B.save_data()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")

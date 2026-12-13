@@ -217,7 +217,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.48"
+VERSION = "2.6.49"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -13903,28 +13903,120 @@ async def _bot_me_id() -> int | None:
     return _ME_ID_CACHE["id"]
 
 
-async def _verify_group_membership(cid: int, me_id: int | None = None) -> str:
-    """'admin' | 'member' | 'gone' | 'unknown' — live check via get_chat_member
-    for the bot itself (v2.6.46, enum fix v2.6.48). 'gone' means CONFIRMED
-    no longer a member: UserNotParticipant, PeerIdInvalid (no peer access
-    to a group the bot left/was removed from), or status left/banned.
-    FloodWait / other errors -> 'unknown' (keep — never delete on a guess)."""
+def _group_open_url(cid, username=None) -> str | None:
+    """Clickable Telegram URL for a group (v2.6.49).
+
+    Public chats use their username. Private supergroups/channels use
+    t.me/c/<internal_id>/1, where internal_id is the Bot API chat ID
+    without its -100 prefix; this opens the chat for existing members
+    and does not create/export an invite link. Private basic groups
+    (negative IDs without -100) have no such URL."""
+    if username:
+        return f"https://t.me/{str(username).lstrip('@')}"
+    text = str(cid or "")
+    if text.startswith("-100") and text[4:].isdigit():
+        return f"https://t.me/c/{text[4:]}/1"
+    return None
+
+
+def _short_check_error(exc) -> str:
+    """Short, display-safe error label for the Groups list."""
+    name = type(exc).__name__
+    msg = " ".join(str(exc).split())
+    # Markdown metacharacters in server descriptions must not break the
+    # owner-panel message. The token is never part of these messages.
+    msg = msg.replace("`", "'").replace("*", "").replace("_", " ")
+    if msg:
+        return f"{name}: {msg[:70]}"
+    return name
+
+
+def _botapi_dead_description(description) -> bool:
+    """True only for Bot API errors that definitively prove the bot is
+    no longer in / cannot access the chat as a member."""
+    desc = str(description or "").lower()
+    return any(phrase in desc for phrase in (
+        "chat not found",
+        "bot was kicked",
+        "bot is not a member",
+        "bot was removed",
+    ))
+
+
+async def _botapi_group_membership(cid: int, me_id: int) -> tuple[str, str | None]:
+    """Bot API getChatMember fallback (v2.6.49).
+
+    MTProto needs the chat peer/access hash in Pyrogram's cache. After a
+    restart, groups with no recent update can raise PeerIdInvalid even
+    though the bot is still a member/admin. Bot API needs no peer cache,
+    so it is the authoritative fallback. Only definitive statuses or
+    definitive Bot API errors may classify a group as gone."""
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _botapi_call_sync, "getChatMember",
+                {"chat_id": cid, "user_id": me_id}),
+            timeout=10)
+    except Exception as exc:  # noqa: BLE001 — includes HTTP descriptions
+        print(f"[chulbuli] group membership Bot API check {cid} failed: "
+              f"{type(exc).__name__}: {exc!r}")
+        if _botapi_dead_description(exc):
+            return "gone", None
+        return "unknown", f"Bot API {_short_check_error(exc)}"
+    if not isinstance(result, dict) or not result.get("ok"):
+        desc = result.get("description") if isinstance(result, dict) else result
+        print(f"[chulbuli] group membership Bot API check {cid} not ok: {desc!r}")
+        if _botapi_dead_description(desc):
+            return "gone", None
+        return "unknown", f"Bot API: {str(desc or 'not ok')[:70]}"
+    status = (result.get("result") or {}).get("status")
+    classified = _classify_member_status(status)
+    if classified == "unknown":
+        return "unknown", f"Bot API status {str(status)[:40]}"
+    return classified, None
+
+
+async def _verify_group_membership_detailed(
+        cid: int, me_id: int | None = None) -> tuple[str, str | None]:
+    """(status, error) live membership check for the bot itself.
+
+    PeerIdInvalid NEVER by itself means gone (v2.6.49): it usually means
+    Pyrogram has no cached peer for that chat. PeerIdInvalid, FloodWait,
+    timeouts and other MTProto errors fall back to Bot API getChatMember.
+    'gone' requires definitive evidence: UserNotParticipant, a
+    left/kicked/banned status, or a definitive Bot API error."""
     if me_id is None:
         me_id = await _bot_me_id()
     if not me_id:
-        return "unknown"
+        return "unknown", "bot id nahi mila"
     try:
-        member = await app.get_chat_member(cid, me_id)
+        member = await asyncio.wait_for(
+            app.get_chat_member(cid, me_id), timeout=10)
     except UserNotParticipant:
-        return "gone"
-    except PeerIdInvalid:
-        return "gone"
-    except FloodWait:
-        return "unknown"
-    except Exception as exc:  # noqa: BLE001
-        print(f"[chulbuli] group membership check {cid} failed: {exc!r}")
-        return "unknown"
-    return _classify_member_status(getattr(member, "status", None))
+        return "gone", None
+    except Exception as exc:  # noqa: BLE001 — PeerIdInvalid/FloodWait/etc.
+        print(f"[chulbuli] group membership check {cid} failed: "
+              f"{type(exc).__name__}: {exc!r}; trying Bot API")
+        status, bot_error = await _botapi_group_membership(cid, me_id)
+        if status != "unknown":
+            return status, None
+        return "unknown", f"{_short_check_error(exc)}; {bot_error}"
+    status = _classify_member_status(getattr(member, "status", None))
+    if status != "unknown":
+        return status, None
+    raw_status = getattr(member, "status", None)
+    print(f"[chulbuli] group membership check {cid} unrecognised status: "
+          f"{raw_status!r}; trying Bot API")
+    bot_status, bot_error = await _botapi_group_membership(cid, me_id)
+    if bot_status != "unknown":
+        return bot_status, None
+    return "unknown", f"status {str(raw_status)[:40]}; {bot_error}"
+
+
+async def _verify_group_membership(cid: int, me_id: int | None = None) -> str:
+    """Status-only wrapper kept for cleanup and other existing callers."""
+    status, _error = await _verify_group_membership_detailed(cid, me_id)
+    return status
 
 
 # ---------------------------------------------------------------------------
@@ -13949,19 +14041,24 @@ async def _check_one_group(cid_str: str, rec: dict, me_id, sem) -> dict:
     """One group's live status row. Never raises — errors become
     status "unknown" so one bad group cannot abort the whole check."""
     row = {"cid": cid_str, "title": rec.get("title") or cid_str,
-           "status": "unknown", "count": None,
+           "status": "unknown", "count": None, "error": None,
            "username": rec.get("username") or None}
     try:
         cid = int(cid_str)
     except (TypeError, ValueError):
         row["status"] = "gone"
+        row["error"] = "invalid chat id"
         return row
     async with sem:
         try:
-            row["status"] = await asyncio.wait_for(
-                _verify_group_membership(cid, me_id), timeout=10)
-        except Exception:  # noqa: BLE001 — timeout or anything else
+            # MTProto and Bot API fallback each have a 10s timeout.
+            row["status"], row["error"] = await asyncio.wait_for(
+                _verify_group_membership_detailed(cid, me_id), timeout=25)
+        except Exception as exc:  # noqa: BLE001 — timeout or anything else
+            print(f"[chulbuli] group check {cid} failed: "
+                  f"{type(exc).__name__}: {exc!r}")
             row["status"] = "unknown"
+            row["error"] = _short_check_error(exc)
         if row["status"] in ("admin", "member"):
             # Title / username / member count for display. Public groups
             # get a t.me button; invite links are never exported.
@@ -14041,6 +14138,8 @@ def _group_row_line(row: dict) -> str:
              "unknown": "check nahi hua", "gone": "dead"}.get(row["status"], "?")
     count_txt = f"{row['count']} members" if row.get("count") is not None else "? members"
     line = f"• {icon} {row['title']} — {count_txt} ({label})"
+    if row["status"] == "unknown" and row.get("error"):
+        line += f" ❓ error: {row['error']}"
     if row["status"] == "gone":
         line += f" (`{row['cid']}`)"
     elif not row.get("username"):
@@ -14048,7 +14147,10 @@ def _group_row_line(row: dict) -> str:
     return line
 
 
-_GRP_PAGE = 20
+# v2.6.49: 20/page hid pagination entirely for Sanji's ~12 groups, so
+# there was no Next button to tap. Eight rows keeps the panel readable
+# and makes Back/Next appear as soon as there are more than 8 groups.
+_GRP_PAGE = 8
 
 
 def _groups_list_render(rows: list, page: int = 0):
@@ -14077,23 +14179,27 @@ def _groups_list_render(rows: list, page: int = 0):
             lines.append("\n💀 **Dead groups — bot ab inme nahi hai** "
                          "(delete karna ho to button dabao):")
         lines.append(_group_row_line(row))
+        open_url = _group_open_url(row["cid"], row.get("username"))
+        buttons = []
+        if open_url:
+            buttons.append(InlineKeyboardButton(
+                f"➡️ {row['title'][:24]}", url=open_url))
         if row["status"] == "gone":
-            kb.append([InlineKeyboardButton(
+            buttons.append(InlineKeyboardButton(
                 f"🗑️ Delete: {row['title'][:24]}",
-                callback_data=f"own:gdel:{row['cid']}")])
-        elif row.get("username"):
-            kb.append([InlineKeyboardButton(
-                f"➡️ {row['title'][:24]}", url=f"https://t.me/{row['username']}")])
+                callback_data=f"own:gdel:{row['cid']}"))
+        if buttons:
+            kb.append(buttons)
     if counts["gone"]:
         kb.append([InlineKeyboardButton("🗑️ Sab dead delete karo",
                                          callback_data="own:gdelall")])
     nav = []
     if page > 0:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"own:groups:{page - 1}"))
+        nav.append(InlineKeyboardButton("⬅️ Back", callback_data=f"own:groups:{page - 1}"))
     if page + 1 < total_pages:
         nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"own:groups:{page + 1}"))
     nav.append(InlineKeyboardButton("🔍 Dobara check karo", callback_data="own:gcheck"))
-    nav.append(InlineKeyboardButton("⬅️ Back", callback_data="own:back"))
+    nav.append(InlineKeyboardButton("🏠 Owner Panel", callback_data="own:back"))
     kb.append(nav)
     return "\n".join(lines), InlineKeyboardMarkup(kb)
 
@@ -14106,6 +14212,11 @@ def _groups_report_text(rows: list) -> str:
              f"👑 Admin: {counts['admin']} | 👤 Member: {counts['member']}"]
     if counts["unknown"]:
         lines.append(f"❓ Check nahi hue: {counts['unknown']} (error/timeout — rakhe hain)")
+        for row in rows:
+            if row["status"] == "unknown":
+                lines.append(
+                    f"• ❓ {row['title']} (`{row['cid']}`)"
+                    + (f" — error: {row['error']}" if row.get("error") else ""))
     dead = [r for r in rows if r["status"] == "gone"]
     if dead:
         lines.append(f"\n💀 **Dead groups ({len(dead)})** — bot ab inme nahi hai:")
@@ -14119,16 +14230,28 @@ def _groups_report_text(rows: list) -> str:
 
 
 def _groups_report_markup(rows: list):
-    """Delete buttons for dead groups in the check report (v2.6.48)."""
+    """Open/delete buttons for dead groups, open buttons for unknown
+    groups in the check report (v2.6.48; private links v2.6.49)."""
+    kb = []
     dead = [r for r in rows if r["status"] == "gone"]
-    if not dead:
-        return None
-    kb = [[InlineKeyboardButton(f"🗑️ Delete: {r['title'][:24]}",
-                                 callback_data=f"own:gdel:{r['cid']}")]
-          for r in dead]
-    kb.append([InlineKeyboardButton("🗑️ Sab dead delete karo",
-                                     callback_data="own:gdelall")])
-    return InlineKeyboardMarkup(kb)
+    for row in rows:
+        if row["status"] not in ("gone", "unknown"):
+            continue
+        buttons = []
+        open_url = _group_open_url(row["cid"], row.get("username"))
+        if open_url:
+            buttons.append(InlineKeyboardButton(
+                f"➡️ {row['title'][:24]}", url=open_url))
+        if row["status"] == "gone":
+            buttons.append(InlineKeyboardButton(
+                f"🗑️ Delete: {row['title'][:24]}",
+                callback_data=f"own:gdel:{row['cid']}"))
+        if buttons:
+            kb.append(buttons)
+    if dead:
+        kb.append([InlineKeyboardButton("🗑️ Sab dead delete karo",
+                                         callback_data="own:gdelall")])
+    return InlineKeyboardMarkup(kb) if kb else None
 
 
 async def _run_groups_check_report() -> dict:
@@ -15332,9 +15455,10 @@ async def force_join_member_updated(client: Client, update):
 # ---------------------------------------------------------------------------
 # Owner DM when Chulbuli is added to a group (v2.6.48, Sanji's order:
 # "koi bhi group me chulbuli ko add karega to owner ko msg aayega ... us
-# group ko me dekh bhi saku click kar ke"). Public chat -> "Group kholo"
-# URL button; private chat -> details only (invite links are NEVER
-# exported/created). Promotion to admin gets a short DM too.
+# group ko me dekh bhi saku click kar ke"). Public chat and private
+# supergroup/channel -> "Group kholo" URL button (t.me/c/... for
+# private); invite links are NEVER exported/created. Promotion to
+# admin gets a short DM too.
 # NOTE: dispatcher group=1 — Pyrogram runs only the FIRST matching
 # handler per group, and force_join_member_updated above owns group 0.
 # ---------------------------------------------------------------------------
@@ -15371,12 +15495,14 @@ def _group_added_text(title: str, chat_id: int, chat_type: str,
     return "\n".join(lines)
 
 
-def _group_added_markup(username):
-    """'Group kholo' button for public chats only — never an invite link."""
-    if not username:
+def _group_added_markup(username=None, chat_id=None):
+    """'Group kholo' button for public chats and private
+    supergroups/channels (t.me/c/...), never an invite link."""
+    url = _group_open_url(chat_id, username)
+    if not url:
         return None
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("➡️ Group kholo", url=f"https://t.me/{username}")]])
+        [InlineKeyboardButton("➡️ Group kholo", url=url)]])
 
 
 @app.on_chat_member_updated(group=1)
@@ -15415,7 +15541,7 @@ async def bot_added_owner_dm(client: Client, update):
                 OWNER_ID,
                 f"👑 **Chulbuli ko admin bana diya gaya!**\n👥 Group: {title}\n"
                 f"🆔 Chat ID: `{chat.id}`",
-                reply_markup=_group_added_markup(getattr(chat, "username", None)))
+                reply_markup=_group_added_markup(getattr(chat, "username", None), chat.id))
             return
         count = getattr(chat, "members_count", None)
         if count is None:
@@ -15433,7 +15559,7 @@ async def bot_added_owner_dm(client: Client, update):
             OWNER_ID,
             _group_added_text(title, chat.id, _chat_type_label(chat),
                               count, added_by, status),
-            reply_markup=_group_added_markup(getattr(chat, "username", None)))
+            reply_markup=_group_added_markup(getattr(chat, "username", None), chat.id))
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] bot-added owner DM failed: {exc!r}")
 
