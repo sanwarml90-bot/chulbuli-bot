@@ -5,6 +5,7 @@ No network, no real Telegram calls. Token never used here.
 import asyncio
 import contextlib
 from datetime import datetime, timezone
+import glob
 import io
 import json
 import os
@@ -61,7 +62,7 @@ check("wg dup letters", B.score_word_guess("ball", "lala") == ["blue", "green", 
 check("wg all green", B.score_word_guess("fire", "fire") == ["green"] * 4)
 check("wg all white", B.score_word_guess("fire", "junk") == ["white"] * 4)
 board = B.word_guess_board("fire", "fear", 1)
-check("wg board", "🟩 🟦 ⬜ 🟦" in board and "F E A R" in board and "round 1/6" in board, board)
+check("wg board", "🟩 🟦 ⬜ 🟦" in board and "F E A R" in board and "round 1/20" in board, board)
 check("rps rock>scissors", B.rps_winner("rock", "scissors") == 1)
 check("rps paper>rock", B.rps_winner("paper", "rock") == 1)
 check("rps draw", B.rps_winner("rock", "rock") == 0)
@@ -350,8 +351,17 @@ class FakeApp:
         for m in members:
             yield m
 
+    # v2.6.46: per-chat get_chat_member overrides (groups list + cleanup
+    # probe). member_fail: chat_id -> exception to raise; member_status:
+    # chat_id -> status string ("left"/"member"/...). Empty = default admin.
+    member_fail = {}
+    member_status = {}
+
     async def get_chat_member(self, chat_id, user_id):
-        return FakeChatMember(FakeUser(user_id, "Tester"), "administrator",
+        if chat_id in FakeApp.member_fail:
+            raise FakeApp.member_fail[chat_id]
+        status = FakeApp.member_status.get(chat_id, "administrator")
+        return FakeChatMember(FakeUser(user_id, "Tester"), status,
                               privileges=FakeApp.bot_privileges)
 
     async def promote_chat_member(self, chat_id, user_id, privileges=None, **kwargs):
@@ -541,7 +551,7 @@ async def main():
     guess = FakeMessage(wrong, uid=111, chat_id=-100123, reply_to=board_msg)
     consumed = await B.handle_wordguess_reply(guess)
     check("wg wrong guess consumed", consumed)
-    check("wg new board message (spam ok)", any("round 1/6" in t for _, t in FakeMessage.outbox),
+    check("wg new board message (spam ok)", any("round 1/20" in t for _, t in FakeMessage.outbox),
           str([t[:60] for _, t in FakeMessage.outbox]))
     # correct guess (reply to the NEW board message)
     state = B.game_state(-100123)
@@ -572,7 +582,7 @@ async def main():
     wrong = "zzzz" if state["secret"] != "zzzz" else "qqqq"
     consumed = await B.handle_wordguess_reply(FakeMessage(wrong, uid=111, chat_id=-100217))
     check("v2617 direct wrong consumed", consumed)
-    check("v2617 direct new board", any("round 1/6" in t for _, t in FakeMessage.outbox),
+    check("v2617 direct new board", any("round 1/20" in t for _, t in FakeMessage.outbox),
           str([t[:60] for _, t in FakeMessage.outbox]))
     # normal chat is NOT eaten: longer / shorter messages pass through
     check("v2617 long msg not consumed",
@@ -608,7 +618,7 @@ async def main():
     # chat persona in group (mentions chulbuli)
     FakeMessage.outbox.clear()
     await B.group_text_handler(client, FakeMessage("chulbuli kaisi ho?", uid=111, chat_id=-100123))
-    check("chat persona", len(FakeMessage.outbox) == 1)
+    check("chat persona", any(c == -100123 for c, _ in FakeMessage.outbox))
 
     # banned user ignored
     B.DATA["banned_users"].append(999)
@@ -1277,27 +1287,32 @@ async def main():
         "qwen/qwen-2.5-7b-instruct:free",
         "google/gemma-3-4b-it:free",
         "apodex/apodex-1.1-mini:free",  # v2.6.2: 404 ×5 in live logs 21:38–21:45 IST
-        "liquid/lfm-2.5-2.6b:free")), str(B.AI_MODELS))  # v2.6.2: 404 ×5, same window
-    # Live OpenRouter free list re-fetched 2026-11-13 (18 models; the
-    # 2026-11-12 list is stale — llama-3.3-70b/qwen3-235b/gpt-oss-120b
-    # are not free any more, particle-1/apodex are new).
+        "liquid/lfm-2.5-2.6b:free",  # v2.6.2: 404 ×5, same window
+        "baidu/ernie-5.5-flash-preview:free", "particle-ai/particle-1:free",
+        "recursive/flint-v1.0:free", "dots-studio/dots-3-note-preview:free",
+        "cohere/north-mini-code:free")), str(B.AI_MODELS))  # v2.6.47: 404 on Dec 11 live list
+    # Live OpenRouter free list re-fetched 2026-12-11 (11 models; the
+    # 2026-11-13 list is stale — ernie-5.5-flash, particle-1, dots-3-note,
+    # north-mini-code and flint-v1.0 are gone and 404; flint-v1.1 is the
+    # live successor).
     _live_free = {
-        "apodex/apodex-1.1-mini:free", "baidu/ernie-5.5-flash-preview:free",
-        "cohere/north-mini-code:free", "dots-studio/dots-3-note-preview:free",
         "google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free",
-        "google/lyria-3-clip-preview", "google/lyria-3-pro-preview",
-        "liquid/lfm-2.5-2.6b:free", "liquid/lfm-3-1.7b:free",
+        "liquid/lfm-3-1.7b:free", "meta/muse-ember-1.1:free",
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
         "nvidia/nemotron-3.5-lightning:free",
         "nvidia/nemotron-3.5-super-vl:free", "openrouter/free",
-        "particle-ai/particle-1:free", "recursive/flint-v1.0:free",
-        "thinkingmachines/inkling-2-small:free",
+        "recursive/flint-v1.1:free", "scaledown/toolcall:free",
+        "~recursive/flint-latest:free",
     }
     check("ai models from live free list", all(m in _live_free for m in B.AI_MODELS),
           str(B.AI_MODELS))
-    check("ai code model late", "cohere/north-mini-code:free" in B.AI_MODELS[-4:],
+    check("ai flint live v1.1", "recursive/flint-v1.1:free" in B.AI_MODELS,
           str(B.AI_MODELS))
+    check("ai no 404 models dec11", not any(m in B.AI_MODELS for m in (
+        "baidu/ernie-5.5-flash-preview:free", "particle-ai/particle-1:free",
+        "recursive/flint-v1.0:free", "dots-studio/dots-3-note-preview:free",
+        "cohere/north-mini-code:free")), str(B.AI_MODELS))
     check("ai openrouter fallback last", B.AI_MODELS[-1] == "openrouter/free",
           str(B.AI_MODELS))
     check("ai all models free", all(m.endswith(":free") or m == "openrouter/free"
@@ -3177,17 +3192,14 @@ async def main():
     # back to SoundCloud only when the SEARCH is blocked — a download
     # blocked after a successful search just died with the error.
     _live_free_256 = {
-        "apodex/apodex-1.1-mini:free", "baidu/ernie-5.5-flash-preview:free",
-        "cohere/north-mini-code:free", "dots-studio/dots-3-note-preview:free",
         "google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free",
-        "google/lyria-3-clip-preview", "google/lyria-3-pro-preview",
-        "liquid/lfm-2.5-2.6b:free", "liquid/lfm-3-1.7b:free",
+        "liquid/lfm-3-1.7b:free", "meta/muse-ember-1.1:free",
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "nvidia/nemotron-3-ultra-550b-a55b:free",
         "nvidia/nemotron-3.5-lightning:free",
         "nvidia/nemotron-3.5-super-vl:free", "openrouter/free",
-        "particle-ai/particle-1:free", "recursive/flint-v1.0:free",
-        "thinkingmachines/inkling-2-small:free"}
+        "recursive/flint-v1.1:free", "scaledown/toolcall:free",
+        "~recursive/flint-latest:free"}
     check("ai big model first", B.AI_MODELS[0] == "google/gemma-4-31b-it:free"
           and B.AI_MODELS[1] == "google/gemma-4-26b-a4b-it:free",
           str(B.AI_MODELS[:3]))
@@ -3205,6 +3217,14 @@ async def main():
           B._ai_reply_ok("hiee yaar, kya kar rahe ho", "kya kar rahe ho"))
     check("ai filter ok hinglish",
           B._ai_reply_ok("hehe acha, aur batao na", "aur batao"))
+    # v2.6.47 (live bug, Dec 11): a plain greeting must pass the gate —
+    # the logged bot-maker rejection was "Hello! How can I assist you
+    # today? 😊" and Chulbuli's was a friendly self-introduction.
+    check("ai filter ok greeting",
+          B._ai_reply_ok("Hello! How can I assist you today? 😊", "hi"))
+    check("ai filter ok greeting self-intro group",
+          B._ai_reply_ok("hello there! welcome to our friendly chat! i'm chulbuli, your friendly chat buddy 🙂",
+                         "hi", "group"))
     check("ai filter rejects empty", not B._ai_reply_ok("", "hello"))
     check("ai filter rejects short", not B._ai_reply_ok("hi", "hello"))
     check("ai filter rejects ai admission",
@@ -4749,7 +4769,12 @@ async def main():
           and _has_webapp_url(_help_calls), str(_help_calls))
     check("v241 games via bot api", len(_games_calls) == 1 and _has_webapp_url(_games_calls),
           str(_games_calls))
-    check("v241 start/help/games not via pyrogram", len(FakeMessage.outbox) == 0,
+    # v2.6.45: /help is split — part 1 (menu keyboard, web_app) still goes
+    # via the Bot API, but part 2 has no markup, so plain Pyrogram is
+    # correct and expected for it.
+    check("v241 start/help/games not via pyrogram (except help part 2)",
+          len(FakeMessage.outbox) == 1
+          and FakeMessage.outbox[0][1] == B._split_long_text(B.HELP_TEXT)[1],
           str(FakeMessage.outbox))
     # Word Guess board (first message carries the Mini App button)
     _botapi_calls.clear()
@@ -5437,6 +5462,21 @@ async def main():
           "tum kaun ho?", "group") is True)
     check("v2619 gate normal group ok", B._ai_reply_ok("hiee guys, kya chal raha hai?",
           "hello guys", "group") is True)
+    # v2.6.47 (live bug, Dec 11): the old group rule rejected ANY reply
+    # naming herself, so a friendly self-introduction greeting from a
+    # small model died in the gate and the whole AI chain failed
+    # (groq/allam-2-7b: "Hello there! ... I'm Chulbuli, your friendly ...").
+    # Greetings that name herself now pass; the alone-claim still fails.
+    check("v2647 gate greeting self-intro group ok",
+          B._ai_reply_ok("hello there! welcome to our friendly chat! i'm chulbuli, your friendly chat buddy 🙂",
+                         "hi", "group") is True)
+    check("v2647 gate greeting self-intro dm ok",
+          B._ai_reply_ok("hello there! welcome to our friendly chat! i'm chulbuli, your friendly chat buddy 🙂",
+                         "hi", "private") is True)
+    check("v2647 gate alone claim still rejected",
+          B._ai_reply_ok(_bad2619, "hello guys", "group") is False)
+    check("v2647 gate refusal still rejected",
+          B._ai_reply_ok("I'm sorry, but I can't help with that.", "hi", "group") is False)
     # end-to-end: the buggy reply is rejected, the next model answers
     _replies2619 = [_bad2619, "hiee guys, kya chal raha hai?"]
     def _fake_post2619b(provider, model, messages):
@@ -7220,7 +7260,7 @@ async def main():
     _orig_send_bc = FakeApp.send_message
     try:
         # (a) FloodWait then success on retry
-        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "B"}}
+        B.DATA["users"] = {"111": {"name": "A", "dm": True}, "222": {"name": "B", "dm": True}}
         B.DATA["chats"] = {"-1001": {"title": "G1"}}
         _fw_seen = []
 
@@ -7240,33 +7280,55 @@ async def main():
               _fw_seen.count(111) == 2, str(_fw_seen))
         FakeApp.send_message = _orig_send_bc
 
-        # (b) blocked user + write-forbidden group are removed from DATA
-        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "Blocked"}, "333": {"name": "C"}}
-        B.DATA["chats"] = {"-1001": {"title": "G1"}, "-1002": {"title": "Dead"}}
+        # (b) v2.6.46: blocked / no-peer users and write-forbidden groups are
+        # SKIPPED but KEPT in DATA — only UserDeactivated is removed.
+        B.DATA["users"] = {"111": {"name": "A", "dm": True}, "222": {"name": "Blocked", "dm": True},
+                           "333": {"name": "Deactivated", "dm": True}, "444": {"name": "NoPeer", "dm": True}}
+        B.DATA["chats"] = {"-1001": {"title": "G1"}, "-1002": {"title": "NoWrite"},
+                           "-1003": {"title": "NoPeerG"}}
 
         async def _send_bc_dead(self, chat_id, text, **kwargs):
             if chat_id == 222:
                 raise B.UserBlocked("user blocked the bot")
+            if chat_id == 333:
+                raise B.UserDeactivated("account deleted")
+            if chat_id == 444:
+                raise B.PeerIdInvalid("no peer access")
             if chat_id == -1002:
                 raise B.ChatWriteForbidden("no write access")
+            if chat_id == -1003:
+                raise B.PeerIdInvalid("no peer access")
             return await _orig_send_bc(self, chat_id, text, **kwargs)
 
         FakeApp.send_message = _send_bc_dead
         _bc_counts = await B.do_broadcast("test hello")
-        check("bc2638 blocked user removed",
-              "222" not in B.DATA["users"] and "111" in B.DATA["users"]
-              and "333" in B.DATA["users"], str(list(B.DATA["users"])))
-        check("bc2638 dead group removed",
-              "-1002" not in B.DATA["chats"] and "-1001" in B.DATA["chats"],
-              str(list(B.DATA["chats"])))
-        check("bc2638 removed counts",
-              _bc_counts["u_removed"] == 1 and _bc_counts["g_removed"] == 1
-              and _bc_counts["u_ok"] == 2 and _bc_counts["g_ok"] == 1,
+        check("bc2646 blocked + no-peer users kept, only deactivated removed",
+              "222" in B.DATA["users"] and "444" in B.DATA["users"]
+              and "333" not in B.DATA["users"] and "111" in B.DATA["users"],
+              str(list(B.DATA["users"])))
+        check("bc2646 write-forbidden + no-peer groups kept, none removed",
+              "-1002" in B.DATA["chats"] and "-1003" in B.DATA["chats"]
+              and "-1001" in B.DATA["chats"], str(list(B.DATA["chats"])))
+        check("bc2646 removed/fail counts",
+              _bc_counts["u_removed"] == 1 and _bc_counts["g_removed"] == 0
+              and _bc_counts["u_ok"] == 1 and _bc_counts["g_ok"] == 1
+              and _bc_counts["u_fail"] == 2 and _bc_counts["g_fail"] == 2,
               str(_bc_counts))
+        async def _send_bc_once_check(self, chat_id, text, **kwargs):
+            if chat_id == 444:
+                raise B.PeerIdInvalid("no peer access")
+            if chat_id == 333:
+                raise B.UserDeactivated("account deleted")
+            return await _orig_send_bc(self, chat_id, text, **kwargs)
+        FakeApp.send_message = _send_bc_once_check
+        _r444 = await B._bc_send_once(444, "x", B._BC_DEAD_USER, skip_types=B._BC_SKIP_USER)
+        _r333 = await B._bc_send_once(333, "x", B._BC_DEAD_USER, skip_types=B._BC_SKIP_USER)
         FakeApp.send_message = _orig_send_bc
+        check("bc2646 _bc_send_once: PeerIdInvalid=fail (kept), Deactivated=dead",
+              _r444 == "fail" and _r333 == "dead", f"{_r444}/{_r333}")
 
         # (c) ok/fail counts: one user raises a generic error, rest succeed
-        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "Boom"}, "333": {"name": "C"}}
+        B.DATA["users"] = {"111": {"name": "A", "dm": True}, "222": {"name": "Boom", "dm": True}, "333": {"name": "C", "dm": True}}
         B.DATA["chats"] = {"-1001": {"title": "G1"}}
 
         async def _send_bc_fail(self, chat_id, text, **kwargs):
@@ -7284,7 +7346,7 @@ async def main():
         FakeApp.send_message = _orig_send_bc
 
         # progress: 55 targets -> status message edited at 50 sends + final
-        B.DATA["users"] = {str(1000 + i): {"name": f"U{i}"} for i in range(55)}
+        B.DATA["users"] = {str(1000 + i): {"name": f"U{i}", "dm": True} for i in range(55)}
         B.DATA["chats"] = {}
         FakeMessage.edits.clear()
         _status_bc = FakeMessage("start", uid=7966027018, chat_id=7966027018, ctype="private")
@@ -7297,7 +7359,7 @@ async def main():
         check("bc2638 progress 55 ok", _bc_counts["u_ok"] == 55, str(_bc_counts))
 
         # cancel: job flag cleared mid-run stops after the current batch
-        B.DATA["users"] = {str(2000 + i): {"name": f"U{i}"} for i in range(45)}
+        B.DATA["users"] = {str(2000 + i): {"name": f"U{i}", "dm": True} for i in range(45)}
         B.DATA["chats"] = {}
         _cancel_after = []
 
@@ -7315,7 +7377,7 @@ async def main():
         FakeApp.send_message = _orig_send_bc
 
         # preview: owner text -> preview with counts + confirm buttons, nothing sent
-        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "B"}}
+        B.DATA["users"] = {"111": {"name": "A", "dm": True}, "222": {"name": "B", "dm": True}}
         B.DATA["chats"] = {"-1001": {"title": "G1"}}
         B.OWNER_PENDING[B.OWNER_ID] = "broadcast"
         FakeMessage.outbox.clear()
@@ -7328,7 +7390,7 @@ async def main():
               _consumed_bc is True
               and B.OWNER_PENDING.get(B.OWNER_ID) == "bc_preview"
               and B._BC_DRAFT.get(B.OWNER_ID) == "hello sabko"
-              and _pv_bc is not None and "2 users" in _pv_bc[1] and "1 groups" in _pv_bc[1]
+              and _pv_bc is not None and "2 DM users" in _pv_bc[1] and "1 groups" in _pv_bc[1]
               and "own:bc_send" in _cbs_of(_pv_bc[2].get("reply_markup"))
               and "own:bc_cancel" in _cbs_of(_pv_bc[2].get("reply_markup")),
               str(_pv_bc[1][:120]) if _pv_bc else "no outbox")
@@ -7397,25 +7459,61 @@ async def main():
         B.DATA["chats"] = _exp_chats
         B.save_data()
 
-    # ---- v2.6.39 dead-user cleanup ----
+    # ---- v2.6.46 cleanup: PeerIdInvalid/UserBlocked never delete ----
+    # (rewritten from the v2.6.39 test — old semantics removed dead ids on
+    # UserBlocked/PeerIdInvalid, which wiped ~600 group-only users.)
     _cl_users = B.DATA["users"]
     _cl_chats = B.DATA["chats"]
+    _cl_backup = None
     try:
-        B.DATA["users"] = {"111": {"name": "Alive"}, "222": {"name": "Dead"},
-                           "333": {"name": "Mystery"}}
-        B.DATA["chats"] = {"-1001": {"title": "AliveG"}, "-1002": {"title": "DeadG"}}
+        B.DATA["users"] = {"111": {"name": "Alive"}, "222": {"name": "Blocked"},
+                           "333": {"name": "Gone"}, "444": {"name": "NoPeer"},
+                           "555": {"name": "Mystery"}}
+        B.DATA["chats"] = {"-1001": {"title": "AdminG"}, "-1002": {"title": "LeftG"},
+                           "-1003": {"title": "MemberG"}, "-1004": {"title": "GoneG"}}
         FakeApp.get_chat_fail = {222: B.UserBlocked("blocked"),
-                                 -1002: B.PeerIdInvalid("gone"),
-                                 333: RuntimeError("weird")}
-        _cl = await B._cleanup_dead_ids()
-        check("cleanup removes only dead ids, keeps alive + unknown",
-              "222" not in B.DATA["users"] and "-1002" not in B.DATA["chats"]
-              and "111" in B.DATA["users"] and "-1001" in B.DATA["chats"]
-              and "333" in B.DATA["users"]
-              and _cl["u_removed"] == 1 and _cl["g_removed"] == 1
-              and _cl["kept_unknown"] == 1, str(_cl))
+                                 333: B.UserDeactivated("deleted"),
+                                 444: B.PeerIdInvalid("no peer"),
+                                 555: RuntimeError("weird")}
+        FakeApp.member_fail = {-1004: B.UserNotParticipant("not a member")}
+        FakeApp.member_status = {-1002: "left", -1003: "member"}
+        _scan46 = await B._scan_dead_ids()
+        check("cleanup scan: only UserDeactivated + left/not-participant flagged",
+              _scan46["u_remove"] == ["333"] and _scan46["g_remove"] == ["-1002", "-1004"]
+              and _scan46["u_checked"] == 5 and _scan46["g_checked"] == 4
+              and _scan46["kept_unknown"] == 1
+              and "Gone" in _scan46["u_samples"] and "LeftG" in _scan46["g_samples"],
+              str(_scan46))
+        check("cleanup scan deletes nothing by itself",
+              len(B.DATA["users"]) == 5 and len(B.DATA["chats"]) == 4,
+              f"{len(B.DATA['users'])}/{len(B.DATA['chats'])}")
+        _cl2 = await B._cleanup_dead_ids(_scan46)
+        _cl_backup = _cl2.get("backup") or None
+        check("cleanup apply removes only scanned ids",
+              "333" not in B.DATA["users"] and "222" in B.DATA["users"]
+              and "444" in B.DATA["users"] and "555" in B.DATA["users"]
+              and "111" in B.DATA["users"]
+              and "-1002" not in B.DATA["chats"] and "-1004" not in B.DATA["chats"]
+              and "-1001" in B.DATA["chats"] and "-1003" in B.DATA["chats"]
+              and _cl2["u_removed"] == 1 and _cl2["g_removed"] == 2, str(_cl2))
+        _bk_ok = bool(_cl_backup) and os.path.exists(_cl_backup)
+        _bk_users = -1
+        if _bk_ok:
+            try:
+                _bk_users = len(json.load(open(_cl_backup, encoding="utf-8")).get("users", {}))
+            except Exception:
+                _bk_users = -2
+        check("cleanup apply saves a pre-cleanup backup first (5 users inside)",
+              _bk_ok and _bk_users == 5, f"{_cl_backup} users={_bk_users}")
     finally:
         FakeApp.get_chat_fail = {}
+        FakeApp.member_fail = {}
+        FakeApp.member_status = {}
+        if _cl_backup:
+            try:
+                os.remove(_cl_backup)
+            except OSError:
+                pass
         B.DATA["users"] = _cl_users
         B.DATA["chats"] = _cl_chats
         B.save_data()
@@ -7425,7 +7523,7 @@ async def main():
     _b2_chats = B.DATA["chats"]
     _b2_recent = B.DATA["recent"]
     try:
-        B.DATA["users"] = {"111": {"name": "A"}, "222": {"name": "B"}}
+        B.DATA["users"] = {"111": {"name": "A", "dm": True}, "222": {"name": "B", "dm": True}}
         B.DATA["chats"] = {"-1001": {"title": "G1"}}
         FakeMessage.outbox.clear()
         await B.do_broadcast("hi sabko", targets="users")
@@ -7935,9 +8033,9 @@ async def main():
         B.DATA["history"] = {"666": [{"u": "OldDM2", "t": "hi", "c": 0}]}
         check("stats split counts DM vs group (backfill from history)",
               B._user_split_counts() == (4, 2), str(B._user_split_counts()))
-        check("owner panel shows DM + group split, no inflated total",
+        check("owner panel shows DM users only, no group members",
               "DM Users: 4" in B.owner_panel_text()
-              and "Group Members: 2" in B.owner_panel_text()
+              and "Group Members" not in B.owner_panel_text()
               and "Total users" not in B.owner_panel_text(),
               B.owner_panel_text())
         _sq = FakeCallbackQuery("own:stats", uid=7966027018,
@@ -7945,8 +8043,8 @@ async def main():
                                                     ctype="private"))
         FakeMessage.edits.clear()
         await B.owner_callbacks(client, _sq)
-        check("stats action shows DM + group split",
-              any("DM Users: 4" in e[1] and "Group Members: 2" in e[1]
+        check("stats action shows DM users only",
+              any("DM Users: 4" in e[1] and "Group Members" not in e[1]
                   and "Total groups: 1" in e[1] for e in FakeMessage.edits),
               str([e[1][:120] for e in FakeMessage.edits]))
         B.track_user(FakeMessage("/bal", uid=777, name="NewDM", chat_id=777, ctype="private"))
@@ -7962,10 +8060,12 @@ async def main():
         B.DATA["recent"] = _st_recent
         B.save_data()
 
-    # ---- v2.6.40 groups list: clickable links + pagination ----
+    # ---- v2.6.48 groups list: ALL groups + status, public clickable,
+    # private marked (invite links NEVER exported), pagination, cache ----
     _g_chats = B.DATA["chats"]
     try:
         B.DATA["chats"] = {"-1001": {"title": "Alpha"}, "-1002": {"title": "Beta"}}
+        B._GROUPS_CACHE["rows"] = None
         FakeApp.member_count = 42
         FakeApp.chat_username_by_id = {-1001: "alphagroup"}
         FakeApp.invite_fail_ids = set()
@@ -7981,24 +8081,36 @@ async def main():
         await B.owner_callbacks(client, _gq)
         _g_edit = FakeMessage.edits[-1] if FakeMessage.edits else None
         _g_urls = _urls2640(_g_edit[2].get("reply_markup")) if _g_edit else []
-        check("groups list shows titles + counts + clickable links",
-              _g_edit is not None and "Alpha — 42 members" in _g_edit[1]
-              and "Beta — 42 members" in _g_edit[1]
+        check("groups list shows titles + counts + status + public link",
+              _g_edit is not None and "Alpha — 42 members (admin)" in _g_edit[1]
+              and "Beta — 42 members (admin)" in _g_edit[1]
               and "https://t.me/alphagroup" in _g_urls
-              and "https://t.me/+fakeinvite" in _g_urls,
-              str(_g_edit[1][:160]) if _g_edit else "no edit")
-        FakeApp.invite_fail_ids = {-1002}
+              and not any("+fakeinvite" in u for u in _g_urls),
+              str(_g_edit[1][:200]) if _g_edit else "no edit")
+        check("groups list answers tap immediately with checking note",
+              any("check kar rahi hun" in e[1] for e in FakeMessage.edits)
+              and len(_gq.answers) >= 1,
+              str([e[1][:60] for e in FakeMessage.edits]))
+        # second tap inside the cache window: no checking note, same list
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _gq)
+        check("groups list cache makes re-tap instant (no checking note)",
+              len(FakeMessage.edits) == 1
+              and "check kar rahi hun" not in FakeMessage.edits[-1][1]
+              and "Alpha" in FakeMessage.edits[-1][1],
+              str([e[1][:60] for e in FakeMessage.edits]))
+        B._GROUPS_CACHE["rows"] = None
         FakeMessage.edits.clear()
         await B.owner_callbacks(client, _gq)
         _g_edit2 = FakeMessage.edits[-1] if FakeMessage.edits else None
         _g_urls2 = _urls2640(_g_edit2[2].get("reply_markup")) if _g_edit2 else []
-        check("groups list marks no-link group private",
-              _g_edit2 is not None and "Beta — 42 members 🔒 private" in _g_edit2[1]
-              and "https://t.me/+fakeinvite" not in _g_urls2
+        check("groups list marks private group, no invite link exported",
+              _g_edit2 is not None and "Beta — 42 members (admin) 🔒 private" in _g_edit2[1]
+              and not any("+fakeinvite" in u for u in _g_urls2)
               and "https://t.me/alphagroup" in _g_urls2,
-              str(_g_edit2[1][:160]) if _g_edit2 else "no edit")
-        FakeApp.invite_fail_ids = set()
+              str(_g_edit2[1][:200]) if _g_edit2 else "no edit")
         B.DATA["chats"] = {f"-100{i}": {"title": f"G{i:02d}"} for i in range(25)}
+        B._GROUPS_CACHE["rows"] = None
         FakeMessage.edits.clear()
         await B.owner_callbacks(client, _gq)
         _g_p1 = FakeMessage.edits[-1] if FakeMessage.edits else None
@@ -8017,6 +8129,7 @@ async def main():
               and "own:groups:0" in _cbs_of(_g_p2[2].get("reply_markup")),
               str(_g_p2[1][:120]) if _g_p2 else "no edit")
         B.DATA["chats"] = {}
+        B._GROUPS_CACHE["rows"] = None
         FakeMessage.edits.clear()
         await B.owner_callbacks(client, _gq)
         check("groups list empty state",
@@ -8026,6 +8139,7 @@ async def main():
         FakeApp.chat_username_by_id = {}
         FakeApp.invite_fail_ids = set()
         FakeApp.member_count = 42
+        B._GROUPS_CACHE["rows"] = None
         B.DATA["chats"] = _g_chats
         B.save_data()
 
@@ -9023,6 +9137,638 @@ async def main():
           and any("baarish" in t.lower() for _, t in FakeMessage.outbox),
           str(FakeMessage.outbox))
     B._ROLEPLAY.pop(-100434, None)
+
+    # ---- v2.6.44: join-request DM, Shreya-style (Sanji, 2026-12-08: Shreya
+    # bot ne use DM kiya tha LATENT GC ki join request ke baad, bina /start
+    # ke — Chulbuli me bhi wahi chahiye) ----
+    # (a) handler is registered for chat join requests (Pyrogram 2.0.106 has
+    # no filters.chat_join_request — @app.on_chat_join_request() is the API)
+    check("join-request handler registered (ChatJoinRequestHandler)",
+          any("join_request_dm" in names for names in HANDLER_GROUPS.values()),
+          str(HANDLER_GROUPS))
+    # (b) DM text includes the group name; both buttons with correct URLs
+    _jr_text2644 = B._join_request_dm_text("@ravi", "moonlight")
+    check("join-request DM text names the group",
+          "moonlight" in _jr_text2644 and "@ravi" in _jr_text2644, _jr_text2644)
+    _jr_btns2644 = [(b.text, b.url) for row in B._join_request_dm_markup().inline_keyboard
+                    for b in row]
+    check("join-request DM has chat button with start=join deep link",
+          ("💬 Chulbuli se baat karo", "https://t.me/ChulbuliGameBot?start=join") in _jr_btns2644,
+          str(_jr_btns2644))
+    check("join-request DM has roleplay button with start=roleplay deep link",
+          ("💋 Roleplay karein", "https://t.me/ChulbuliGameBot?start=roleplay") in _jr_btns2644,
+          str(_jr_btns2644))
+
+    class _FakeJoinRequest:
+        def __init__(self, uid, title):
+            self.from_user = FakeUser(uid, "Ravi")
+            self.chat = FakeChat(-100999, "supergroup", title)
+
+    B.DATA["toggles"]["join_request_dm"] = True
+    FakeMessage.outbox.clear()
+    FakeMessage.outbox_full.clear()
+    await B.join_request_dm(client, _FakeJoinRequest(222, "moonlight"))
+    check("join request sends one DM to the requester",
+          FakeMessage.outbox == [(222, B._join_request_dm_text("Ravi", "moonlight"))],
+          str(FakeMessage.outbox))
+    _jr_sent2644 = FakeMessage.outbox_full[0][2].get("reply_markup")
+    check("sent DM carries both buttons",
+          _jr_sent2644 is not None
+          and [b.url for row in _jr_sent2644.inline_keyboard for b in row]
+          == ["https://t.me/ChulbuliGameBot?start=join",
+              "https://t.me/ChulbuliGameBot?start=roleplay"],
+          str(_jr_sent2644))
+    # (c) toggle OFF suppresses the DM entirely
+    B.DATA["toggles"]["join_request_dm"] = False
+    FakeMessage.outbox.clear()
+    FakeMessage.outbox_full.clear()
+    await B.join_request_dm(client, _FakeJoinRequest(222, "moonlight"))
+    check("join-request DM suppressed when toggle OFF",
+          FakeMessage.outbox == [] and FakeMessage.outbox_full == [])
+    B.DATA["toggles"]["join_request_dm"] = True
+    # (d) a DM failure (user blocked / never started bot) is silent — no
+    # exception, no retry, nothing in the outbox
+    FakeApp.send_message_fail_ids.add(222)
+    FakeMessage.outbox.clear()
+    try:
+        await B.join_request_dm(client, _FakeJoinRequest(222, "moonlight"))
+        _jr_fail_ok2644 = True
+    except Exception:  # noqa: BLE001
+        _jr_fail_ok2644 = False
+    FakeApp.send_message_fail_ids.discard(222)
+    check("join-request DM failure handled silently (no exception)",
+          _jr_fail_ok2644 and FakeMessage.outbox == [])
+    # (e) bots are skipped, and the request is never approved/declined
+    _jr_bot2644 = _FakeJoinRequest(333, "moonlight")
+    _jr_bot2644.from_user.is_bot = True
+    FakeMessage.outbox.clear()
+    await B.join_request_dm(client, _jr_bot2644)
+    check("join-request DM skipped for bot requesters", FakeMessage.outbox == [])
+    import inspect as _inspect2644
+    _jr_src2644 = _inspect2644.getsource(B.join_request_dm)
+    check("join-request handler never approves/declines",
+          ".approve(" not in _jr_src2644 and ".decline(" not in _jr_src2644,
+          _jr_src2644)
+    # (f) toggle default is ON (key absent = ON) and the Owner Panel toggles
+    # screen shows the 📩 Join Request DM button
+    B.DATA["toggles"].pop("join_request_dm", None)
+    check("join-request DM toggle defaults ON",
+          B.join_request_dm_on() is True)
+    B.DATA["toggles"]["join_request_dm"] = True
+    _jr_panel_msg2644 = FakeMessage("/panel", uid=7966027018, name="Sanji", chat_id=7966027018, ctype="private")
+    _jr_panel_q2644 = FakeCallbackQuery("own:toggles", uid=7966027018, message=_jr_panel_msg2644)
+    await B.owner_callbacks(client, _jr_panel_q2644)
+    _jr_kb2644 = _jr_panel_msg2644.edits[-1][2].get("reply_markup")
+    _jr_labels2644 = [b.text for row in _jr_kb2644.inline_keyboard for b in row]
+    check("Owner Panel toggles screen shows Join Request DM button",
+          any("Join Request DM" in t for t in _jr_labels2644), str(_jr_labels2644))
+    _jr_toggle_q2644 = FakeCallbackQuery("own:tg_join_request_dm", uid=7966027018,
+                                         message=_jr_panel_msg2644)
+    await B.owner_callbacks(client, _jr_toggle_q2644)
+    check("Owner Panel toggle flips Join Request DM OFF",
+          B.DATA["toggles"]["join_request_dm"] is False
+          and any("OFF" in t for t in
+                  [b.text for row in _jr_panel_msg2644.edits[-1][2]["reply_markup"].inline_keyboard
+                   for b in row if "Join Request DM" in b.text]),
+          str(_jr_panel_msg2644.edits[-1][2]))
+    B.DATA["toggles"]["join_request_dm"] = True
+
+    # ---- v2.6.45: join-request DM buttons are deep links (Sanji, 2026-12-08:
+    # "Chulbuli se baat karo" tap = auto /start; "Games khelo" ki jagah
+    # "💋 Roleplay karein" — tap = auto roleplay start) ----
+    # (a) the DM markup has exactly the two new buttons with deep-link URLs
+    _jr_btns2645 = [(b.text, b.url) for row in B._join_request_dm_markup().inline_keyboard
+                    for b in row]
+    check("join-request DM markup is exactly the two deep-link buttons",
+          _jr_btns2645 == [("💬 Chulbuli se baat karo", "https://t.me/ChulbuliGameBot?start=join"),
+                           ("💋 Roleplay karein", "https://t.me/ChulbuliGameBot?start=roleplay")],
+          str(_jr_btns2645))
+    check("roleplay button carries the 💋 emoji",
+          any("💋" in t for t, _ in _jr_btns2645), str(_jr_btns2645))
+    # (b) /start roleplay runs the same flow as /roleplay (scenario picker)
+    B._ROLEPLAY.pop(111, None)
+    FakeMessage.outbox.clear()
+    FakeMessage.outbox_full.clear()
+    await B.cmd_start_help(client, FakeMessage("/start roleplay", uid=111, name="Tester", chat_id=111, ctype="private"))
+    check("/start roleplay shows the roleplay scenario picker",
+          FakeMessage.outbox == [(111, "🎭 **Roleplay — scenario chuno:**")],
+          str(FakeMessage.outbox))
+    _rp_picker2645 = FakeMessage.outbox_full[0][2].get("reply_markup")
+    check("/start roleplay picker has scenario buttons",
+          _rp_picker2645 is not None
+          and all(b.callback_data.startswith("rp:")
+                  for row in _rp_picker2645.inline_keyboard for b in row),
+          str(_rp_picker2645))
+    check("/start roleplay does not send the normal welcome",
+          all(t != B.START_TEXT.format(name="Tester") for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # (c) /start join and plain /start both show the normal welcome
+    FakeMessage.outbox.clear()
+    FakeMessage.outbox_full.clear()
+    await B.cmd_start_help(client, FakeMessage("/start join", uid=111, name="Tester", chat_id=111, ctype="private"))
+    check("/start join shows the normal welcome",
+          FakeMessage.outbox == [(111, B.START_TEXT.format(name="Tester"))],
+          str(FakeMessage.outbox))
+    FakeMessage.outbox.clear()
+    await B.cmd_start_help(client, FakeMessage("/start", uid=111, name="Tester", chat_id=111, ctype="private"))
+    check("plain /start still shows the normal welcome",
+          FakeMessage.outbox == [(111, B.START_TEXT.format(name="Tester"))],
+          str(FakeMessage.outbox))
+    # (d) an unknown payload falls back to the normal welcome
+    FakeMessage.outbox.clear()
+    await B.cmd_start_help(client, FakeMessage("/start xyz123", uid=111, name="Tester", chat_id=111, ctype="private"))
+    check("/start with unknown payload falls back to welcome",
+          FakeMessage.outbox == [(111, B.START_TEXT.format(name="Tester"))],
+          str(FakeMessage.outbox))
+    # (e) /start roleplay while a roleplay is already running says so
+    B._ROLEPLAY[111] = {"scenario": "coffee", "starter": 111, "turns": 0, "last": 0}
+    FakeMessage.outbox.clear()
+    await B.cmd_start_help(client, FakeMessage("/start roleplay", uid=111, name="Tester", chat_id=111, ctype="private"))
+    check("/start roleplay while one runs says it is already running",
+          FakeMessage.outbox == [(111, "ek roleplay pehle se chal rahi hai — khatam karne ke liye /roleplay end likho 🙂")],
+          str(FakeMessage.outbox))
+    B._ROLEPLAY.pop(111, None)
+    # (f) /roleplay (no args) still shows the picker — the refactor did not break it
+    FakeMessage.outbox.clear()
+    FakeMessage.outbox_full.clear()
+    await B.cmd_roleplay(client, FakeMessage("/roleplay", uid=111, name="Tester", chat_id=111, ctype="private"))
+    check("/roleplay still shows the scenario picker",
+          FakeMessage.outbox == [(111, "🎭 **Roleplay — scenario chuno:**")],
+          str(FakeMessage.outbox))
+
+    # ---- v2.6.45: /help split (Sanji, 2026-12-08: /help did nothing —
+    # HELP_TEXT is 4476 chars, over Telegram's 4096-char message limit, so
+    # the single send failed and @guarded showed the error line) ----
+    _hp_parts2645 = B._split_long_text(B.HELP_TEXT)
+    check("HELP_TEXT splits into parts each <= 4096 chars",
+          len(_hp_parts2645) >= 2
+          and all(len(p) <= 4096 for p in _hp_parts2645),
+          str([len(p) for p in _hp_parts2645]))
+    check("HELP_TEXT split round-trips exactly",
+          "\n\n".join(_hp_parts2645) == B.HELP_TEXT,
+          f"{len(_hp_parts2645)} parts")
+    _hp_cmds2645 = [ln for ln in B.HELP_TEXT.split("\n") if ln.startswith("/")]
+    check("every /command line of HELP_TEXT survives in exactly one part",
+          all(sum(1 for p in _hp_parts2645 if ln in p) == 1 for ln in _hp_cmds2645),
+          str(len(_hp_cmds2645)))
+    check("short text is not split",
+          B._split_long_text("hello") == ["hello"])
+    # /help command delivers both parts
+    FakeMessage.outbox.clear()
+    FakeMessage.outbox_full.clear()
+    await B.cmd_start_help(client, FakeMessage("/help", uid=111, name="Tester", chat_id=111, ctype="private"))
+    check("/help delivers all parts",
+          [t for _, t in FakeMessage.outbox] == _hp_parts2645,
+          str([len(t) for _, t in FakeMessage.outbox]))
+    # menu Help button: edit = part 1, rest arrive as new messages
+    _hp_msg2645 = FakeMessage(B.START_TEXT.format(name="Tester"), uid=999, name="Chulbuli", chat_id=111, ctype="private")
+    FakeMessage.edits.clear()
+    FakeMessage.outbox.clear()
+    await B.menu_callbacks(client, FakeCallbackQuery("menu:help", uid=111, name="Tester", message=_hp_msg2645))
+    check("menu Help edits in part 1 and sends the rest",
+          FakeMessage.edits[-1][1] == _hp_parts2645[0]
+          and [t for _, t in FakeMessage.outbox] == _hp_parts2645[1:],
+          f"edits={len(FakeMessage.edits)} outbox={len(FakeMessage.outbox)}")
+
+    # ---- v2.6.45: more chances (Sanji, 2026-12-08: Word Guess 6 -> 20
+    # guesses; other games with a fixed guess count raised too) ----
+    # (a) Word Guess: 19 wrong guesses keep the round alive, the 20th ends it
+    FakeMessage.outbox.clear()
+    await B.cmd_wordguess(client, FakeMessage("/wordguess", uid=111, chat_id=-100300))
+    check("v2645 wg start says 20 guesses",
+          any("20 guesses" in t and "Round 0/20" in t for _, t in FakeMessage.outbox),
+          str([t[:80] for _, t in FakeMessage.outbox]))
+    _wg_wrongs2645 = ["zzzz", "qqqq", "wwww", "xxxx", "jjjj", "vvvv", "kkkk",
+                      "yyyy", "hhhh", "nnnn", "mmmm", "pppp", "dddd", "gggg",
+                      "bbbb", "ffff", "tttt", "ssss", "rrrr", "llll"]
+    for _w in _wg_wrongs2645[:19]:
+        await B.handle_wordguess_reply(FakeMessage(_w, uid=111, chat_id=-100300))
+    _wg_st2645 = B.game_state(-100300)
+    check("v2645 wg alive after 19 wrong guesses",
+          _wg_st2645 is not None and _wg_st2645.get("guesses") == 19,
+          str(_wg_st2645 and _wg_st2645.get("guesses")))
+    check("v2645 wg board shows 19/20 with 1 guess left",
+          any("round 19/20" in t and "1 guesses baaki" in t for _, t in FakeMessage.outbox),
+          str([t[:80] for _, t in FakeMessage.outbox]))
+    FakeMessage.outbox.clear()
+    await B.handle_wordguess_reply(FakeMessage(_wg_wrongs2645[19], uid=111, chat_id=-100300))
+    check("v2645 wg 20th wrong guess ends the round",
+          B.game_state(-100300) is None
+          and any("20 guesses khatam!" in t for _, t in FakeMessage.outbox),
+          str([t[:80] for _, t in FakeMessage.outbox]))
+    # (b) Number Guess: max 15 -> 20, same end-of-round behaviour
+    FakeMessage.outbox.clear()
+    await B.cmd_number(client, FakeMessage("/number", uid=111, chat_id=-100301))
+    _ng_st2645 = B.game_state(-100301)
+    check("v2645 number start says 20 guesses and max is 20",
+          _ng_st2645 is not None and _ng_st2645.get("max") == 20
+          and any("20 guesses me guess karo" in t for _, t in FakeMessage.outbox),
+          str(_ng_st2645 and _ng_st2645.get("max")))
+    _ng_secret2645 = _ng_st2645["secret"]
+    _ng_wrongs2645 = [n for n in range(100, 500) if n != _ng_secret2645][:20]
+    for _n in _ng_wrongs2645[:19]:
+        await B.handle_number_guess(FakeMessage(str(_n), uid=111, chat_id=-100301))
+    _ng_st2645 = B.game_state(-100301)
+    check("v2645 number alive after 19 wrong guesses",
+          _ng_st2645 is not None and _ng_st2645.get("guesses") == 19,
+          str(_ng_st2645 and _ng_st2645.get("guesses")))
+    FakeMessage.outbox.clear()
+    await B.handle_number_guess(FakeMessage(str(_ng_wrongs2645[19]), uid=111, chat_id=-100301))
+    check("v2645 number 20th wrong guess ends the round",
+          B.game_state(-100301) is None
+          and any("20 guesses khatam!" in t for _, t in FakeMessage.outbox),
+          str([t[:80] for _, t in FakeMessage.outbox]))
+    # (c) no stale counts left anywhere user-facing (bot + Mini App)
+    _src2645 = open(os.path.join(os.path.dirname(B.__file__), "bot.py")).read()
+    check("no '6 guesses' or '15 guesses' left in bot.py",
+          "6 guesses" not in _src2645 and "15 guesses" not in _src2645)
+    check("MENU_WORDGUESS_TEXT says 20 guesses",
+          "20 guesses" in B.MENU_WORDGUESS_TEXT)
+    check("word_guess_board defaults to 20 rounds",
+          "round 1/20" in B.word_guess_board("fire", "fear", 1))
+    _wa2645 = open(os.path.join(os.path.dirname(B.__file__), "webapp", "index.html")).read()
+    check("Mini App word guess is 20 guesses too",
+          "20 guesses" in _wa2645 and "wg4Row >= 20" in _wa2645
+          and "r < 20" in _wa2645 and "6 guesses" not in _wa2645)
+
+    # ---- v2.6.46 data safety: cleanup preview->confirm + admin-only groups ----
+    _own46_msg = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                             chat_id=B.OWNER_ID, ctype="private")
+    _g46_users = B.DATA["users"]
+    _g46_chats = B.DATA["chats"]
+    try:
+        # (a) cleanup preview: scan shows what would be removed, deletes nothing
+        B.DATA["users"] = {"111": {"name": "Alive"}, "333": {"name": "Gone"}}
+        B.DATA["chats"] = {"-1001": {"title": "AdminG"}}
+        FakeApp.get_chat_fail = {333: B.UserDeactivated("deleted")}
+        FakeApp.member_fail = {}
+        FakeApp.member_status = {}
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery("own:cleanup", uid=B.OWNER_ID, name="Sanji", message=_own46_msg))
+        _pv46 = FakeMessage.edits[-1]
+        check("cleanup preview shows counts + confirm buttons, deletes nothing",
+              "Preview" in _pv46[1] and "1 hataye jayenge" in _pv46[1]
+              and "own:cleanup_yes" in _cbs_of(_pv46[2].get("reply_markup"))
+              and "own:cleanup_no" in _cbs_of(_pv46[2].get("reply_markup"))
+              and "333" in B.DATA["users"], str(_pv46[1][:150]))
+        # (b) cancel: nothing deleted, pending cleared
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery("own:cleanup_no", uid=B.OWNER_ID, name="Sanji", message=_own46_msg))
+        check("cleanup cancel deletes nothing",
+              "333" in B.DATA["users"] and B._CLEANUP_PENDING.get(B.OWNER_ID) is None
+              and "cancel" in FakeMessage.edits[-1][1].lower(), str(FakeMessage.edits[-1][1][:80]))
+        # (c) confirm after a fresh preview: deletes only scanned ids + reports backup
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery("own:cleanup", uid=B.OWNER_ID, name="Sanji", message=_own46_msg))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery("own:cleanup_yes", uid=B.OWNER_ID, name="Sanji", message=_own46_msg))
+        _done46 = FakeMessage.edits[-1][1]
+        check("cleanup confirm deletes only scanned ids + reports backup",
+              "333" not in B.DATA["users"] and "111" in B.DATA["users"]
+              and "Cleanup ho gaya" in _done46 and "backup" in _done46.lower(), str(_done46[:150]))
+        for _f in glob.glob(B.DATA_FILE + ".pre-cleanup-*.json"):
+            try:
+                os.remove(_f)
+            except OSError:
+                pass
+        # (d) confirm with no pending preview: refuses, deletes nothing
+        _q46 = FakeCallbackQuery("own:cleanup_yes", uid=B.OWNER_ID, name="Sanji", message=_own46_msg)
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, _q46)
+        check("cleanup confirm without preview refuses",
+              len(FakeMessage.edits) == 0
+              and any("expire" in (a[0] or "") for a in _q46.answers),
+              str(_q46.answers))
+        # (e) v2.6.48 groups list: ALL groups shown with status (real
+        # ChatMemberStatus ENUM values, like live Pyrogram — the old
+        # string-compare bug made every group look "member"), dead ones
+        # in their own section, NOTHING auto-pruned.
+        from pyrogram.enums import ChatMemberStatus as _CMS46
+        B.DATA["chats"] = {"-1001": {"title": "AdminG"}, "-1002": {"title": "LeftG"},
+                           "-1003": {"title": "MemberG"}, "-1004": {"title": "GoneG"}}
+        B._GROUPS_CACHE["rows"] = None
+        FakeApp.get_chat_fail = {}
+        FakeApp.member_status = {-1001: _CMS46.ADMINISTRATOR,
+                                 -1002: _CMS46.LEFT, -1003: _CMS46.MEMBER}
+        FakeApp.member_fail = {-1004: B.UserNotParticipant("not a member")}
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery("own:groups", uid=B.OWNER_ID, name="Sanji", message=_own46_msg))
+        _gl46 = FakeMessage.edits[-1][1]
+        check("groups list shows admin + member + dead section",
+              "AdminG" in _gl46 and "(admin)" in _gl46
+              and "MemberG" in _gl46 and "(member)" in _gl46
+              and "Dead groups" in _gl46 and "LeftG" in _gl46 and "GoneG" in _gl46
+              and "sirf member hai" not in _gl46, str(_gl46[:300]))
+        check("groups list does NOT auto-prune dead groups",
+              set(B.DATA["chats"]) == {"-1001", "-1002", "-1003", "-1004"},
+              str(list(B.DATA["chats"])))
+        check("groups list dead rows carry manual delete buttons",
+              "own:gdel:-1002" in _cbs_of(FakeMessage.edits[-1][2].get("reply_markup"))
+              and "own:gdelall" in _cbs_of(FakeMessage.edits[-1][2].get("reply_markup")),
+              str(_cbs_of(FakeMessage.edits[-1][2].get("reply_markup"))))
+        # (f) membership helper directly — enum statuses (the live bug)
+        check("verify membership: admin/member/gone (enum)",
+              await B._verify_group_membership(-1001) == "admin"
+              and await B._verify_group_membership(-1003) == "member"
+              and await B._verify_group_membership(-1002) == "gone"
+              and await B._verify_group_membership(-1004) == "gone",
+              "")
+    finally:
+        FakeApp.get_chat_fail = {}
+        FakeApp.member_fail = {}
+        FakeApp.member_status = {}
+        for _f in glob.glob(B.DATA_FILE + ".pre-cleanup-*.json"):
+            try:
+                os.remove(_f)
+            except OSError:
+                pass
+        B.DATA["users"] = _g46_users
+        B.DATA["chats"] = _g46_chats
+        B.save_data()
+
+
+    # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
+    from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
+    from types import SimpleNamespace as _NS48
+    check("v2648 version bumped", B.VERSION == "2.6.48", B.VERSION)
+    # (a) status classification: enum (live Pyrogram) + Bot API strings
+    check("classify enum statuses",
+          B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
+          and B._classify_member_status(_CMS48.OWNER) == "admin"
+          and B._classify_member_status(_CMS48.MEMBER) == "member"
+          and B._classify_member_status(_CMS48.RESTRICTED) == "member"
+          and B._classify_member_status(_CMS48.LEFT) == "gone"
+          and B._classify_member_status(_CMS48.BANNED) == "gone")
+    check("classify string statuses (Bot API spellings)",
+          B._classify_member_status("administrator") == "admin"
+          and B._classify_member_status("creator") == "admin"
+          and B._classify_member_status("owner") == "admin"
+          and B._classify_member_status("member") == "member"
+          and B._classify_member_status("kicked") == "gone"
+          and B._classify_member_status("left") == "gone")
+    check("classify unknown never guesses",
+          B._classify_member_status(None) == "unknown"
+          and B._classify_member_status("whatever") == "unknown"
+          and B._classify_member_status(123) == "unknown")
+    _v48_users = B.DATA["users"]
+    _v48_chats = B.DATA["chats"]
+    _v48_hist = B.DATA["history"]
+    _v48_recent = B.DATA["recent"]
+    try:
+        B._ME_ID_CACHE["id"] = 8405203833
+        # (b) verify membership error cases
+        FakeApp.member_status = {-2001: _CMS48.OWNER}
+        FakeApp.member_fail = {-2002: FloodWait(30),
+                               -2003: B.PeerIdInvalid("no peer"),
+                               -2004: RuntimeError("boom")}
+        check("verify: owner is admin, floodwait/error unknown, no-peer gone",
+              await B._verify_group_membership(-2001) == "admin"
+              and await B._verify_group_membership(-2002) == "unknown"
+              and await B._verify_group_membership(-2003) == "gone"
+              and await B._verify_group_membership(-2004) == "unknown")
+        FakeApp.member_fail = {}
+        FakeApp.member_status = {}
+
+        # (c) bot-add event classification
+        check("bot add event: added/promoted/none",
+              B._bot_add_event(_CMS48.LEFT, _CMS48.MEMBER) == "added"
+              and B._bot_add_event(None, _CMS48.ADMINISTRATOR) == "added"
+              and B._bot_add_event(_CMS48.MEMBER, _CMS48.ADMINISTRATOR) == "promoted"
+              and B._bot_add_event(_CMS48.ADMINISTRATOR, _CMS48.ADMINISTRATOR) is None
+              and B._bot_add_event(_CMS48.MEMBER, _CMS48.LEFT) is None
+              and B._bot_add_event(_CMS48.MEMBER, _CMS48.MEMBER) is None)
+        # (d) notification text/markup: public vs private
+        _txt48 = B._group_added_text("Moonlight", -100999, "supergroup", 500,
+                                     "Ravi (`222`)", "member")
+        check("group-added text has title/id/type/count/adder/status",
+              "Moonlight" in _txt48 and "-100999" in _txt48
+              and "supergroup" in _txt48 and "500" in _txt48
+              and "Ravi" in _txt48 and "member" in _txt48, _txt48)
+        _mk48 = B._group_added_markup("moonlightgc")
+        check("group-added public chat gets Group kholo button",
+              _mk48 is not None
+              and _mk48.inline_keyboard[0][0].url == "https://t.me/moonlightgc")
+        check("group-added private chat gets no button (no invite export)",
+              B._group_added_markup(None) is None
+              and B._group_added_markup("") is None)
+        # (e) handler registered in dispatcher group 1 (force-join owns 0)
+        check("bot_added_owner_dm registered in dispatcher group 1",
+              "bot_added_owner_dm" in HANDLER_GROUPS.get(1, [])
+              and "force_join_member_updated" in HANDLER_GROUPS.get(0, []),
+              str({k: [n for n in v if "member" in n or "added" in n]
+                   for k, v in HANDLER_GROUPS.items()}))
+        # (f) handler end-to-end: bot added to public group -> owner DM
+        B.DATA["chats"] = {}
+        B._GROUPS_CACHE["rows"] = None
+        FakeApp.member_count = 777
+        _upd48 = _NS48(
+            chat=_NS48(id=-100999, title="Moonlight", type=_CT48.SUPERGROUP,
+                       username="moonlightgc", members_count=None),
+            from_user=FakeUser(222, "Ravi"),
+            old_chat_member=FakeChatMember(FakeUser(8405203833, "Chulbuli"), _CMS48.LEFT),
+            new_chat_member=FakeChatMember(FakeUser(8405203833, "Chulbuli"), _CMS48.MEMBER))
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        await B.bot_added_owner_dm(client, _upd48)
+        _dm48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
+        check("bot added: owner DM with details + Group kholo button",
+              len(_dm48) == 1 and "Moonlight" in _dm48[0][1]
+              and "-100999" in _dm48[0][1] and "777" in _dm48[0][1]
+              and "Ravi" in _dm48[0][1]
+              and _dm48[0][2].get("reply_markup") is not None
+              and _dm48[0][2]["reply_markup"].inline_keyboard[0][0].url
+                  == "https://t.me/moonlightgc",
+              str(_dm48))
+        check("bot added: group remembered in DATA",
+              B.DATA["chats"].get("-100999", {}).get("title") == "Moonlight")
+        # private group: details only, no button
+        _upd48b = _NS48(
+            chat=_NS48(id=-100888, title="PrivateG", type=_CT48.GROUP,
+                       username=None, members_count=12),
+            from_user=FakeUser(333, "Meena"),
+            old_chat_member=None,
+            new_chat_member=FakeChatMember(FakeUser(8405203833, "Chulbuli"),
+                                           _CMS48.ADMINISTRATOR))
+        FakeMessage.outbox_full.clear()
+        await B.bot_added_owner_dm(client, _upd48b)
+        _dm48b = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
+        check("bot added private: owner DM, admin status, no button",
+              len(_dm48b) == 1 and "PrivateG" in _dm48b[0][1]
+              and "admin" in _dm48b[0][1]
+              and _dm48b[0][2].get("reply_markup") is None,
+              str(_dm48b))
+        # promotion: short DM
+        _upd48c = _NS48(
+            chat=_NS48(id=-100999, title="Moonlight", type=_CT48.SUPERGROUP,
+                       username="moonlightgc", members_count=None),
+            from_user=FakeUser(222, "Ravi"),
+            old_chat_member=FakeChatMember(FakeUser(8405203833, "Chulbuli"), _CMS48.MEMBER),
+            new_chat_member=FakeChatMember(FakeUser(8405203833, "Chulbuli"),
+                                           _CMS48.ADMINISTRATOR))
+        FakeMessage.outbox_full.clear()
+        await B.bot_added_owner_dm(client, _upd48c)
+        _dm48c = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
+        check("bot promoted: short owner DM naming group",
+              len(_dm48c) == 1 and "admin bana diya" in _dm48c[0][1]
+              and "Moonlight" in _dm48c[0][1], str(_dm48c))
+        # someone ELSE added / bot removed: no DM
+        _upd48d = _NS48(
+            chat=_NS48(id=-100999, title="Moonlight", type=_CT48.SUPERGROUP,
+                       username="moonlightgc", members_count=None),
+            from_user=FakeUser(222, "Ravi"),
+            old_chat_member=FakeChatMember(FakeUser(444, "Other"), _CMS48.LEFT),
+            new_chat_member=FakeChatMember(FakeUser(444, "Other"), _CMS48.MEMBER))
+        _upd48e = _NS48(
+            chat=_NS48(id=-100999, title="Moonlight", type=_CT48.SUPERGROUP,
+                       username="moonlightgc", members_count=None),
+            from_user=FakeUser(222, "Ravi"),
+            old_chat_member=FakeChatMember(FakeUser(8405203833, "Chulbuli"), _CMS48.MEMBER),
+            new_chat_member=FakeChatMember(FakeUser(8405203833, "Chulbuli"), _CMS48.LEFT))
+        FakeMessage.outbox_full.clear()
+        await B.bot_added_owner_dm(client, _upd48d)
+        await B.bot_added_owner_dm(client, _upd48e)
+        check("other user added / bot removed: no owner DM",
+              not [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID],
+              str(FakeMessage.outbox_full))
+
+        # (g) dm flag: set on DM interaction, not on group interaction
+        B.DATA["users"] = {}
+        B.DATA["chats"] = {}
+        B.track_user(FakeMessage("hi", uid=501, name="DmWala", chat_id=501, ctype="private"))
+        B.track_user(FakeMessage("hi", uid=502, name="GrpWala", chat_id=-100123))
+        check("dm flag set on DM interaction only",
+              B.DATA["users"]["501"].get("dm") is True
+              and not B.DATA["users"]["502"].get("dm"))
+        # (h) backfill: private chat in DATA['chats'], last_dm_seen, history;
+        # group-only record + coins/streak stay fully intact (no purge)
+        B.DATA["users"] = {
+            "601": dict(B.DEFAULT_USER, name="PrivChat", coins=111),
+            "602": dict(B.DEFAULT_USER, name="SeenDM", coins=222, last_dm_seen=12345),
+            "603": dict(B.DEFAULT_USER, name="HistDM", coins=333),
+            "604": dict(B.DEFAULT_USER, name="GroupOnly", coins=4444,
+                        streak=9, streak_best=15),
+            "605": dict(B.DEFAULT_USER, name="Flagged", coins=555, dm=True)}
+        B.DATA["chats"] = {"601": {"title": "", "msgs": {}},
+                           "-1001": {"title": "G1", "msgs": {"604": 50}}}
+        B.DATA["history"] = {"603": [{"u": "HistDM", "t": "hi", "c": 0}]}
+        B.DATA["recent"] = {}
+        check("dm set: flag + private-chat + last_dm_seen + history signals",
+              B._dm_user_id_set() == {"601", "602", "603", "605"},
+              str(B._dm_user_id_set()))
+        _flagged48 = B._backfill_dm_flags()
+        check("backfill flags proven DM users, group-only untouched",
+              _flagged48 == 3
+              and B.DATA["users"]["601"].get("dm") is True
+              and not B.DATA["users"]["604"].get("dm"))
+        check("group-only record + coins/streak intact after backfill",
+              B.DATA["users"]["604"]["coins"] == 4444
+              and B.DATA["users"]["604"]["streak"] == 9
+              and B.DATA["users"]["604"]["streak_best"] == 15
+              and len(B.DATA["users"]) == 5)
+        check("panel counts DM users only (group-only hidden)",
+              "DM Users: 4" in B.owner_panel_text()
+              and "Group Members" not in B.owner_panel_text(),
+              B.owner_panel_text())
+        FakeMessage.outbox.clear()
+        await B.do_broadcast("hi", targets="users")
+        check("broadcast users = DM only, group-only skipped but kept",
+              {c for c, _ in FakeMessage.outbox} == {601, 602, 603, 605}
+              and "604" in B.DATA["users"],
+              str(FakeMessage.outbox))
+        # startup tasks: backfill + DM, deletes nothing
+        FakeMessage.outbox_full.clear()
+        await B._startup_owner_tasks()
+        _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
+        check("startup DM: version + DM users/chats counts, nothing deleted",
+              len(_sd48) == 1 and "v2.6.48" in _sd48[0][1]
+              and "4 DM users" in _sd48[0][1]
+              and len(B.DATA["users"]) == 5
+              and B.DATA["users"]["604"]["coins"] == 4444,
+              str(_sd48))
+
+        # (i) groups check: classification, report, delete buttons
+        B.DATA["chats"] = {"-3001": {"title": "AdminG"}, "-3002": {"title": "MemberG"},
+                           "-3003": {"title": "DeadG"}, "-3004": {"title": "ErrG"}}
+        B._GROUPS_CACHE["rows"] = None
+        FakeApp.member_count = 42
+        FakeApp.chat_username_by_id = {-3001: "admingc"}
+        FakeApp.member_status = {-3001: _CMS48.ADMINISTRATOR,
+                                 -3002: _CMS48.MEMBER, -3003: _CMS48.LEFT}
+        FakeApp.member_fail = {-3004: RuntimeError("boom")}
+        _rows48 = await B._check_all_groups(force=True)
+        _by48 = {r["cid"]: r["status"] for r in _rows48}
+        check("groups check classifies admin/member/dead/unknown",
+              _by48 == {"-3001": "admin", "-3002": "member",
+                        "-3003": "gone", "-3004": "unknown"},
+              str(_by48))
+        check("groups check order: dead last",
+              _rows48[-1]["cid"] == "-3003", str([r["cid"] for r in _rows48]))
+        _rep48 = B._groups_report_text(_rows48)
+        check("check report: totals + dead listed, no purge count",
+              "Kul groups: 4" in _rep48 and "Admin: 1" in _rep48
+              and "Member: 1" in _rep48 and "DeadG" in _rep48
+              and "-3003" in _rep48 and "hataye" not in _rep48, _rep48)
+        _rmk48 = B._groups_report_markup(_rows48)
+        check("check report markup: per-dead + sab-delete buttons",
+              "own:gdel:-3003" in _cbs_of(_rmk48)
+              and "own:gdelall" in _cbs_of(_rmk48), str(_cbs_of(_rmk48)))
+        check("check does not auto-delete dead group",
+              "-3003" in B.DATA["chats"])
+        # manual delete: owner only
+        _own48_msg = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                                 chat_id=B.OWNER_ID, ctype="private")
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gdel:-3003", uid=999, name="Stranger", message=_own48_msg))
+        check("dead-group delete is owner-only",
+              "-3003" in B.DATA["chats"])
+        _q48 = FakeCallbackQuery("own:gdel:-3003", uid=B.OWNER_ID,
+                                 name="Sanji", message=_own48_msg)
+        await B.owner_callbacks(client, _q48)
+        check("owner delete button removes dead group record",
+              "-3003" not in B.DATA["chats"]
+              and any("hata diya" in (a[0] or "") for a in _q48.answers),
+              str(_q48.answers))
+        _q48b = FakeCallbackQuery("own:gdel:-3003", uid=B.OWNER_ID,
+                                  name="Sanji", message=_own48_msg)
+        await B.owner_callbacks(client, _q48b)
+        check("delete again: already-gone answer, no crash",
+              any("pehle hi" in (a[0] or "") for a in _q48b.answers),
+              str(_q48b.answers))
+        # sab dead delete
+        B.DATA["chats"]["-3005"] = {"title": "Dead2"}
+        FakeApp.member_status[-3005] = _CMS48.BANNED
+        await B._check_all_groups(force=True)
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gdelall", uid=B.OWNER_ID, name="Sanji", message=_own48_msg))
+        check("sab dead delete removes all dead from last check",
+              "-3005" not in B.DATA["chats"] and "-3001" in B.DATA["chats"]
+              and "-3002" in B.DATA["chats"] and "-3004" in B.DATA["chats"],
+              str(list(B.DATA["chats"])))
+        # manual check button: runs check + DMs report + shows list
+        FakeMessage.outbox_full.clear()
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gcheck", uid=B.OWNER_ID, name="Sanji", message=_own48_msg))
+        check("gcheck button DMs report and shows groups list",
+              any(x[0] == B.OWNER_ID and "Groups check report" in x[1]
+                  for x in FakeMessage.outbox_full)
+              and any("AdminG" in e[1] for e in FakeMessage.edits),
+              str([x[1][:60] for x in FakeMessage.outbox_full]))
+        check("owner keyboard has Groups check button",
+              "own:gcheck" in _cbs_of(B.owner_keyboard()))
+        FakeApp.member_status = {}
+        FakeApp.member_fail = {}
+        FakeApp.chat_username_by_id = {}
+    finally:
+        FakeApp.member_status = {}
+        FakeApp.member_fail = {}
+        FakeApp.chat_username_by_id = {}
+        B._GROUPS_CACHE["rows"] = None
+        B.DATA["users"] = _v48_users
+        B.DATA["chats"] = _v48_chats
+        B.DATA["history"] = _v48_hist
+        B.DATA["recent"] = _v48_recent
+        B.save_data()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

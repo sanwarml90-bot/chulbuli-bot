@@ -217,7 +217,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.46"
+VERSION = "2.6.48"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1153,29 +1153,25 @@ def track_user(message: Message) -> dict | None:
     return DATA["users"][str(user.id)]
 
 
-def _user_split_counts() -> tuple[int, int]:
-    """(DM users, group members) — v2.6.40 stats fix.
-
-    "Total users" used to be len(DATA["users"]), but track_user() registers
-    every user who ever chats in ANY group, so group-only chatters inflated
-    it. Now: a user counts as DM when they ever messaged the bot in a
-    private chat ("dm" flag, set in track_user); group membership comes
-    from per-chat msgs history. Old records without the flag are backfilled
-    from history: a DM chat id IS the user id, so a "history"/"recent" key
-    equal to the uid (or a recent entry under a positive chat id) means DM;
-    msgs in any group, or a recent entry under a negative chat id, means
-    group member. Users in neither bucket (e.g. only ever got coins via
-    /give) count in neither — they never talked to the bot."""
+def _dm_user_id_set() -> set:
+    """Ids of DM users (v2.6.48): the "dm" flag, backfilled from history —
+    a DM chat id IS the user id, so a "history"/"recent" key equal to the
+    uid (or a recent entry under a positive chat id) means the user DM'd
+    the bot even if their record predates the flag (v2.6.40)."""
     users = DATA.get("users", {})
     dm: set[str] = set()
-    grp: set[str] = set()
     for uid, u in users.items():
-        if u.get("dm"):
+        # dm flag, or a DM-specific field (last_dm_seen) from before it.
+        if u.get("dm") or u.get("last_dm_seen"):
             dm.add(uid)
-    for cid, c in DATA.get("chats", {}).items():
-        for uid in (c.get("msgs") or {}):
-            if uid in users:
-                grp.add(uid)
+    # A private chat stored in DATA["chats"] has chat id == user id.
+    for cid in DATA.get("chats", {}):
+        try:
+            cid_int = int(cid)
+        except (TypeError, ValueError):
+            continue
+        if cid_int > 0 and str(cid) in users:
+            dm.add(str(cid))
     for store in (DATA.get("history", {}), DATA.get("recent", {})):
         for cid in store:
             try:
@@ -1189,10 +1185,57 @@ def _user_split_counts() -> tuple[int, int]:
             is_dm_chat = int(cid) > 0
         except (TypeError, ValueError):
             continue
+        if not is_dm_chat:
+            continue
         for m in msgs or []:
             uid = str(m.get("u"))
             if uid in users:
-                (dm if is_dm_chat else grp).add(uid)
+                dm.add(uid)
+    return dm
+
+
+def _backfill_dm_flags() -> int:
+    """Persist dm=True on records proven DM users (v2.6.48 backfill).
+    Group-only records are left untouched — their data stays saved;
+    they are only hidden from panel counts/lists/broadcast. Returns
+    how many records were newly flagged. Caller saves."""
+    flagged = 0
+    for uid in _dm_user_id_set():
+        rec = DATA["users"].get(uid)
+        if rec is not None and not rec.get("dm"):
+            rec["dm"] = True
+            flagged += 1
+    return flagged
+
+
+def _user_split_counts() -> tuple[int, int]:
+    """(DM users, group members) — v2.6.40 stats fix.
+
+    "Total users" used to be len(DATA["users"]), but track_user() registers
+    every user who ever chats in ANY group, so group-only chatters inflated
+    it. Now: a user counts as DM when they ever messaged the bot in a
+    private chat ("dm" flag, set in track_user, backfilled from history
+    by _dm_user_id_set); group membership comes from per-chat msgs
+    history. Users in neither bucket (e.g. only ever got coins via
+    /give) count in neither — they never talked to the bot."""
+    users = DATA.get("users", {})
+    dm = _dm_user_id_set()
+    grp: set[str] = set()
+    for cid, c in DATA.get("chats", {}).items():
+        for uid in (c.get("msgs") or {}):
+            if uid in users:
+                grp.add(uid)
+    for cid, msgs in (DATA.get("recent", {}) or {}).items():
+        try:
+            is_dm_chat = int(cid) > 0
+        except (TypeError, ValueError):
+            continue
+        if is_dm_chat:
+            continue
+        for m in msgs or []:
+            uid = str(m.get("u"))
+            if uid in users:
+                grp.add(uid)
     return len(dm), len(grp)
 
 
@@ -6729,19 +6772,22 @@ def _ai_key_masked(provider: str) -> str:
 # _ai_reply_ok now rejects rambling/echoing/confused replies so a bad
 # model falls through to the next one (or to the rule-based fallback)
 # instead of answering with nonsense.
+# v2.6.47 (2026-12-11, live AI outage): OpenRouter free list re-fetched
+# (GET https://openrouter.ai/api/v1/models — only 11 :free ids left):
+# baidu/ernie-5.5-flash-preview, particle-ai/particle-1,
+# dots-studio/dots-3-note-preview and cohere/north-mini-code all 404 now
+# (removed); recursive/flint-v1.0 replaced by the live flint-v1.1.
+# The list is drawn ONLY from the live list (scaledown/toolcall and the
+# ~flint-latest alias skipped — not chat models).
 AI_MODELS = [
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
     "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    "particle-ai/particle-1:free",
-    "recursive/flint-v1.0:free",
-    "dots-studio/dots-3-note-preview:free",
+    "recursive/flint-v1.1:free",
     "liquid/lfm-3-1.7b:free",
-    "cohere/north-mini-code:free",
     "openrouter/free",
 ]
 AI_PROVIDERS["openrouter"]["models"] = AI_MODELS
@@ -6986,12 +7032,18 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
 
     v2.6.19 (Sanji, live bug): "hello guys" -> "arre guys? yahan sirf main
     hun, chulbuli 😏 kisse baat kar raha hai?" — in a GROUP she claimed to
-    be alone AND named herself in the same reply. Both are rejected, but
-    GROUP replies only (in a DM the same words are not the same mistake):
-    a group always has other people, and her name is already known, so
-    "yahan sirf main hun" / "main akeli hun" and an unprompted "chulbuli"
-    never reach the chat. Naming herself IS allowed when the user said her
-    name or asked who she is ("tum kaun ho?", "naam kya hai?").
+    be alone AND named herself in the same reply. The alone-claim is
+    rejected, GROUP replies only (in a DM the same words are not the same
+    mistake): a group always has other people, so "yahan sirf main hun" /
+    "main akeli hun" never reach the chat. Naming herself IS allowed when
+    the user said her name or asked who she is ("tum kaun ho?",
+    "naam kya hai?").
+    v2.6.47 (live bug, Dec 11): the old rule ALSO rejected ANY group reply
+    containing "chulbuli" when the user hadn't said her name — that killed
+    ordinary friendly self-introductions ("Hello there! ... I'm Chulbuli,
+    your friendly ...") from small models, so the whole AI chain failed.
+    The blanket name rejection is gone; a greeting that names herself now
+    passes, and the alone-claim rule still kills the v2.6.19 reply.
     """
     if not out:
         return False
@@ -7029,16 +7081,17 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
     if len(user) >= 20 and user.lower() in low \
             and len(user) / max(len(text), 1) > 0.5:
         return False
-    # v2.6.19 (live bug, see docstring): group me akela hone ka daava +
-    # har reply me apna naam — dono bot jaise lagte hain.
+    # v2.6.19 (live bug, see docstring): group me akela hone ka daava
+    # bot jaisa lagta hai — wo reject hota hai. v2.6.47: the second half
+    # of that rule (har group reply me "chulbuli" naam aate hi reject)
+    # REMOVED — it killed ordinary friendly self-introductions, e.g. a
+    # small model greeting "Hello there! ... I'm Chulbuli, your friendly
+    # ..." (live Dec 11, groq/allam-2-7b). A greeting that names herself
+    # is normal; the prompt already tells her not to do it every message.
     if chat_type == "group":
         if any(p in low for p in ("yahan sirf main hun", "yahan sirf main hoon",
                                   "main akeli hun", "main akeli hoon",
                                   "yahan koi nahi", "yahan koi nahin")):
-            return False
-        if "chulbuli" in low and "chulbuli" not in user.lower() and not any(
-                q in user.lower() for q in ("kaun ho", "tum kaun", "naam kya",
-                                            "tumhara naam", "who are you")):
             return False
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if len(lines) > 1 and len(set(lines)) == 1:
@@ -7695,6 +7748,8 @@ def _schedule_background_tasks() -> None:
     loop.create_task(_scheduled_broadcast_loop())  # v2.6.39: scheduled broadcasts
     loop.create_task(_autoengage_loop())  # v2.6.41: daily peak-hour openers
     loop.create_task(_register_bot_commands())  # v2.6.43: Telegram "/" menu
+    loop.create_task(_startup_owner_tasks())  # v2.6.48: dm backfill + startup DM
+    loop.create_task(_groups_check_loop())  # v2.6.48: 12-hour groups check
     _chess_restore()  # v2.6.2: live chess matches survive a restart
 
 
@@ -12279,12 +12334,12 @@ def _do_export() -> dict:
                 "file": DATA_FILE, "name": "", "caption": ""}
     users = len(DATA.get("users", {}))
     groups = len(DATA.get("chats", {}))
-    dm_users, grp_members = _user_split_counts()
+    dm_users = len(_dm_user_id_set())  # v2.6.48: DM only in counts
     total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
     date = datetime.now().strftime("%Y-%m-%d")
     name = f"chulbuli-backup-{date}-v{VERSION}.json"
     caption = (f"💾 **Chulbuli Backup — {date}**\n\n"
-               f"👥 Users: {users} ({dm_users} DM + {grp_members} group members)\n👥 Groups: {groups}\n"
+               f"👥 Users: {users} ({dm_users} DM)\n👥 Groups: {groups}\n"
                f"💰 Total coins: {fmt_coins(total_coins)}\n"
                f"🎮 Games played: {DATA['meta'].get('games_played', 0)}\n"
                f"💕 Version: {VERSION}\n\n"
@@ -13477,7 +13532,8 @@ async def handle_plus_action(message: Message) -> bool:
 # gone from the code and from help; the button is the only way in.
 # ---------------------------------------------------------------------------
 def owner_panel_text() -> str:
-    dm_users, grp_members = _user_split_counts()
+    # v2.6.48: DM users only — group members are no longer kept/counted.
+    dm_users = len(_dm_user_id_set())
     groups = len(DATA["chats"])
     total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
     uptime = int(time.time() - START_TIME)
@@ -13489,7 +13545,7 @@ def owner_panel_text() -> str:
     provider = ai_provider()
     panel = (
         f"👑 **OWNER PANEL — Chulbuli**\n\n"
-        f"💬 DM Users: {dm_users} | 👥 Group Members: {grp_members} | 👥 Groups: {groups}\n"
+        f"💬 DM Users: {dm_users} | 👥 Groups: {groups}\n"
         f"💰 Total coins: {fmt_coins(total_coins)}\n"
         f"⏱️ Uptime: {hrs}h {mins}m | v{VERSION}\n\n"
         f"🔌 Provider: {AI_PROVIDERS[provider]['label']}\n"
@@ -13541,6 +13597,7 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("📋 Command errors", callback_data="own:cmderrors")],
         [InlineKeyboardButton("💾 Backup", callback_data="own:export"),
          InlineKeyboardButton("🧹 Dead users saaf karo", callback_data="own:cleanup")],
+        [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck")],
     ])
 
 
@@ -13673,7 +13730,9 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
     sent = 0
     # v2.6.39: target selection — "active" keeps only users the bot saw
     # message in the last 7 days (DATA['recent'] per-group records).
-    user_ids = list(DATA["users"].keys())
+    # v2.6.48: broadcast goes to DM users only — group-only users are
+    # hidden from broadcast (their records stay saved, untouched).
+    user_ids = sorted(_dm_user_id_set())
     if targets == "active":
         active = _active_user_ids()
         user_ids = [u for u in user_ids if str(u) in active]
@@ -13802,18 +13861,60 @@ async def _scheduled_broadcast_loop() -> None:
             print(f"[chulbuli] scheduled broadcast loop error: {exc!r}")
 
 
-async def _verify_group_membership(cid: int) -> str:
-    """'admin' | 'member' | 'gone' | 'unknown' — live check via get_chat_member
-    for the bot itself (v2.6.46). 'gone' means CONFIRMED no longer a member:
-    UserNotParticipant, PeerIdInvalid (no peer access to a group the bot
-    left/was removed from), or status left/kicked. FloodWait / other errors
-    -> 'unknown' (keep — never delete on a guess)."""
+def _classify_member_status(status) -> str:
+    """'admin' | 'member' | 'gone' | 'unknown' from a ChatMember.status.
+
+    ROOT-CAUSE FIX (v2.6.48): Pyrogram returns a ChatMemberStatus ENUM,
+    which is NOT a str — `ChatMemberStatus.ADMINISTRATOR == "administrator"`
+    is False. The old code compared the enum against plain strings
+    ("administrator"/"creator"/"left"/"kicked" — Bot API spellings), so
+    admin/owner/left NEVER matched and every group fell through to
+    "member": the Owner Panel claimed "bot kisi group me admin nahi hai —
+    12 group(s) me sirf member hai" while the bot was admin in several.
+    Normalise via .value so enum members AND plain strings (Bot API:
+    creator/kicked; Pyrogram values: owner/banned) classify the same.
+    Anything unrecognised is "unknown" — never guess (data safety)."""
+    val = getattr(status, "value", status)
+    if val is None:
+        return "unknown"
+    val = str(val).strip().lower()
+    if val in ("administrator", "owner", "creator"):
+        return "admin"
+    if val in ("member", "restricted"):
+        return "member"
+    if val in ("left", "kicked", "banned"):
+        return "gone"
+    return "unknown"
+
+
+_ME_ID_CACHE: dict = {"id": None}
+
+
+async def _bot_me_id() -> int | None:
+    """The bot's own user id, fetched once and cached (v2.6.48 — the old
+    groups list called get_me() again for EVERY group)."""
+    if _ME_ID_CACHE.get("id"):
+        return _ME_ID_CACHE["id"]
     try:
         me = await app.get_me()
+        _ME_ID_CACHE["id"] = me.id
     except Exception:  # noqa: BLE001
+        return None
+    return _ME_ID_CACHE["id"]
+
+
+async def _verify_group_membership(cid: int, me_id: int | None = None) -> str:
+    """'admin' | 'member' | 'gone' | 'unknown' — live check via get_chat_member
+    for the bot itself (v2.6.46, enum fix v2.6.48). 'gone' means CONFIRMED
+    no longer a member: UserNotParticipant, PeerIdInvalid (no peer access
+    to a group the bot left/was removed from), or status left/banned.
+    FloodWait / other errors -> 'unknown' (keep — never delete on a guess)."""
+    if me_id is None:
+        me_id = await _bot_me_id()
+    if not me_id:
         return "unknown"
     try:
-        member = await app.get_chat_member(cid, me.id)
+        member = await app.get_chat_member(cid, me_id)
     except UserNotParticipant:
         return "gone"
     except PeerIdInvalid:
@@ -13823,12 +13924,260 @@ async def _verify_group_membership(cid: int) -> str:
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] group membership check {cid} failed: {exc!r}")
         return "unknown"
-    status = getattr(member, "status", None)
-    if status in ("left", "kicked"):
-        return "gone"
-    if status in ("administrator", "creator"):
-        return "admin"
-    return "member"
+    return _classify_member_status(getattr(member, "status", None))
+
+
+# ---------------------------------------------------------------------------
+# Groups check (v2.6.48) — fast parallel verification of every known
+# group, shared by the Owner Panel Groups list, the manual
+# "🔍 Groups check karo" button and the automatic 12-hour report.
+# The old list checked groups one-by-one (get_me + get_chat_member +
+# count + get_chat + invite export per group, sequentially, no callback
+# answer, no cache) — that is why it took so long. Now: parallel with a
+# semaphore + per-call timeout, results cached ~5 minutes.
+# Dead groups are NEVER auto-deleted here — the owner deletes them with
+# the buttons in the report (Sanji's order).
+# ---------------------------------------------------------------------------
+_GROUPS_CACHE: dict = {"at": 0.0, "rows": None}
+_GROUPS_CACHE_TTL = 300  # seconds
+_GROUPS_CHECK_LOCK = asyncio.Lock()
+_LAST_DEAD_GROUPS: list = []  # chat-id strings from the latest check
+_GROUPS_CHECK_INTERVAL = 12 * 3600
+
+
+async def _check_one_group(cid_str: str, rec: dict, me_id, sem) -> dict:
+    """One group's live status row. Never raises — errors become
+    status "unknown" so one bad group cannot abort the whole check."""
+    row = {"cid": cid_str, "title": rec.get("title") or cid_str,
+           "status": "unknown", "count": None,
+           "username": rec.get("username") or None}
+    try:
+        cid = int(cid_str)
+    except (TypeError, ValueError):
+        row["status"] = "gone"
+        return row
+    async with sem:
+        try:
+            row["status"] = await asyncio.wait_for(
+                _verify_group_membership(cid, me_id), timeout=10)
+        except Exception:  # noqa: BLE001 — timeout or anything else
+            row["status"] = "unknown"
+        if row["status"] in ("admin", "member"):
+            # Title / username / member count for display. Public groups
+            # get a t.me button; invite links are never exported.
+            try:
+                chat = await asyncio.wait_for(app.get_chat(cid), timeout=10)
+                if getattr(chat, "title", None):
+                    row["title"] = chat.title
+                row["username"] = getattr(chat, "username", None) or row["username"]
+                row["count"] = getattr(chat, "members_count", None)
+            except Exception:  # noqa: BLE001
+                pass
+            if row["count"] is None:
+                try:
+                    row["count"] = await asyncio.wait_for(
+                        app.get_chat_members_count(cid), timeout=10)
+                except Exception:  # noqa: BLE001
+                    row["count"] = None
+    return row
+
+
+async def _check_all_groups(force: bool = False) -> list:
+    """Live-check every known group in parallel (v2.6.48). Returns rows
+    sorted admin -> member -> unknown -> dead (dead last), each
+    {cid, title, status, count, username}. Cached ~5 min unless force.
+    Fresh titles/usernames are written back to DATA. Dead groups are
+    only REPORTED (see _LAST_DEAD_GROUPS) — never deleted here."""
+    now = time.time()
+    if (not force and _GROUPS_CACHE["rows"] is not None
+            and now - _GROUPS_CACHE["at"] < _GROUPS_CACHE_TTL):
+        return _GROUPS_CACHE["rows"]
+    async with _GROUPS_CHECK_LOCK:
+        # Another tap may have refreshed while we waited for the lock.
+        now = time.time()
+        if (not force and _GROUPS_CACHE["rows"] is not None
+                and now - _GROUPS_CACHE["at"] < _GROUPS_CACHE_TTL):
+            return _GROUPS_CACHE["rows"]
+        me_id = await _bot_me_id()
+        sem = asyncio.Semaphore(5)
+        rows = await asyncio.gather(*(
+            _check_one_group(cid_str, rec, me_id, sem)
+            for cid_str, rec in list(DATA["chats"].items())))
+        order = {"admin": 0, "member": 1, "unknown": 2, "gone": 3}
+        rows = sorted(rows, key=lambda r: (order.get(r["status"], 2),
+                                           (r["title"] or "").lower()))
+        changed = False
+        for row in rows:
+            rec = DATA["chats"].get(row["cid"])
+            if rec is None:
+                continue
+            if row["title"] and rec.get("title") != row["title"]:
+                rec["title"] = row["title"]
+                changed = True
+            if row["username"] and rec.get("username") != row["username"]:
+                rec["username"] = row["username"]
+                changed = True
+        if changed:
+            save_data()
+        _GROUPS_CACHE["rows"] = rows
+        _GROUPS_CACHE["at"] = time.time()
+        _LAST_DEAD_GROUPS[:] = [r["cid"] for r in rows if r["status"] == "gone"]
+        return rows
+
+
+def _groups_counts(rows: list) -> dict:
+    counts = {"total": len(rows), "admin": 0, "member": 0,
+              "unknown": 0, "gone": 0}
+    for row in rows:
+        if row["status"] in counts:
+            counts[row["status"]] += 1
+    return counts
+
+
+def _group_row_line(row: dict) -> str:
+    icon = {"admin": "👑", "member": "👤", "unknown": "❓", "gone": "💀"}.get(
+        row["status"], "❓")
+    label = {"admin": "admin", "member": "member",
+             "unknown": "check nahi hua", "gone": "dead"}.get(row["status"], "?")
+    count_txt = f"{row['count']} members" if row.get("count") is not None else "? members"
+    line = f"• {icon} {row['title']} — {count_txt} ({label})"
+    if row["status"] == "gone":
+        line += f" (`{row['cid']}`)"
+    elif not row.get("username"):
+        line += " 🔒 private"
+    return line
+
+
+_GRP_PAGE = 20
+
+
+def _groups_list_render(rows: list, page: int = 0):
+    """(text, markup) for the Owner Panel Groups list (v2.6.48): ALL
+    known groups with status, dead ones in their own section at the end
+    with manual delete buttons, public groups clickable."""
+    counts = _groups_counts(rows)
+    total_pages = max(1, (len(rows) + _GRP_PAGE - 1) // _GRP_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * _GRP_PAGE
+    chunk = rows[start:start + _GRP_PAGE]
+    if not rows:
+        return ("👥 **Groups**\nAbhi bot kisi group me nahi hai.",
+                InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck")],
+                    [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+                ]))
+    lines = [f"👥 **Groups** (page {page + 1}/{total_pages}) — kul {counts['total']}: "
+             f"👑 {counts['admin']} admin, 👤 {counts['member']} member"
+             + (f", ❓ {counts['unknown']} check nahi hue" if counts["unknown"] else "")
+             + (f", 💀 {counts['gone']} dead" if counts["gone"] else "") + "\n"]
+    kb = []
+    for i, row in enumerate(chunk):
+        if row["status"] == "gone" and (start + i == 0
+                                        or rows[start + i - 1]["status"] != "gone"):
+            lines.append("\n💀 **Dead groups — bot ab inme nahi hai** "
+                         "(delete karna ho to button dabao):")
+        lines.append(_group_row_line(row))
+        if row["status"] == "gone":
+            kb.append([InlineKeyboardButton(
+                f"🗑️ Delete: {row['title'][:24]}",
+                callback_data=f"own:gdel:{row['cid']}")])
+        elif row.get("username"):
+            kb.append([InlineKeyboardButton(
+                f"➡️ {row['title'][:24]}", url=f"https://t.me/{row['username']}")])
+    if counts["gone"]:
+        kb.append([InlineKeyboardButton("🗑️ Sab dead delete karo",
+                                         callback_data="own:gdelall")])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"own:groups:{page - 1}"))
+    if page + 1 < total_pages:
+        nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"own:groups:{page + 1}"))
+    nav.append(InlineKeyboardButton("🔍 Dobara check karo", callback_data="own:gcheck"))
+    nav.append(InlineKeyboardButton("⬅️ Back", callback_data="own:back"))
+    kb.append(nav)
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+def _groups_report_text(rows: list) -> str:
+    """Owner DM report for the 12-hour / manual groups check (v2.6.48)."""
+    counts = _groups_counts(rows)
+    lines = ["🔍 **Groups check report**\n",
+             f"👥 Kul groups: {counts['total']}",
+             f"👑 Admin: {counts['admin']} | 👤 Member: {counts['member']}"]
+    if counts["unknown"]:
+        lines.append(f"❓ Check nahi hue: {counts['unknown']} (error/timeout — rakhe hain)")
+    dead = [r for r in rows if r["status"] == "gone"]
+    if dead:
+        lines.append(f"\n💀 **Dead groups ({len(dead)})** — bot ab inme nahi hai:")
+        for row in dead:
+            lines.append(f"• {row['title']} (`{row['cid']}`)")
+        lines.append("\nDelete karna ho to neeche button dabao — "
+                     "main khud kuch delete nahi karti 🙂")
+    else:
+        lines.append("\n✅ Koi dead group nahi hai.")
+    return "\n".join(lines)
+
+
+def _groups_report_markup(rows: list):
+    """Delete buttons for dead groups in the check report (v2.6.48)."""
+    dead = [r for r in rows if r["status"] == "gone"]
+    if not dead:
+        return None
+    kb = [[InlineKeyboardButton(f"🗑️ Delete: {r['title'][:24]}",
+                                 callback_data=f"own:gdel:{r['cid']}")]
+          for r in dead]
+    kb.append([InlineKeyboardButton("🗑️ Sab dead delete karo",
+                                     callback_data="own:gdelall")])
+    return InlineKeyboardMarkup(kb)
+
+
+async def _run_groups_check_report() -> dict:
+    """One full check cycle (v2.6.48): live-check all groups, DM the
+    owner the report with dead-group delete buttons. Used by the
+    12-hour loop and the panel button. Dead groups are never
+    auto-deleted, and no user data is touched."""
+    rows = await _check_all_groups(force=True)
+    try:
+        await app.send_message(OWNER_ID, _groups_report_text(rows),
+                               reply_markup=_groups_report_markup(rows))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] groups check report DM failed: {exc!r}")
+    return {"rows": rows}
+
+
+async def _groups_check_loop() -> None:
+    """Automatic groups check every 12 hours (v2.6.48). Never dies."""
+    while True:
+        try:
+            await asyncio.sleep(_GROUPS_CHECK_INTERVAL)
+            await _run_groups_check_report()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] groups check loop error: {exc!r}")
+
+
+def _startup_dm_text() -> str:
+    """Owner DM on startup (v2.6.48): version + DM users/chats counts."""
+    dm_users = len(_dm_user_id_set())
+    return (f"💕 Chulbuli v{VERSION} start ho gayi — "
+            f"{dm_users} DM users, {len(DATA['chats'])} chats")
+
+
+async def _startup_owner_tasks() -> None:
+    """First-update startup work (v2.6.48): backfill dm flags from
+    private-chat signals (no data is deleted — group-only users keep
+    their records, they are only hidden from panel/broadcast), then
+    the startup DM to the owner. Best-effort — never crashes."""
+    try:
+        if _backfill_dm_flags():
+            save_data()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] dm backfill failed: {exc!r}")
+    try:
+        await app.send_message(OWNER_ID, _startup_dm_text())
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] startup owner DM failed: {exc!r}")
 
 
 _CLEANUP_PENDING: dict[int, dict] = {}  # owner uid -> scan awaiting Confirm
@@ -13983,7 +14332,7 @@ def _bc_preview_text() -> str:
         label = " — Video ke saath"
     return (f"📢 **Broadcast Preview**{label}\n\n"
             f"{_BC_DRAFT.get(OWNER_ID, '')}\n\n"
-            f"👥 {len(DATA['users'])} users + 👥 {len(DATA['chats'])} groups ko jayega.\nBhejun?")
+            f"👥 {len(_dm_user_id_set())} DM users + 👥 {len(DATA['chats'])} groups ko jayega.\nBhejun?")
 
 
 async def _bc_start_send(query, targets: str) -> bool:
@@ -14127,22 +14476,26 @@ async def owner_callbacks(client: Client, query):
     action = query.data.split(":", 1)[1]
     try:
         if action == "stats":
-            dm_users, grp_members = _user_split_counts()
+            # v2.6.48: DM users only.
+            dm_users = len(_dm_user_id_set())
             groups = len(DATA["chats"])
             total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
             uptime = int(time.time() - START_TIME)
             hrs, rem = divmod(uptime, 3600)
             await query.message.edit_text(
-                f"📊 **Bot Stats**\n\n💬 DM Users: {dm_users}\n👥 Group Members: {grp_members}\n👥 Total groups: {groups}\n"
+                f"📊 **Bot Stats**\n\n💬 DM Users: {dm_users}\n👥 Total groups: {groups}\n"
                 f"💰 Total coins: {fmt_coins(total_coins)}\n🎮 Games played: {DATA['meta'].get('games_played', 0)}\n"
                 f"⏱️ Uptime: {hrs}h {rem // 60}m\n💕 Version: {VERSION}",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "users":
-            ordered = sorted(DATA["users"].items(),
+            # v2.6.48: DM users only.
+            _dm_ids = _dm_user_id_set()
+            ordered = sorted(((uid, u) for uid, u in DATA["users"].items()
+                              if uid in _dm_ids),
                              key=lambda kv: kv[1].get("coins", 0) + kv[1].get("bank", 0),
                              reverse=True)[:10]
-            lines = ["👥 **Top Users**\n"]
+            lines = ["👥 **Top DM Users**\n"]
             for uid, u in ordered:
                 banned = " 🚫" if u.get("banned") else ""
                 lines.append(f"• {u.get('name') or uid} — {fmt_coins(u.get('coins', 0))}{banned}")
@@ -14168,91 +14521,92 @@ async def owner_callbacks(client: Client, query):
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "groups" or action.startswith("groups:"):
-            # v2.6.40: har group — title + member count + khulne wala button.
-            # Public group -> t.me/<username>; private -> bot admin ho to
-            # invite link, warna "private" (koi link nahi). 20 groups/page.
-            # v2.6.46: LIVE-VERIFY every group first — ONLY groups where the
-            # bot is CURRENTLY ADMIN are shown (fake list fix). Groups the
-            # bot left get pruned from DATA; member-only groups are HIDDEN
-            # but KEPT (never delete stored data on a display rule). The
-            # count matches the verified list shown.
+            # v2.6.48: ALL known groups with live status (admin/member/
+            # unknown/dead), checked in parallel and cached ~5 min.
+            # Answer the tap IMMEDIATELY with a checking note, then edit
+            # with results — the old sequential check felt hung. Dead
+            # groups are listed at the end with manual delete buttons;
+            # nothing is auto-deleted or hidden any more.
             page = 0
             if ":" in action:
                 try:
                     page = int(action.split(":", 1)[1])
                 except ValueError:
                     page = 0
-            verified = []
-            hidden_members = 0
-            pruned = 0
-            for cid_str, c in list(DATA["chats"].items()):
+            cached = (_GROUPS_CACHE["rows"] is not None
+                      and time.time() - _GROUPS_CACHE["at"] < _GROUPS_CACHE_TTL)
+            await query.answer()
+            if not cached:
                 try:
-                    cid = int(cid_str)
-                except (TypeError, ValueError):
-                    continue
-                status = await _verify_group_membership(cid)
-                if status == "gone":
-                    DATA["chats"].pop(cid_str, None)
-                    pruned += 1
-                elif status == "admin":
-                    verified.append((cid_str, c))
-                elif status == "member":
-                    hidden_members += 1
-                # "unknown": hidden, kept — cannot confirm either way.
-            if pruned:
-                save_data()
-            items = sorted(verified,
-                           key=lambda kv: (kv[1].get("title") or "").lower())
-            _GRP_PAGE = 20
-            total_pages = max(1, (len(items) + _GRP_PAGE - 1) // _GRP_PAGE)
-            page = max(0, min(page, total_pages - 1))
-            chunk = items[page * _GRP_PAGE:(page + 1) * _GRP_PAGE]
-            if not chunk:
-                if hidden_members:
-                    text = ("👥 **Groups**\nBot kisi group me admin nahi hai — "
-                            f"{hidden_members} group(s) me sirf member hai, isliye list khaali hai 🙂")
-                else:
-                    text = "👥 **Groups**\nAbhi bot kisi group me nahi hai."
-                kb = [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]
+                    await query.message.edit_text(
+                        "👥 **Groups**\n🔍 Saare groups check kar rahi hun — ek second 🙂",
+                        reply_markup=InlineKeyboardMarkup(
+                            [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]))
+                except Exception:  # noqa: BLE001
+                    pass
+            rows = await _check_all_groups()
+            text, markup = _groups_list_render(rows, page)
+            await query.message.edit_text(text, reply_markup=markup)
+        elif action == "gcheck":
+            # v2.6.48: manual run of the 12-hour check (testing button).
+            await query.answer("🔍 Groups check kar rahi hun…")
+            try:
+                await query.message.edit_text(
+                    "🔍 **Groups check**\nSaare groups check kar rahi hun — ek second 🙂",
+                    reply_markup=InlineKeyboardMarkup(
+                        [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]))
+            except Exception:  # noqa: BLE001
+                pass
+            result = await _run_groups_check_report()
+            text, markup = _groups_list_render(result["rows"], 0)
+            await query.message.edit_text(
+                text + "\n\n📩 Report tumhari DM me bhej di hai 🙂",
+                reply_markup=markup)
+        elif action.startswith("gdel:"):
+            # v2.6.48: owner manually deletes one dead group record.
+            cid_str = action.split(":", 1)[1]
+            rec = DATA["chats"].pop(cid_str, None)
+            if rec is None:
+                await query.answer("Ye group pehle hi hata diya gaya hai 🙂",
+                                   show_alert=True)
             else:
-                lines = [f"👥 **Groups — bot jahan admin hai** (page {page + 1}/{total_pages})\n"]
-                if hidden_members:
-                    lines.append(f"🔒 {hidden_members} group(s) me bot sirf member hai — list me nahi dikhaye 🙂")
-                if pruned:
-                    lines.append(f"🗑️ {pruned} chhoda hua group hata diya")
-                kb = []
-                for cid, c in chunk:
-                    title = c.get("title") or str(cid)
-                    try:
-                        count = await app.get_chat_members_count(int(cid))
-                    except Exception:  # noqa: BLE001
-                        count = None
-                    count_txt = f"{count} members" if count is not None else "?"
-                    url = None
-                    try:
-                        chat = await app.get_chat(int(cid))
-                        username = getattr(chat, "username", None)
-                        if username:
-                            url = f"https://t.me/{username}"
-                        else:
-                            try:
-                                url = await app.export_chat_invite_link(int(cid))
-                            except Exception:  # noqa: BLE001
-                                url = None
-                    except Exception:  # noqa: BLE001
-                        url = None
-                    lines.append(f"• {title} — {count_txt}" + ("" if url else " 🔒 private"))
-                    if url:
-                        kb.append([InlineKeyboardButton(f"➡️ {title[:16]}", url=url)])
-                nav = []
-                if page > 0:
-                    nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"own:groups:{page - 1}"))
-                if page + 1 < total_pages:
-                    nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"own:groups:{page + 1}"))
-                nav.append(InlineKeyboardButton("⬅️ Back", callback_data="own:back"))
-                kb.append(nav)
-                text = "\n".join(lines)
-            await query.message.edit_text(text, reply_markup=InlineKeyboardMarkup(kb))
+                save_data()
+                if cid_str in _LAST_DEAD_GROUPS:
+                    _LAST_DEAD_GROUPS.remove(cid_str)
+                _GROUPS_CACHE["rows"] = None
+                await query.answer(
+                    f"🗑️ {rec.get('title') or cid_str} hata diya gaya ✅",
+                    show_alert=True)
+                try:
+                    await query.message.edit_text(
+                        (query.message.text or "")
+                        + f"\n🗑️ {rec.get('title') or cid_str} (`{cid_str}`) hata diya gaya.",
+                        reply_markup=query.message.reply_markup)
+                except Exception:  # noqa: BLE001
+                    pass
+        elif action == "gdelall":
+            # v2.6.48: owner deletes every dead group from the last check.
+            removed = []
+            for cid_str in list(_LAST_DEAD_GROUPS):
+                rec = DATA["chats"].pop(cid_str, None)
+                if rec is not None:
+                    removed.append(rec.get("title") or cid_str)
+            _LAST_DEAD_GROUPS[:] = []
+            if removed:
+                save_data()
+                _GROUPS_CACHE["rows"] = None
+            await query.answer(
+                f"🗑️ {len(removed)} dead group(s) hata diye gaye ✅"
+                if removed else "Koi dead group bacha nahi hai 🙂",
+                show_alert=True)
+            if removed:
+                try:
+                    await query.message.edit_text(
+                        (query.message.text or "")
+                        + f"\n🗑️ Sab dead groups hata diye: {', '.join(removed)}",
+                        reply_markup=query.message.reply_markup)
+                except Exception:  # noqa: BLE001
+                    pass
         elif action == "toggles":
             t = DATA.get("toggles", {})
             kb = InlineKeyboardMarkup([
@@ -14480,12 +14834,12 @@ async def owner_callbacks(client: Client, query):
                                           reply_markup=_owner_music_keyboard())
         elif action == "status":
             import pyrogram as _pg
-            dm_users, grp_members = _user_split_counts()
+            dm_users = len(_dm_user_id_set())  # v2.6.48: DM only
             uptime = int(time.time() - START_TIME)
             hrs, rem = divmod(uptime, 3600)
             await query.message.edit_text(
                 f"🔄 **Status**\n\n💕 Chulbuli v{VERSION}\n📦 Pyrogram {_pg.__version__}\n"
-                f"⏱️ Uptime: {hrs}h {rem // 60}m\n💬 DM Users: {dm_users} | 👥 Group Members: {grp_members} | Groups: {len(DATA['chats'])}\n"
+                f"⏱️ Uptime: {hrs}h {rem // 60}m\n💬 DM Users: {dm_users} | Groups: {len(DATA['chats'])}\n"
                 f"💾 Data file: {'OK' if os.path.exists(DATA_FILE) else 'fresh'}",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("🔄 Restart Bot", callback_data="own:restart")],
@@ -14648,7 +15002,7 @@ async def handle_owner_pending(message: Message) -> bool:
         when = datetime.fromtimestamp(run_at).strftime("%d %b, %H:%M")
         await safe_reply(message,
                          f"⏰ Broadcast schedule ho gaya — {when} ko jayega 🙂\n"
-                         f"👥 {len(DATA['users'])} users + 👥 {len(DATA['chats'])} groups.")
+                         f"👥 {len(_dm_user_id_set())} DM users + 👥 {len(DATA['chats'])} groups.")
         return True
     if pending == "broadcast":
         # v2.6.38: text milte hi bhejo mat — pehle preview + confirm. The
@@ -14973,6 +15327,115 @@ async def force_join_member_updated(client: Client, update):
             print(f"[chulbuli] force-join: user {uid} joined channel {channel} — cache cleared")
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] force-join: member update failed: {exc!r}")
+
+
+# ---------------------------------------------------------------------------
+# Owner DM when Chulbuli is added to a group (v2.6.48, Sanji's order:
+# "koi bhi group me chulbuli ko add karega to owner ko msg aayega ... us
+# group ko me dekh bhi saku click kar ke"). Public chat -> "Group kholo"
+# URL button; private chat -> details only (invite links are NEVER
+# exported/created). Promotion to admin gets a short DM too.
+# NOTE: dispatcher group=1 — Pyrogram runs only the FIRST matching
+# handler per group, and force_join_member_updated above owns group 0.
+# ---------------------------------------------------------------------------
+def _bot_add_event(old_status, new_status) -> str | None:
+    """'added' | 'promoted' | None for the BOT's own status change."""
+    old = _classify_member_status(old_status)
+    new = _classify_member_status(new_status)
+    if new not in ("admin", "member"):
+        return None
+    if old in ("gone", "unknown"):
+        return "added"
+    if old == "member" and new == "admin":
+        return "promoted"
+    return None
+
+
+def _chat_type_label(chat) -> str:
+    val = getattr(getattr(chat, "type", None), "value", getattr(chat, "type", None))
+    return {"group": "group", "supergroup": "supergroup",
+            "channel": "channel"}.get(str(val).lower(), str(val or "group"))
+
+
+def _group_added_text(title: str, chat_id: int, chat_type: str,
+                      count, added_by: str, status: str) -> str:
+    lines = ["➕ **Chulbuli ko naye group me add kiya gaya!**\n",
+             f"👥 Group: {title}",
+             f"🆔 Chat ID: `{chat_id}`",
+             f"📌 Type: {chat_type}"]
+    if count is not None:
+        lines.append(f"👤 Members: {count}")
+    if added_by:
+        lines.append(f"🙋 Add karne wala: {added_by}")
+    lines.append(f"🤖 Mera status: {'👑 admin' if status == 'admin' else '👤 member'}")
+    return "\n".join(lines)
+
+
+def _group_added_markup(username):
+    """'Group kholo' button for public chats only — never an invite link."""
+    if not username:
+        return None
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("➡️ Group kholo", url=f"https://t.me/{username}")]])
+
+
+@app.on_chat_member_updated(group=1)
+async def bot_added_owner_dm(client: Client, update):
+    """DM the owner when the BOT itself is added to a group/supergroup/
+    channel or promoted to admin there (v2.6.48)."""
+    try:
+        new_member = getattr(update, "new_chat_member", None)
+        user = getattr(new_member, "user", None) if new_member is not None else None
+        if user is None:
+            return
+        me_id = await _bot_me_id()
+        if not me_id or user.id != me_id:
+            return
+        chat = getattr(update, "chat", None)
+        if chat is None or _chat_type_label(chat) not in ("group", "supergroup", "channel"):
+            return
+        old_member = getattr(update, "old_chat_member", None)
+        event = _bot_add_event(getattr(old_member, "status", None),
+                               getattr(new_member, "status", None))
+        if event is None:
+            return
+        title = (getattr(chat, "title", "") or "").strip() or "group"
+        # Remember the group right away so the panel list knows it even
+        # before anyone messages there; drop the stale groups cache.
+        rec = DATA["chats"].setdefault(str(chat.id), {
+            "title": title, "msgs": {}, "warns": {},
+            "links_off": False, "chat_on": True, "last_seen": 0})
+        rec["title"] = title
+        if getattr(chat, "username", None):
+            rec["username"] = chat.username
+        save_data()
+        _GROUPS_CACHE["rows"] = None
+        if event == "promoted":
+            await app.send_message(
+                OWNER_ID,
+                f"👑 **Chulbuli ko admin bana diya gaya!**\n👥 Group: {title}\n"
+                f"🆔 Chat ID: `{chat.id}`",
+                reply_markup=_group_added_markup(getattr(chat, "username", None)))
+            return
+        count = getattr(chat, "members_count", None)
+        if count is None:
+            try:
+                count = await asyncio.wait_for(
+                    app.get_chat_members_count(chat.id), timeout=10)
+            except Exception:  # noqa: BLE001
+                count = None
+        adder = getattr(update, "from_user", None)
+        added_by = ""
+        if adder is not None:
+            added_by = f"{display_name(adder)} (`{adder.id}`)"
+        status = _classify_member_status(getattr(new_member, "status", None))
+        await app.send_message(
+            OWNER_ID,
+            _group_added_text(title, chat.id, _chat_type_label(chat),
+                              count, added_by, status),
+            reply_markup=_group_added_markup(getattr(chat, "username", None)))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] bot-added owner DM failed: {exc!r}")
 
 
 # ---------------------------------------------------------------------------
