@@ -356,13 +356,16 @@ class FakeApp:
     # chat_id -> status string ("left"/"member"/...). Empty = default admin.
     member_fail = {}
     member_status = {}
+    member_privileges = {}  # v2.6.50: chat_id -> ChatPrivileges override
 
     async def get_chat_member(self, chat_id, user_id):
         if chat_id in FakeApp.member_fail:
             raise FakeApp.member_fail[chat_id]
         status = FakeApp.member_status.get(chat_id, "administrator")
-        return FakeChatMember(FakeUser(user_id, "Tester"), status,
-                              privileges=FakeApp.bot_privileges)
+        return FakeChatMember(
+            FakeUser(user_id, "Tester"), status,
+            privileges=FakeApp.member_privileges.get(
+                chat_id, FakeApp.bot_privileges))
 
     async def promote_chat_member(self, chat_id, user_id, privileges=None, **kwargs):
         # Mirror real Pyrogram 2.0.106: only a ChatPrivileges object is accepted.
@@ -414,6 +417,16 @@ class FakeApp:
 
     async def delete_messages(self, chat_id, message_ids, **kwargs):
         FakeApp.calls.append(("delete_messages", chat_id, list(message_ids)))
+        return True
+
+    leave_fail = {}  # v2.6.50: chat_id -> exception leave_chat must raise
+    left_chats = []  # v2.6.50: chat ids the bot successfully left
+
+    async def leave_chat(self, chat_id, delete=False):
+        if chat_id in FakeApp.leave_fail:
+            raise FakeApp.leave_fail[chat_id]
+        FakeApp.left_chats.append(chat_id)
+        FakeApp.calls.append(("leave_chat", chat_id))
         return True
 
     async def export_chat_invite_link(self, chat_id):
@@ -9466,7 +9479,7 @@ async def main():
               set(B.DATA["chats"]) == {"-1001", "-1002", "-1003", "-1004"},
               str(list(B.DATA["chats"])))
         check("groups list dead rows carry manual delete buttons",
-              "own:gdel:-1002" in _cbs_of(FakeMessage.edits[-1][2].get("reply_markup"))
+              "own:gdelq:-1002:0" in _cbs_of(FakeMessage.edits[-1][2].get("reply_markup"))
               and "own:gdelall" in _cbs_of(FakeMessage.edits[-1][2].get("reply_markup")),
               str(_cbs_of(FakeMessage.edits[-1][2].get("reply_markup"))))
         # (f) membership helper directly — enum statuses (the live bug)
@@ -9493,7 +9506,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2649 version bumped", B.VERSION == "2.6.49", B.VERSION)
+    check("v2650 version bumped", B.VERSION == "2.6.50", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9688,7 +9701,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.49" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.50" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -9945,6 +9958,267 @@ async def main():
         B._GROUPS_CACHE["rows"] = None
         B.DATA["users"] = _v49_users
         B.DATA["chats"] = _v49_chats
+        B.save_data()
+
+    # ---- v2.6.50: invite links + manual per-group remove ----
+    _v50_users = B.DATA["users"]
+    _v50_chats = B.DATA["chats"]
+    try:
+        from pyrogram.enums import ChatMemberStatus as _CMS50, ChatType as _CT50
+        from types import SimpleNamespace as _NS50
+        B._ME_ID_CACHE["id"] = 8405203833
+        _inv50_calls = []
+        _inv50_fail = set()
+
+        def _fake_botapi50(method, params):
+            _inv50_calls.append((method, dict(params)))
+            if method == "createChatInviteLink":
+                if params["chat_id"] in _inv50_fail:
+                    raise RuntimeError("Bot API createChatInviteLink HTTP 400: "
+                                       "not enough rights")
+                return {"ok": True, "result": {
+                    "invite_link": f"https://t.me/+inv{abs(params['chat_id'])}",
+                    "name": params.get("name")}}
+            if method == "getChatMember":
+                return {"ok": True, "result": {
+                    "status": "administrator", "can_invite_users": True}}
+            if method == "leaveChat":
+                return {"ok": True, "result": True}
+            raise RuntimeError(f"unexpected Bot API method {method}")
+
+        # (a) open-url fallback order: public > invite > t.me/c > none
+        check("open url fallback public/invite/t.me-c/none",
+              B._group_open_url(-1001234567890, "pubgc", "https://t.me/+x")
+                  == "https://t.me/pubgc"
+              and B._group_open_url(-1001234567890, None, "https://t.me/+x")
+                  == "https://t.me/+x"
+              and B._group_open_url(-123456, None, "https://t.me/+x")
+                  == "https://t.me/+x"
+              and B._group_open_url(-1001234567890, None, None)
+                  == "https://t.me/c/1234567890/1"
+              and B._group_open_url(-123456, None, None) is None)
+        # (b) invite created only for private + admin + can_invite;
+        # member / no-permission / public groups get no creation.
+        B.DATA["chats"] = {
+            "-1005000000001": {"title": "PrivAdmin"},
+            "-1005000000002": {"title": "PrivNoPerm"},
+            "-1005000000003": {"title": "PrivMember"},
+            "-1005000000004": {"title": "PubAdmin", "username": "pubadmin"},
+        }
+        FakeApp.member_status = {-1005000000001: _CMS50.ADMINISTRATOR,
+                                 -1005000000002: _CMS50.ADMINISTRATOR,
+                                 -1005000000003: _CMS50.MEMBER,
+                                 -1005000000004: _CMS50.ADMINISTRATOR}
+        FakeApp.member_privileges = {
+            -1005000000001: B.ChatPrivileges(can_invite_users=True),
+            -1005000000002: B.ChatPrivileges(can_invite_users=False),
+            -1005000000004: B.ChatPrivileges(can_invite_users=True)}
+        FakeApp.member_fail = {}
+        FakeApp.chat_username_by_id = {-1005000000004: "pubadmin"}
+        B._botapi_call_sync = _fake_botapi50
+        B._GROUPS_CACHE["rows"] = None
+        _rows50 = await B._check_all_groups(force=True)
+        _by50 = {r["cid"]: r for r in _rows50}
+        _creates50 = [p for m, p in _inv50_calls if m == "createChatInviteLink"]
+        check("invite created only private+admin+can_invite, cached in DATA",
+              _by50["-1005000000001"]["invite_link"]
+                  == "https://t.me/+inv1005000000001"
+              and B.DATA["chats"]["-1005000000001"]["invite_link"]
+                  == "https://t.me/+inv1005000000001"
+              and _by50["-1005000000002"]["invite_link"] is None
+              and _by50["-1005000000003"]["invite_link"] is None
+              and _by50["-1005000000004"]["invite_link"] is None
+              and len(_creates50) == 1
+              and _creates50[0]["name"] == "Chulbuli owner",
+              str((_creates50, _by50)))
+        _txt50, _mk50 = B._groups_list_render(_rows50, 0)
+        _urls50 = [b.url for row in _mk50.inline_keyboard for b in row
+                   if getattr(b, "url", None)]
+        check("groups list buttons: invite / t.me-c fallback / public",
+              "https://t.me/+inv1005000000001" in _urls50
+              and "https://t.me/c/5000000002/1" in _urls50
+              and "https://t.me/c/5000000003/1" in _urls50
+              and "https://t.me/pubadmin" in _urls50,
+              str(_urls50))
+        # (c) cached link reused — second check creates nothing new
+        _inv50_calls.clear()
+        await B._check_all_groups(force=True)
+        check("cached invite link reused, no second create call",
+              not [1 for m, _p in _inv50_calls
+                   if m == "createChatInviteLink"],
+              str(_inv50_calls))
+        # (d) create failure degrades to t.me/c
+        B.DATA["chats"] = {"-1005000000009": {"title": "PrivFail"}}
+        FakeApp.member_status = {-1005000000009: _CMS50.ADMINISTRATOR}
+        FakeApp.member_privileges = {
+            -1005000000009: B.ChatPrivileges(can_invite_users=True)}
+        FakeApp.chat_username_by_id = {}
+        _inv50_fail.add(-1005000000009)
+        B._GROUPS_CACHE["rows"] = None
+        _rows50f = await B._check_all_groups(force=True)
+        _txt50f, _mk50f = B._groups_list_render(_rows50f, 0)
+        _urls50f = [b.url for row in _mk50f.inline_keyboard for b in row
+                    if getattr(b, "url", None)]
+        check("invite create failure degrades to t.me/c, nothing cached",
+              _rows50f[0]["invite_link"] is None
+              and _urls50f == ["https://t.me/c/5000000009/1"]
+              and "invite_link" not in B.DATA["chats"]["-1005000000009"],
+              str((_rows50f, _urls50f)))
+        _inv50_fail.clear()
+        # (e) Bot API fallback path also yields can_invite_users
+        FakeApp.member_fail = {-1005000000010: B.PeerIdInvalid("no peer")}
+        _st50, _err50, _ci50 = await B._verify_group_membership_info(
+            -1005000000010)
+        check("Bot API fallback returns can_invite_users",
+              _st50 == "admin" and _ci50 is True, str((_st50, _err50, _ci50)))
+        FakeApp.member_fail = {}
+        # (f) keyboard: every group row has hatao/delete, callback size ok
+        _cbs50 = _cbs_of(_mk50)
+        check("every group row has Bot hatao + Delete buttons",
+              all(f"own:gleaveq:{cid}:0" in _cbs50
+                  and f"own:gdelq:{cid}:0" in _cbs50
+                  for cid in ("-1005000000001", "-1005000000002",
+                              "-1005000000003", "-1005000000004")),
+              str(_cbs50))
+        check("remove callback data within 64 bytes",
+              all(len(c.encode()) <= 64 for c in _cbs50 if c),
+              str(_cbs50))
+        # (g) leave flow: owner-only, confirm prompt, success removes
+        B.DATA["chats"] = {"-1005000000001": {"title": "PrivAdmin"},
+                           "-1005000000003": {"title": "PrivMember"}}
+        FakeApp.member_status = {-1005000000001: _CMS50.ADMINISTRATOR,
+                                 -1005000000003: _CMS50.MEMBER}
+        FakeApp.member_privileges = {
+            -1005000000001: B.ChatPrivileges(can_invite_users=True)}
+        FakeApp.left_chats = []
+        FakeApp.leave_fail = {}
+        _own50_msg = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                                 chat_id=B.OWNER_ID, ctype="private")
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gleaveq:-1005000000001:0", uid=999, name="Stranger",
+            message=_own50_msg))
+        check("leave confirm is owner-only",
+              len(FakeMessage.edits) == 0
+              and "-1005000000001" in B.DATA["chats"]
+              and not FakeApp.left_chats)
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gleaveq:-1005000000001:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own50_msg))
+        _conf50 = FakeMessage.edits[-1]
+        check("leave first tap shows confirm naming the group",
+              "PrivAdmin" in _conf50[1] and "chhod degi" in _conf50[1]
+              and "own:gleaveok:-1005000000001:0"
+                  in _cbs_of(_conf50[2].get("reply_markup"))
+              and "own:groups:0" in _cbs_of(_conf50[2].get("reply_markup"))
+              and "-1005000000001" in B.DATA["chats"]
+              and not FakeApp.left_chats,
+              str(_conf50[1][:200]))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gleaveok:-1005000000001:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own50_msg))
+        check("leave confirm: bot leaves, record removed, list refreshed",
+              FakeApp.left_chats == [-1005000000001]
+              and "-1005000000001" not in B.DATA["chats"]
+              and "PrivMember" in FakeMessage.edits[-1][1]
+              and "chhod diya" in FakeMessage.edits[-1][1],
+              str(FakeMessage.edits[-1][1][:200]))
+        # (h) leave failure keeps the record
+        B.DATA["chats"] = {"-1005000000003": {"title": "PrivMember"}}
+        FakeApp.leave_fail = {-1005000000003: RuntimeError("mtproto down")}
+        B._botapi_call_sync = _fake_botapi_fail
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gleaveok:-1005000000003:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own50_msg))
+        check("leave failure keeps record + reports error",
+              "-1005000000003" in B.DATA["chats"]
+              and "nahi chhod payi" in FakeMessage.edits[-1][1],
+              str(FakeMessage.edits[-1][1][:200]))
+        FakeApp.leave_fail = {}
+        B._botapi_call_sync = _fake_botapi50
+        # (i) already-left counts as success (record removed)
+        FakeApp.leave_fail = {
+            -1005000000003: B.UserNotParticipant("not a member")}
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gleaveok:-1005000000003:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own50_msg))
+        check("leave already-left = success, record removed",
+              "-1005000000003" not in B.DATA["chats"]
+              and "chhod diya" in FakeMessage.edits[-1][1],
+              str(FakeMessage.edits[-1][1][:200]))
+        FakeApp.leave_fail = {}
+        # (j) delete flow: owner-only, confirm, record-only removal
+        B.DATA["chats"] = {"-1005000000007": {"title": "DelG"},
+                           "-1005000000008": {"title": "KeepG"}}
+        FakeApp.member_status = {-1005000000007: _CMS50.MEMBER,
+                                 -1005000000008: _CMS50.MEMBER}
+        FakeApp.member_privileges = {}
+        FakeApp.left_chats = []
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gdelq:-1005000000007:0", uid=999, name="Stranger",
+            message=_own50_msg))
+        check("delete confirm is owner-only",
+              len(FakeMessage.edits) == 0
+              and "-1005000000007" in B.DATA["chats"])
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gdelq:-1005000000007:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own50_msg))
+        _dconf50 = FakeMessage.edits[-1]
+        check("delete first tap shows confirm naming the group",
+              "DelG" in _dconf50[1] and "group me rahegi" in _dconf50[1]
+              and "own:gdelok:-1005000000007:0"
+                  in _cbs_of(_dconf50[2].get("reply_markup"))
+              and "own:groups:0" in _cbs_of(_dconf50[2].get("reply_markup"))
+              and "-1005000000007" in B.DATA["chats"],
+              str(_dconf50[1][:200]))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gdelok:-1005000000007:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own50_msg))
+        check("delete confirm removes record only, bot stays, list refreshed",
+              "-1005000000007" not in B.DATA["chats"]
+              and "-1005000000008" in B.DATA["chats"]
+              and not FakeApp.left_chats
+              and "KeepG" in FakeMessage.edits[-1][1]
+              and "hata diya gaya" in FakeMessage.edits[-1][1],
+              str(FakeMessage.edits[-1][1][:200]))
+        # (k) bot-added DM in private admin group carries invite link
+        B.DATA["chats"] = {}
+        _inv50_calls.clear()
+        FakeMessage.outbox_full.clear()
+        await B.bot_added_owner_dm(client, _NS50(
+            chat=_NS50(id=-1005000000020, title="PrivAdd",
+                       type=_CT50.SUPERGROUP, username=None,
+                       members_count=30),
+            from_user=FakeUser(222, "Ravi"),
+            old_chat_member=FakeChatMember(
+                FakeUser(8405203833, "Chulbuli"), _CMS50.LEFT),
+            new_chat_member=FakeChatMember(
+                FakeUser(8405203833, "Chulbuli"), _CMS50.ADMINISTRATOR,
+                privileges=B.ChatPrivileges(can_invite_users=True))))
+        _add50 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
+        check("bot-added DM private admin group has invite link button",
+              len(_add50) == 1 and "PrivAdd" in _add50[0][1]
+              and _add50[0][2]["reply_markup"].inline_keyboard[0][0].url
+                  == "https://t.me/+inv1005000000020"
+              and B.DATA["chats"]["-1005000000020"]["invite_link"]
+                  == "https://t.me/+inv1005000000020",
+              str(_add50))
+    finally:
+        B._botapi_call_sync = _orig_botapi
+        FakeApp.member_status = {}
+        FakeApp.member_fail = {}
+        FakeApp.member_privileges = {}
+        FakeApp.chat_username_by_id = {}
+        FakeApp.leave_fail = {}
+        FakeApp.left_chats = []
+        B._GROUPS_CACHE["rows"] = None
+        B.DATA["users"] = _v50_users
+        B.DATA["chats"] = _v50_chats
         B.save_data()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")

@@ -217,7 +217,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
 
-VERSION = "2.6.49"
+VERSION = "2.6.50"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -13903,20 +13903,85 @@ async def _bot_me_id() -> int | None:
     return _ME_ID_CACHE["id"]
 
 
-def _group_open_url(cid, username=None) -> str | None:
-    """Clickable Telegram URL for a group (v2.6.49).
+def _group_open_url(cid, username=None, invite_link=None) -> str | None:
+    """Clickable Telegram URL for a group (v2.6.49; invite v2.6.50).
 
-    Public chats use their username. Private supergroups/channels use
-    t.me/c/<internal_id>/1, where internal_id is the Bot API chat ID
-    without its -100 prefix; this opens the chat for existing members
-    and does not create/export an invite link. Private basic groups
-    (negative IDs without -100) have no such URL."""
+    Fallback order: public username -> real invite link (private chat
+    where the bot is admin with invite permission; created/cached by
+    _ensure_group_invite_link) -> t.me/c/<internal_id>/1 for private
+    supergroups/channels (opens only for existing members — Sanji hit
+    Telegram's "Not available" on a group he is not a member of, which
+    is why the invite link comes first) -> None for private basic
+    groups (negative IDs without -100 have no member URL)."""
     if username:
         return f"https://t.me/{str(username).lstrip('@')}"
+    if invite_link:
+        return str(invite_link)
     text = str(cid or "")
     if text.startswith("-100") and text[4:].isdigit():
         return f"https://t.me/c/{text[4:]}/1"
     return None
+
+
+def _member_can_invite(member, status: str):
+    """can_invite_users from a Pyrogram ChatMember (v2.6.50).
+
+    Pyrogram 2.0.106: ChatMember.privileges is a ChatPrivileges with a
+    can_invite_users bool. The chat creator holds every right even if
+    privileges is None. Returns True/False, or None when unknown."""
+    if status != "admin":
+        return False
+    priv = getattr(member, "privileges", None)
+    val = getattr(priv, "can_invite_users", None)
+    if val is not None:
+        return bool(val)
+    raw = getattr(getattr(member, "status", None), "value",
+                  getattr(member, "status", None))
+    if str(raw).lower() in ("owner", "creator"):
+        return True
+    return None
+
+
+async def _ensure_group_invite_link(cid_str: str) -> str | None:
+    """Cached/created invite link for a private group (v2.6.50).
+
+    Uses Bot API createChatInviteLink — an ADDITIONAL link named
+    "Chulbuli owner" that does NOT revoke the group's primary link
+    (exportChatInviteLink would). The link is cached in the DATA chat
+    record and reused; creation happens lazily during owner-facing
+    rendering. Any failure degrades to None (caller falls back to the
+    t.me/c member link). Callers must already have verified the bot
+    is admin WITH invite permission. Token is never logged."""
+    rec = DATA["chats"].get(cid_str)
+    if rec is None:
+        return None
+    cached = rec.get("invite_link")
+    if cached:
+        return str(cached)
+    try:
+        cid = int(cid_str)
+    except (TypeError, ValueError):
+        return None
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _botapi_call_sync, "createChatInviteLink",
+                {"chat_id": cid, "name": "Chulbuli owner"}),
+            timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] invite link create {cid} failed: "
+              f"{type(exc).__name__}: {exc!r}")
+        return None
+    link = None
+    if isinstance(result, dict) and result.get("ok"):
+        link = (result.get("result") or {}).get("invite_link")
+    if not link:
+        desc = result.get("description") if isinstance(result, dict) else result
+        print(f"[chulbuli] invite link create {cid} not ok: {desc!r}")
+        return None
+    rec["invite_link"] = str(link)
+    save_data()
+    return str(link)
 
 
 def _short_check_error(exc) -> str:
@@ -13943,14 +14008,17 @@ def _botapi_dead_description(description) -> bool:
     ))
 
 
-async def _botapi_group_membership(cid: int, me_id: int) -> tuple[str, str | None]:
-    """Bot API getChatMember fallback (v2.6.49).
+async def _botapi_group_membership_info(
+        cid: int, me_id: int) -> tuple[str, str | None, bool | None]:
+    """Bot API getChatMember fallback (v2.6.49; invite right v2.6.50).
 
     MTProto needs the chat peer/access hash in Pyrogram's cache. After a
     restart, groups with no recent update can raise PeerIdInvalid even
     though the bot is still a member/admin. Bot API needs no peer cache,
     so it is the authoritative fallback. Only definitive statuses or
-    definitive Bot API errors may classify a group as gone."""
+    definitive Bot API errors may classify a group as gone. The third
+    value is the administrator can_invite_users flag (True for creator,
+    False for non-admins, None when unknown)."""
     try:
         result = await asyncio.wait_for(
             asyncio.to_thread(
@@ -13961,56 +14029,83 @@ async def _botapi_group_membership(cid: int, me_id: int) -> tuple[str, str | Non
         print(f"[chulbuli] group membership Bot API check {cid} failed: "
               f"{type(exc).__name__}: {exc!r}")
         if _botapi_dead_description(exc):
-            return "gone", None
-        return "unknown", f"Bot API {_short_check_error(exc)}"
+            return "gone", None, False
+        return "unknown", f"Bot API {_short_check_error(exc)}", None
     if not isinstance(result, dict) or not result.get("ok"):
         desc = result.get("description") if isinstance(result, dict) else result
         print(f"[chulbuli] group membership Bot API check {cid} not ok: {desc!r}")
         if _botapi_dead_description(desc):
-            return "gone", None
-        return "unknown", f"Bot API: {str(desc or 'not ok')[:70]}"
-    status = (result.get("result") or {}).get("status")
+            return "gone", None, False
+        return "unknown", f"Bot API: {str(desc or 'not ok')[:70]}", None
+    member = result.get("result") or {}
+    status = member.get("status")
     classified = _classify_member_status(status)
     if classified == "unknown":
-        return "unknown", f"Bot API status {str(status)[:40]}"
-    return classified, None
+        return "unknown", f"Bot API status {str(status)[:40]}", None
+    if str(status).lower() == "creator":
+        can_invite = True
+    elif classified == "admin":
+        val = member.get("can_invite_users")
+        can_invite = bool(val) if val is not None else None
+    else:
+        can_invite = False
+    return classified, None, can_invite
 
 
-async def _verify_group_membership_detailed(
-        cid: int, me_id: int | None = None) -> tuple[str, str | None]:
-    """(status, error) live membership check for the bot itself.
+async def _botapi_group_membership(cid: int, me_id: int) -> tuple[str, str | None]:
+    status, error, _can_invite = await _botapi_group_membership_info(cid, me_id)
+    return status, error
+
+
+async def _verify_group_membership_info(
+        cid: int, me_id: int | None = None) -> tuple[str, str | None, bool | None]:
+    """(status, error, can_invite) live membership check for the bot.
 
     PeerIdInvalid NEVER by itself means gone (v2.6.49): it usually means
     Pyrogram has no cached peer for that chat. PeerIdInvalid, FloodWait,
     timeouts and other MTProto errors fall back to Bot API getChatMember.
     'gone' requires definitive evidence: UserNotParticipant, a
-    left/kicked/banned status, or a definitive Bot API error."""
+    left/kicked/banned status, or a definitive Bot API error.
+    can_invite (v2.6.50) comes from the same member object — Pyrogram
+    ChatMember.privileges.can_invite_users, or Bot API
+    can_invite_users on the fallback path — so the invite-link decision
+    needs no extra API call. If MTProto says admin but carries no
+    privileges, Bot API is asked just for that flag."""
     if me_id is None:
         me_id = await _bot_me_id()
     if not me_id:
-        return "unknown", "bot id nahi mila"
+        return "unknown", "bot id nahi mila", None
     try:
         member = await asyncio.wait_for(
             app.get_chat_member(cid, me_id), timeout=10)
     except UserNotParticipant:
-        return "gone", None
+        return "gone", None, False
     except Exception as exc:  # noqa: BLE001 — PeerIdInvalid/FloodWait/etc.
         print(f"[chulbuli] group membership check {cid} failed: "
               f"{type(exc).__name__}: {exc!r}; trying Bot API")
-        status, bot_error = await _botapi_group_membership(cid, me_id)
+        status, bot_error, can_invite = await _botapi_group_membership_info(cid, me_id)
         if status != "unknown":
-            return status, None
-        return "unknown", f"{_short_check_error(exc)}; {bot_error}"
+            return status, None, can_invite
+        return "unknown", f"{_short_check_error(exc)}; {bot_error}", None
     status = _classify_member_status(getattr(member, "status", None))
     if status != "unknown":
-        return status, None
+        can_invite = _member_can_invite(member, status)
+        if status == "admin" and can_invite is None:
+            _s, _e, can_invite = await _botapi_group_membership_info(cid, me_id)
+        return status, None, can_invite
     raw_status = getattr(member, "status", None)
     print(f"[chulbuli] group membership check {cid} unrecognised status: "
           f"{raw_status!r}; trying Bot API")
-    bot_status, bot_error = await _botapi_group_membership(cid, me_id)
+    bot_status, bot_error, can_invite = await _botapi_group_membership_info(cid, me_id)
     if bot_status != "unknown":
-        return bot_status, None
-    return "unknown", f"status {str(raw_status)[:40]}; {bot_error}"
+        return bot_status, None, can_invite
+    return "unknown", f"status {str(raw_status)[:40]}; {bot_error}", None
+
+
+async def _verify_group_membership_detailed(
+        cid: int, me_id: int | None = None) -> tuple[str, str | None]:
+    status, error, _can_invite = await _verify_group_membership_info(cid, me_id)
+    return status, error
 
 
 async def _verify_group_membership(cid: int, me_id: int | None = None) -> str:
@@ -14042,7 +14137,8 @@ async def _check_one_group(cid_str: str, rec: dict, me_id, sem) -> dict:
     status "unknown" so one bad group cannot abort the whole check."""
     row = {"cid": cid_str, "title": rec.get("title") or cid_str,
            "status": "unknown", "count": None, "error": None,
-           "username": rec.get("username") or None}
+           "username": rec.get("username") or None,
+           "can_invite": None, "invite_link": None}
     try:
         cid = int(cid_str)
     except (TypeError, ValueError):
@@ -14052,8 +14148,9 @@ async def _check_one_group(cid_str: str, rec: dict, me_id, sem) -> dict:
     async with sem:
         try:
             # MTProto and Bot API fallback each have a 10s timeout.
-            row["status"], row["error"] = await asyncio.wait_for(
-                _verify_group_membership_detailed(cid, me_id), timeout=25)
+            (row["status"], row["error"],
+             row["can_invite"]) = await asyncio.wait_for(
+                _verify_group_membership_info(cid, me_id), timeout=25)
         except Exception as exc:  # noqa: BLE001 — timeout or anything else
             print(f"[chulbuli] group check {cid} failed: "
                   f"{type(exc).__name__}: {exc!r}")
@@ -14061,7 +14158,7 @@ async def _check_one_group(cid_str: str, rec: dict, me_id, sem) -> dict:
             row["error"] = _short_check_error(exc)
         if row["status"] in ("admin", "member"):
             # Title / username / member count for display. Public groups
-            # get a t.me button; invite links are never exported.
+            # get a t.me button; private admin groups get an invite link.
             try:
                 chat = await asyncio.wait_for(app.get_chat(cid), timeout=10)
                 if getattr(chat, "title", None):
@@ -14076,6 +14173,13 @@ async def _check_one_group(cid_str: str, rec: dict, me_id, sem) -> dict:
                         app.get_chat_members_count(cid), timeout=10)
                 except Exception:  # noqa: BLE001
                     row["count"] = None
+            # v2.6.50: private group + bot admin with invite permission
+            # -> real invite link (cached in DATA, created lazily here
+            # inside the semaphore) so the owner can open/join it even
+            # when he is not a member. Failure degrades to t.me/c.
+            if (not row["username"] and row["status"] == "admin"
+                    and row["can_invite"]):
+                row["invite_link"] = await _ensure_group_invite_link(cid_str)
     return row
 
 
@@ -14179,17 +14283,23 @@ def _groups_list_render(rows: list, page: int = 0):
             lines.append("\n💀 **Dead groups — bot ab inme nahi hai** "
                          "(delete karna ho to button dabao):")
         lines.append(_group_row_line(row))
-        open_url = _group_open_url(row["cid"], row.get("username"))
-        buttons = []
+        # v2.6.50: open button (invite link for private admin groups),
+        # then a manual-remove row for EVERY group: bot leaves the
+        # group, or just the DATA record is deleted. Both ask for a
+        # two-tap confirm first (gleaveq/gdelq -> confirm prompt).
+        open_url = _group_open_url(row["cid"], row.get("username"),
+                                   row.get("invite_link"))
         if open_url:
-            buttons.append(InlineKeyboardButton(
-                f"➡️ {row['title'][:24]}", url=open_url))
-        if row["status"] == "gone":
-            buttons.append(InlineKeyboardButton(
-                f"🗑️ Delete: {row['title'][:24]}",
-                callback_data=f"own:gdel:{row['cid']}"))
-        if buttons:
-            kb.append(buttons)
+            kb.append([InlineKeyboardButton(
+                f"➡️ {row['title'][:24]}", url=open_url)])
+        kb.append([
+            InlineKeyboardButton(
+                "🚪 Bot hatao",
+                callback_data=f"own:gleaveq:{row['cid']}:{page}"),
+            InlineKeyboardButton(
+                "🗑 Delete",
+                callback_data=f"own:gdelq:{row['cid']}:{page}"),
+        ])
     if counts["gone"]:
         kb.append([InlineKeyboardButton("🗑️ Sab dead delete karo",
                                          callback_data="own:gdelall")])
@@ -14238,7 +14348,8 @@ def _groups_report_markup(rows: list):
         if row["status"] not in ("gone", "unknown"):
             continue
         buttons = []
-        open_url = _group_open_url(row["cid"], row.get("username"))
+        open_url = _group_open_url(row["cid"], row.get("username"),
+                                   row.get("invite_link"))
         if open_url:
             buttons.append(InlineKeyboardButton(
                 f"➡️ {row['title'][:24]}", url=open_url))
@@ -14252,6 +14363,64 @@ def _groups_report_markup(rows: list):
         kb.append([InlineKeyboardButton("🗑️ Sab dead delete karo",
                                          callback_data="own:gdelall")])
     return InlineKeyboardMarkup(kb) if kb else None
+
+
+async def _leave_group(cid: int) -> tuple[bool, str | None]:
+    """Bot leaves a group (v2.6.50, owner manual remove).
+
+    MTProto leave_chat first; on failure Bot API leaveChat (no peer
+    cache needed). Already left/kicked/chat-not-found counts as
+    success — the goal (bot out of the group) is already met. Any
+    other failure returns (False, error) and the caller keeps the
+    DATA record."""
+    try:
+        await asyncio.wait_for(app.leave_chat(cid), timeout=10)
+        return True, None
+    except UserNotParticipant:
+        return True, None
+    except Exception as exc:  # noqa: BLE001 — PeerIdInvalid etc.
+        print(f"[chulbuli] leave_chat {cid} failed: "
+              f"{type(exc).__name__}: {exc!r}; trying Bot API")
+        mt_error = _short_check_error(exc)
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(_botapi_call_sync, "leaveChat",
+                              {"chat_id": cid}),
+            timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        if _botapi_dead_description(exc):
+            return True, None
+        return False, f"{mt_error}; Bot API {_short_check_error(exc)}"
+    if isinstance(result, dict) and result.get("ok"):
+        return True, None
+    desc = result.get("description") if isinstance(result, dict) else result
+    if _botapi_dead_description(desc):
+        return True, None
+    return False, f"{mt_error}; Bot API: {str(desc or 'not ok')[:70]}"
+
+
+def _group_remove_confirm_render(kind: str, cid_str: str, title: str,
+                                 page: int):
+    """Two-tap confirm prompt for manual group remove (v2.6.50).
+    kind: 'leave' (bot leaves + record removed) or 'delete'
+    (record only). Cancel returns to the same list page."""
+    if kind == "leave":
+        text = (f"🚪 **Bot hatao?**\n\nChulbuli **{title}** (`{cid_str}`) "
+                f"group chhod degi aur group list se bhi hat jayega.\n"
+                f"Pakka?")
+        yes = InlineKeyboardButton(
+            "Haan, hata do", callback_data=f"own:gleaveok:{cid_str}:{page}")
+    else:
+        text = (f"🗑 **Delete karo?**\n\n**{title}** (`{cid_str}`) sirf "
+                f"meri list/data se hatega — Chulbuli group me rahegi.\n"
+                f"Pakka?")
+        yes = InlineKeyboardButton(
+            "Haan, delete karo", callback_data=f"own:gdelok:{cid_str}:{page}")
+    markup = InlineKeyboardMarkup([[
+        yes,
+        InlineKeyboardButton("Cancel", callback_data=f"own:groups:{page}"),
+    ]])
+    return text, markup
 
 
 async def _run_groups_check_report() -> dict:
@@ -14685,8 +14854,85 @@ async def owner_callbacks(client: Client, query):
             await query.message.edit_text(
                 text + "\n\n📩 Report tumhari DM me bhej di hai 🙂",
                 reply_markup=markup)
+        elif (action.startswith("gleaveq:") or action.startswith("gdelq:")
+              or action.startswith("gleaveok:") or action.startswith("gdelok:")):
+            # v2.6.50: manual per-group remove from the Groups list.
+            # gleaveq/gdelq = first tap -> confirm prompt naming the
+            # group; gleaveok = bot leaves + record removed;
+            # gdelok = record removed only. Cancel (own:groups:<page>)
+            # returns to the list. Owner-only via the handler gate.
+            kind = "leave" if action.startswith("gleave") else "delete"
+            parts = action.split(":")
+            cid_str = parts[1] if len(parts) > 1 else ""
+            try:
+                page = int(parts[2]) if len(parts) > 2 else 0
+            except ValueError:
+                page = 0
+            rec = DATA["chats"].get(cid_str)
+            title = (rec or {}).get("title") or cid_str
+            if action.startswith(("gleaveq:", "gdelq:")):
+                if rec is None:
+                    await query.answer("Ye group pehle hi hata diya gaya hai 🙂",
+                                       show_alert=True)
+                    rows = await _check_all_groups(force=True)
+                    text, markup = _groups_list_render(rows, page)
+                    await query.message.edit_text(text, reply_markup=markup)
+                else:
+                    await query.answer()
+                    text, markup = _group_remove_confirm_render(
+                        kind, cid_str, title, page)
+                    await query.message.edit_text(text, reply_markup=markup)
+            elif kind == "leave":
+                await query.answer(f"🚪 {title} chhod rahi hun…")
+                try:
+                    cid_int = int(cid_str)
+                except (TypeError, ValueError):
+                    cid_int = None
+                if cid_int is None:
+                    ok, error = True, None  # invalid id: record-only cleanup
+                else:
+                    ok, error = await _leave_group(cid_int)
+                if not ok:
+                    # Keep the record — bot may still be in the group.
+                    await query.message.edit_text(
+                        f"❌ **{title}** (`{cid_str}`) nahi chhod payi.\n"
+                        f"Error: {error}\nGroup list me rakha hai.",
+                        reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton(
+                                "⬅️ Groups list",
+                                callback_data=f"own:groups:{page}")]]))
+                else:
+                    DATA["chats"].pop(cid_str, None)
+                    save_data()
+                    if cid_str in _LAST_DEAD_GROUPS:
+                        _LAST_DEAD_GROUPS.remove(cid_str)
+                    _GROUPS_CACHE["rows"] = None
+                    rows = await _check_all_groups(force=True)
+                    text, markup = _groups_list_render(rows, page)
+                    await query.message.edit_text(
+                        text + f"\n\n🚪 Chulbuli ne **{title}** (`{cid_str}`) "
+                               f"group chhod diya ✅",
+                        reply_markup=markup)
+            else:  # delete record only
+                removed = DATA["chats"].pop(cid_str, None)
+                if removed is None:
+                    await query.answer("Ye group pehle hi hata diya gaya hai 🙂",
+                                       show_alert=True)
+                else:
+                    save_data()
+                    if cid_str in _LAST_DEAD_GROUPS:
+                        _LAST_DEAD_GROUPS.remove(cid_str)
+                    _GROUPS_CACHE["rows"] = None
+                    await query.answer(f"🗑️ {title} hata diya gaya ✅",
+                                       show_alert=True)
+                rows = await _check_all_groups(force=True)
+                text, markup = _groups_list_render(rows, page)
+                note = (f"\n\n🗑️ **{title}** (`{cid_str}`) list se hata "
+                        f"diya gaya ✅" if removed is not None else "")
+                await query.message.edit_text(text + note, reply_markup=markup)
         elif action.startswith("gdel:"):
-            # v2.6.48: owner manually deletes one dead group record.
+            # v2.6.48: owner manually deletes one dead group record
+            # (12-hour report buttons; Groups list uses gdelq confirm).
             cid_str = action.split(":", 1)[1]
             rec = DATA["chats"].pop(cid_str, None)
             if rec is None:
@@ -15457,7 +15703,7 @@ async def force_join_member_updated(client: Client, update):
 # "koi bhi group me chulbuli ko add karega to owner ko msg aayega ... us
 # group ko me dekh bhi saku click kar ke"). Public chat and private
 # supergroup/channel -> "Group kholo" URL button (t.me/c/... for
-# private); invite links are NEVER exported/created. Promotion to
+# private, invite link when admin+permission). Promotion to
 # admin gets a short DM too.
 # NOTE: dispatcher group=1 — Pyrogram runs only the FIRST matching
 # handler per group, and force_join_member_updated above owns group 0.
@@ -15495,14 +15741,30 @@ def _group_added_text(title: str, chat_id: int, chat_type: str,
     return "\n".join(lines)
 
 
-def _group_added_markup(username=None, chat_id=None):
-    """'Group kholo' button for public chats and private
-    supergroups/channels (t.me/c/...), never an invite link."""
-    url = _group_open_url(chat_id, username)
+def _group_added_markup(username=None, chat_id=None, invite_link=None):
+    """'Group kholo' button (v2.6.48; invite link v2.6.50): public
+    username, else cached/created invite link for private chats
+    where the bot is admin with invite permission, else t.me/c/...
+    for private supergroups/channels."""
+    url = _group_open_url(chat_id, username, invite_link)
     if not url:
         return None
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("➡️ Group kholo", url=url)]])
+
+
+async def _owner_group_markup(chat, member):
+    """Group kholo markup for owner DMs (v2.6.50): creates/caches an
+    invite link first when the chat is private and the bot is admin
+    with invite permission, so the owner can open/join even when he
+    is not a member. Degrades to t.me/c on any failure."""
+    username = getattr(chat, "username", None)
+    invite_link = None
+    if not username:
+        status = _classify_member_status(getattr(member, "status", None))
+        if status == "admin" and _member_can_invite(member, status):
+            invite_link = await _ensure_group_invite_link(str(chat.id))
+    return _group_added_markup(username, chat.id, invite_link)
 
 
 @app.on_chat_member_updated(group=1)
@@ -15541,7 +15803,7 @@ async def bot_added_owner_dm(client: Client, update):
                 OWNER_ID,
                 f"👑 **Chulbuli ko admin bana diya gaya!**\n👥 Group: {title}\n"
                 f"🆔 Chat ID: `{chat.id}`",
-                reply_markup=_group_added_markup(getattr(chat, "username", None), chat.id))
+                reply_markup=await _owner_group_markup(chat, new_member))
             return
         count = getattr(chat, "members_count", None)
         if count is None:
@@ -15559,7 +15821,7 @@ async def bot_added_owner_dm(client: Client, update):
             OWNER_ID,
             _group_added_text(title, chat.id, _chat_type_label(chat),
                               count, added_by, status),
-            reply_markup=_group_added_markup(getattr(chat, "username", None), chat.id))
+            reply_markup=await _owner_group_markup(chat, new_member))
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] bot-added owner DM failed: {exc!r}")
 
