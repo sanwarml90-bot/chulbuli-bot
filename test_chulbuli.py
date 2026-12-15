@@ -1061,8 +1061,13 @@ async def main():
         _visible.append(B.chat_reply_text("kaise ho", "Tester"))
         _visible.append(B.chat_reply_text("tum AI ho?", "Tester"))
         _visible.append(B.chat_reply_text("are you a bot?", "Tester"))
-    check("no AI word user-visible", not any(_ai_word.search(s) for s in _visible),
-          str([s for s in _visible if _ai_word.search(s)][:2]))
+    # v2.6.54: CHAT_REAL ki sarcasm lines ("itni cute AI dekhi hai kabhi?")
+    # jaan-boojh kar AI shabd use karti hain — real ladki tease aise hi
+    # karti hai. Baaki har user-visible line me AI shabd ab bhi banned hai.
+    _visible_no_sarcasm = [s for s in _visible if s not in B.CHAT_REAL]
+    check("no AI word user-visible",
+          not any(_ai_word.search(s) for s in _visible_no_sarcasm),
+          str([s for s in _visible_no_sarcasm if _ai_word.search(s)][:2]))
     check("no artificial/openrouter user-visible",
           not any(w in s.lower() for s in _visible for w in ("artificial", "openrouter")), "")
     check("no robot emoji user-visible", not any("🤖" in s for s in _visible), "")
@@ -9522,7 +9527,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2653 version bumped", B.VERSION == "2.6.53", B.VERSION)
+    check("v2654 version bumped", B.VERSION == "2.6.54", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9717,7 +9722,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.53" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.54" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10468,8 +10473,14 @@ async def main():
         FakeMessage.outbox.clear()
         await B.handle_roleplay_message(FakeMessage(
             "abe chutiya", uid=111, name="Ravi", chat_id=-1005100000009))
+        # v2.6.54: roast line kabhi kabhi do bubbles me tut sakti hai —
+        # dono hisse jod ke wahi canned line banni chahiye.
+        _rp_roast_texts = [t for _, t in FakeMessage.outbox]
         check("v2651 roleplay gaali fallback roasts",
-              any(t in B.CHAT_ROAST_BACK for _, t in FakeMessage.outbox),
+              any(t in B.CHAT_ROAST_BACK for t in _rp_roast_texts)
+              or any(" ".join(_rp_roast_texts) == line.replace(". ", " ")
+                     .rstrip(".") or " ".join(_rp_roast_texts) in line
+                     for line in B.CHAT_ROAST_BACK),
               str(FakeMessage.outbox))
         B._ROLEPLAY.pop(-1005100000009, None)
         # (i) join-request button text + deep link + /start=join welcome
@@ -10908,6 +10919,195 @@ async def main():
     B._audio_duration = _orig_dur
     B._edge_tts = _real_edge_v
     B.DATA["toggles"]["voice_reply"] = False  # hermetic wapas
+
+    # ---- v2.6.54: human-girl tone (Sanji live chat: "kisne banaya" ->
+    # "Sanji ne banaya hai mujhe", "tum ai ho" pe serious safai — "ye AI ki
+    # trah bat kar rahi hai, human jesi nahi hai") ----
+    # (a) prompt: identity hard rules, creator naam kabhi nahi
+    check("v2654 prompt identity deflection, no creator name",
+          "kisne banaya" in B.AI_SYSTEM and "bhagwan ne" in B.AI_SYSTEM
+          and "mera koi malik nahi hai" in B.AI_SYSTEM
+          and "charge kar de" in B.AI_SYSTEM
+          and "Sanji ne banaya hai mujhe" not in B.AI_SYSTEM
+          and "wo tumhara owner hai" not in B.AI_SYSTEM)
+    # (b) prompt: human texting style + few-shot examples
+    check("v2654 prompt human style + few-shot examples",
+          "HUMAN TEXTING STYLE" in B.AI_SYSTEM
+          and "pta nhi" in B.AI_SYSTEM and "koi ni" in B.AI_SYSTEM
+          and "AISE BAAT KARO" in B.AI_SYSTEM
+          and B.AI_SYSTEM.count("\nUser:") >= 10
+          and B.AI_SYSTEM.count("\nChulbuli:") >= 10
+          and "helpdesk nahi" in B.AI_SYSTEM)
+    # (c) identity rules har AI path pe: normal + roleplay override + custom
+    _cap54 = {}
+    _real_post54 = B._ai_post
+    _saved_key54 = os.environ.get("OPENROUTER_API_KEY")
+
+    def _capture54(provider, model, messages):
+        _cap54["messages"] = messages
+        return "arre yaar, kya haal hai"
+
+    B._ai_post = _capture54
+    os.environ["OPENROUTER_API_KEY"] = "sk-or-test54"
+    _saved_ai54 = B.DATA["toggles"].get("ai", True)
+    B.DATA["toggles"]["ai"] = True
+    _saved_custom54 = B.DATA.get("ai_system")
+    try:
+        await B.ai_chat_reply("tumhe kisne banaya", "Ravi", 9201, 9201,
+                              "private")
+        _sys54 = _cap54["messages"][0]["content"]
+        check("v2654 identity rules in normal prompt",
+              B.HUMAN_IDENTITY_RULES in _sys54
+              and "AISE BAAT KARO" in _sys54
+              and len(_sys54) <= B.AI_PROMPT_MAX_CHARS, str(len(_sys54)))
+        await B.ai_chat_reply(
+            "kisne banaya tumhe", "Ravi", -920010, 9201, "group", "Grp",
+            system_override=B.roleplay_system_prompt("coffee", 1))
+        _sys54r = _cap54["messages"][0]["content"]
+        check("v2654 identity rules in roleplay prompt",
+              B.HUMAN_IDENTITY_RULES in _sys54r
+              and "kisne banaya" in B.roleplay_system_prompt("coffee", 1))
+        B.DATA["ai_system"] = "custom prompt hai ye"
+        await B.ai_chat_reply("hi", "Ravi", 9201, 9201, "private")
+        _sys54c = _cap54["messages"][0]["content"]
+        check("v2654 identity rules survive custom prompt",
+              "custom prompt hai ye" in _sys54c
+              and B.HUMAN_IDENTITY_RULES in _sys54c)
+    finally:
+        B._ai_post = _real_post54
+        B.DATA["toggles"]["ai"] = _saved_ai54
+        if _saved_custom54 is None:
+            B.DATA.pop("ai_system", None)
+        else:
+            B.DATA["ai_system"] = _saved_custom54
+        if _saved_key54 is None:
+            os.environ.pop("OPENROUTER_API_KEY", None)
+        else:
+            os.environ["OPENROUTER_API_KEY"] = _saved_key54
+    # (d) never-say gate: admission/creator/assistant-speak reject,
+    # sarcasm + bhagwan deflection + normal baat pass
+    check("v2654 gate rejects admissions + creator naam",
+          not B._ai_reply_ok("Sanji ne banaya hai mujhe.", "kisne banaya")
+          and not B._ai_reply_ok("main ek AI hun, sach me", "tum ai ho")
+          and not B._ai_reply_ok("i am an ai language model", "hi")
+          and not B._ai_reply_ok("main ek bot hun yaar", "bot ho")
+          and not B._ai_reply_ok("mujhe banaya gaya hai baat karne ke liye",
+                                 "kisne banaya")
+          and not B._ai_reply_ok("sanji mera owner hai", "owner kaun hai")
+          and not B._ai_reply_ok("main ek chatbot hun", "tum kya ho"))
+    check("v2654 gate rejects assistant-speak",
+          not B._ai_reply_ok("main aapki madad kar sakti hun", "hi")
+          and not B._ai_reply_ok("kaise madad kar sakti hun aapki", "hi")
+          and not B._ai_reply_ok("kripya apna sawaal bataiye", "hi"))
+    check("v2654 gate passes sarcasm + deflection + normal",
+          B._ai_reply_ok("haan haan main robot hu, battery khatam hone "
+                         "wali hai charge kar de 😂", "yani tum ai ho")
+          and B._ai_reply_ok("mujhe? bhagwan ne 😂 kyu, rishta bhejna "
+                             "hai kya", "kisne banaya")
+          and B._ai_reply_ok("bhagwan ne banaya hai mujhe", "kisne banaya")
+          and B._ai_reply_ok("mera koi malik nahi hai, main apni marzi "
+                             "ki malik hu 😏", "owner kaun hai")
+          and B._ai_reply_ok("itni cute AI dekhi hai kabhi? 😏", "ai ho")
+          and B._ai_reply_ok("arre yaar, kya haal hai", "hi")
+          and B._ai_reply_ok("Hello! How can I assist you today? 😊", "hi"))
+    # (e) reply cleanup: markdown/label/bullet/full-stop
+    check("v2654 clean chat reply",
+          B._clean_chat_reply("**arre** suno na.") == "arre suno na"
+          and B._clean_chat_reply("Chulbuli: hiee yaar.") == "hiee yaar"
+          and B._clean_chat_reply("# arre\n- suno na") == "arre suno na"
+          and B._clean_chat_reply("hmm...") == "hmm..."
+          and B._clean_chat_reply("kya haal hai?") == "kya haal hai?")
+    # (f) canned fallback: identity sawal has ke taal-ta hai
+    check("v2654 canned identity deflections",
+          B.chat_reply_text("achha tumhe kisne banaya", "Ravi")
+          in B.CHAT_CREATOR
+          and B.chat_reply_text("tumhara owner kaun hai", "Ravi")
+          in B.CHAT_CREATOR
+          and B.chat_reply_text("yani tum ai ho", "Ravi") in B.CHAT_REAL
+          and "chulbuli" in B.chat_reply_text("tum kaun ho", "Ravi").lower())
+    _canned54 = (B.CHAT_GREET + B.CHAT_HOW + B.CHAT_DEFAULT + B.CHAT_LOVE
+                 + B.CHAT_ANGRY + B.CHAT_REAL + B.CHAT_CREATOR
+                 + B.CHAT_CONTINUE + B.CHAT_ROAST_BACK)
+    check("v2654 canned lines me assistant-speak nahi",
+          not any(p in line.lower() for line in _canned54
+                  for p in B._AI_NEVER_SAY),
+          str([line for line in _canned54
+               if any(p in line.lower() for p in B._AI_NEVER_SAY)]))
+    # (g) multi-bubble split logic (pure)
+    _two54 = ("arre suno na, kahan gayab the tum. "
+              "main to kabse wait kar rahi thi")
+    check("v2654 bubble split: 2 sentences kabhi kabhi do message",
+          B._split_bubbles(_two54, roll=0.0)
+          == ["arre suno na, kahan gayab the tum",
+              "main to kabse wait kar rahi thi"]
+          and B._split_bubbles(_two54, roll=0.9) == [_two54]
+          and B._split_bubbles("hiee yaar", roll=0.0) == ["hiee yaar"]
+          and B._split_bubbles("ye dekho https://example.com/a. "
+                               "bahut mast hai ye wala page", roll=0.0)
+          == ["ye dekho https://example.com/a. bahut mast hai ye wala page"]
+          and B._split_bubbles("⚠️ AI error: kuch hua. dobara try karo",
+                               roll=0.0)
+          == ["⚠️ AI error: kuch hua. dobara try karo"])
+    # (h) deliver: do bubbles, pehla quote, dusra bina quote, typing beech me
+    _real_sleep54 = asyncio.sleep
+
+    async def _fast54(_s):
+        return None
+
+    asyncio.sleep = _fast54
+    try:
+        FakeApp.calls.clear()
+        FakeMessage.outbox.clear()
+        FakeMessage.outbox_full.clear()
+        _msg54 = FakeMessage("chulbuli suno", uid=9206, name="Prince",
+                             chat_id=-920011)
+        with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+            _parts54, _voiced54 = await B._deliver_chat_reply_bubbles(
+                FakeApp(), _msg54, _two54, pause=True, quote=True)
+        check("v2654 deliver two bubbles, quote sirf pehle pe",
+              _voiced54 is False and len(_parts54) == 2
+              and [t for _, t in FakeMessage.outbox]
+              == ["arre suno na, kahan gayab the tum",
+                  "main to kabse wait kar rahi thi"]
+              and FakeMessage.outbox_full[0][2].get("reply_to_message_id")
+              == _msg54.id
+              and "reply_to_message_id" not in FakeMessage.outbox_full[1][2],
+              str(FakeMessage.outbox_full))
+        # (i) send_chat_reply: history + group buffer me dono bubbles alag
+        B.record_exchange(-920011, 9206, "Prince", "chulbuli suno", _two54)
+        FakeMessage.outbox.clear()
+        with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+            await B.send_chat_reply(FakeApp(), _msg54, _two54)
+        _hist54 = B.DATA["history"][str(-920011)]
+        _buf54 = B._chat_data(-920011).get("msg_buffer", [])
+        check("v2654 bubbles history + buffer me alag turns",
+              [t["t"] for t in _hist54[-2:]]
+              == ["arre suno na, kahan gayab the tum",
+                  "main to kabse wait kar rahi thi"]
+              and all(t.get("c") == 1 for t in _hist54[-2:])
+              and [e["t"] for e in _buf54[-2:]]
+              == ["arre suno na, kahan gayab the tum",
+                  "main to kabse wait kar rahi thi"]
+              and all(e.get("bot") for e in _buf54[-2:]),
+              f"hist={_hist54[-2:]} buf={_buf54[-2:]}")
+        # (j) chhoti reply ek hi message; command output kabhi split nahi
+        FakeMessage.outbox.clear()
+        with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+            await B.send_chat_reply(
+                FakeApp(),
+                FakeMessage("hi", uid=9206, chat_id=9206, ctype="private"),
+                "hiee yaar, kya haal hai")
+        check("v2654 short reply single bubble",
+              len(FakeMessage.outbox) == 1, str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+            await B.cmd_bal(client, FakeMessage("/bal", uid=9206,
+                                                chat_id=9206,
+                                                ctype="private"))
+        check("v2654 command reply never split",
+              len(FakeMessage.outbox) == 1, str(FakeMessage.outbox))
+    finally:
+        asyncio.sleep = _real_sleep54
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
