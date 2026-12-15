@@ -226,7 +226,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.61"
+VERSION = "2.6.62"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -353,7 +353,9 @@ def _blank_data() -> dict:
             "ai_provider": "gemini", "ai_keys": {},
             "force_join": {"channel": 0, "username": "", "title": "", "invite": ""},
             "default_mode": "flirty", "voice_default_off_v2653": True,
-            "gemini_first_v2658": True}
+            "gemini_first_v2658": True,
+            # v2.6.62: bet luck (Owner Panel) + deleted-groups tombstone.
+            "bet_luck": 0, "deleted_group_ids": []}
 
 
 def load_data() -> dict:
@@ -403,6 +405,11 @@ def load_data() -> dict:
         data.setdefault("chess_matches", {})
         data.setdefault("force_join", {"channel": 0, "username": "", "title": "", "invite": ""})
         data.setdefault("default_mode", "flirty")
+        # v2.6.62: bet luck + deleted-group tombstones (purane data me
+        # nahi honge — default 0 / khaali list).
+        data.setdefault("bet_luck", 0)
+        if not isinstance(data.get("deleted_group_ids"), list):
+            data["deleted_group_ids"] = []
         return data
     except FileNotFoundError:
         return _blank_data()
@@ -1364,6 +1371,76 @@ def is_banned(uid: int) -> bool:
     return uid in DATA.get("banned_users", []) or bool(DATA["users"].get(str(uid), {}).get("banned"))
 
 
+# ---------------------------------------------------------------------------
+# v2.6.62 — Bet luck (Owner Panel) + deleted-group tombstones.
+# Sanji: "Owner panel me luck set kar sake bet ka" + "jo groups delete
+# ho gye ho wo har update ke bad wapas aa jate hai".
+# Luck = jeetne ke chance me percent-points ka adjustment (-50..+50,
+# default 0 = normal odds). Sirf house chance-bets pe lagta hai
+# (/bbet, /slot, /roulette) — duel PvP hai, kabhi rig nahi hota.
+# Tombstone: owner ne jo group list se delete kiya (ya bot hataya),
+# wo DATA["deleted_group_ids"] me save rehta hai — passive group
+# message se record dobara nahi banta aur Groups list me wapas nahi
+# aata. Bot ko usi group me dobara add/promote kiya jaye to tombstone
+# hat jata hai (genuine re-add).
+# ---------------------------------------------------------------------------
+BET_LUCK_MIN = -50
+BET_LUCK_MAX = 50
+
+
+def bet_luck() -> int:
+    """Current bet luck (-50..+50, default 0 = normal odds)."""
+    try:
+        luck = int(DATA.get("bet_luck", 0) or 0)
+    except (TypeError, ValueError):
+        luck = 0
+    return max(BET_LUCK_MIN, min(BET_LUCK_MAX, luck))
+
+
+def set_bet_luck(value: int) -> int:
+    """Luck set karo (clamp -50..+50), save karo, nayi value do."""
+    DATA["bet_luck"] = max(BET_LUCK_MIN, min(BET_LUCK_MAX, int(value)))
+    save_data()
+    return DATA["bet_luck"]
+
+
+def _luck_chance(base: float, luck: int | None = None) -> float:
+    """Effective win probability: base + luck percent-points,
+    clamped 0.01..0.99. Luck +10 = jeetne ke chance 10% zyada."""
+    if luck is None:
+        luck = bet_luck()
+    return max(0.01, min(0.99, base + luck / 100.0))
+
+
+def _deleted_group_ids() -> list:
+    ids = DATA.get("deleted_group_ids")
+    if not isinstance(ids, list):
+        ids = []
+        DATA["deleted_group_ids"] = ids
+    return ids
+
+
+def _is_group_deleted(chat_id) -> bool:
+    return str(chat_id) in _deleted_group_ids()
+
+
+def _tombstone_group(chat_id) -> None:
+    """Group ko deleted mark karo (record bhi hatao) — caller save kare."""
+    cid = str(chat_id)
+    if cid not in _deleted_group_ids():
+        _deleted_group_ids().append(cid)
+    DATA["chats"].pop(cid, None)
+
+
+def _untombstone_group(chat_id) -> bool:
+    """Genuine re-add pe tombstone hatao. True agar hata."""
+    cid = str(chat_id)
+    if cid in _deleted_group_ids():
+        _deleted_group_ids().remove(cid)
+        return True
+    return False
+
+
 def track_user(message: Message) -> dict | None:
     """Register any user/group that talks to the bot (for broadcast + stats)."""
     user = message.from_user
@@ -1383,7 +1460,12 @@ def track_user(message: Message) -> dict | None:
         rec["hour_hist"] = _uhist
         _streak_touch(rec)
         save_data()
-    if message.chat and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if (message.chat and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+            and not _is_group_deleted(message.chat.id)):
+        # v2.6.62: owner-deleted group ka record passive message se
+        # dobara NAHI banta (yahi "update ke baad wapas aa jate hai"
+        # wala bug tha — delete ke baad pehli group message hi
+        # setdefault se record wapas bana deti thi).
         chat = DATA["chats"].setdefault(str(message.chat.id), {
             "title": message.chat.title or "group", "msgs": {}, "warns": {},
             "links_off": False, "chat_on": True, "last_seen": 0})
@@ -3683,7 +3765,7 @@ def _bbet_play(user: dict, amount: int) -> str:
     if user["coins"] < amount:
         return "Itne coins nahi hain 😅"
     user["bets_today"] += 1
-    if random.random() < 0.5:
+    if random.random() < _luck_chance(0.5):  # v2.6.62: bet luck
         add_coins(user, amount)
         add_xp(user, 5 * power_mult(user))
         save_data()
@@ -11543,6 +11625,26 @@ def roulette_spin() -> int:
     return random.randint(0, 36)
 
 
+def _roulette_winning_numbers(bet_type) -> list:
+    """Numbers jinpe ye bet jeetegi (v2.6.62 luck ke liye)."""
+    if isinstance(bet_type, int):
+        return [bet_type]
+    if bet_type == "green":
+        return [0]
+    return [n for n in range(37) if roulette_color(n) == bet_type]
+
+
+def roulette_spin_for(bet_type, luck: int | None = None) -> int:
+    """Roulette number bet luck ke saath (v2.6.62): jeetne ka chance
+    base (winning/37) + luck percent-points; jeet wali side aaye to
+    winning numbers me se, warna losing numbers me se random."""
+    winning = _roulette_winning_numbers(bet_type)
+    if random.random() < _luck_chance(len(winning) / 37.0, luck):
+        return random.choice(winning)
+    losing = [n for n in range(37) if n not in winning]
+    return random.choice(losing)
+
+
 @app.on_message(filters.command(["roulette"]))
 @guarded
 async def cmd_roulette(client: Client, message: Message):
@@ -11574,7 +11676,7 @@ async def cmd_roulette(client: Client, message: Message):
         await safe_reply(message, "Choice red, black, green ya 0-36 number hona chahiye 🙂")
         return
     add_coins(user, -amount)
-    num = roulette_spin()
+    num = roulette_spin_for(bet_type)  # v2.6.62: bet luck
     color = roulette_color(num)
     win = 0
     if isinstance(bet_type, int):
@@ -11619,8 +11721,35 @@ def _validate_bet(amount: int | None, user: dict) -> str | None:
     return None
 
 
-def slot_spin() -> tuple[str, str, str]:
-    return tuple(random.choice(SLOT_SYMBOLS) for _ in range(3))
+# v2.6.62: slot base odds — 216 combos me 6 three-of-a-kind (10x/20x),
+# 90 exactly-two-same (bet wapas), 120 haar. Payout>0 ka base chance
+# 96/216; luck usi me percent-points jodta/ghatata hai.
+_SLOT_P_THREE = 6 / 216
+_SLOT_P_WIN = 96 / 216
+
+
+def _slot_win_chance(luck: int | None = None) -> float:
+    """Slot me kuch milne (2 same ya 3 same) ka effective chance."""
+    return _luck_chance(_SLOT_P_WIN, luck)
+
+
+def slot_spin(luck: int | None = None) -> tuple[str, str, str]:
+    """Slot reels bet luck ke saath (v2.6.62). Pehle outcome category
+    luck-adjusted chance se, phir us category ke reels random.
+    Luck 0 = bilkul normal odds (3 same 6/216, 2 same 90/216)."""
+    p_win = _slot_win_chance(luck)
+    # Jeet ke andar jackpot (3 same) ka hissa base jaisa hi rehta hai.
+    p_three = p_win * (_SLOT_P_THREE / _SLOT_P_WIN)
+    roll = random.random()
+    if roll < p_three:
+        sym = random.choice(SLOT_SYMBOLS)
+        return (sym, sym, sym)
+    if roll < p_win:
+        sym, other = random.sample(SLOT_SYMBOLS, 2)
+        reels = [sym, sym, other]
+        random.shuffle(reels)
+        return tuple(reels)
+    return tuple(random.sample(SLOT_SYMBOLS, 3))
 
 
 def slot_payout(reels: tuple[str, str, str], bet: int) -> int:
@@ -14208,6 +14337,11 @@ def _import_apply(obj: dict) -> dict:
     fresh.setdefault("scheduled_broadcasts", [])
     fresh.setdefault("chess_matches", {})
     fresh.setdefault("force_join", {"channel": 0, "username": "", "title": "", "invite": ""})
+    # v2.6.62: purane backup me ye nahi honge — default; naye backup
+    # se aaye to fresh.update(obj) se pehle hi aa chuke hain.
+    fresh.setdefault("bet_luck", 0)
+    if not isinstance(fresh.get("deleted_group_ids"), list):
+        fresh["deleted_group_ids"] = []
     DATA.clear()
     DATA.update(fresh)
     save_data()
@@ -15381,6 +15515,35 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("🧹 Dead users saaf karo", callback_data="own:cleanup")],
         [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck"),
          InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
+        [InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
+    ])
+
+
+def _bet_luck_text() -> str:
+    """Owner Panel 🎲 Bet Luck screen (v2.6.62) — simple Hinglish."""
+    luck = bet_luck()
+    sign = f"+{luck}" if luck > 0 else str(luck)
+    return (
+        "🎲 **Bet Luck**\n\n"
+        f"Abhi luck: **{sign}**\n\n"
+        "Luck matlab bet me jeetne ke chance kitne badle hain:\n"
+        "• Luck **+10** = jeetne ke chance **10% zyada** 🍀\n"
+        "• Luck **0** = normal, jaise hamesha tha\n"
+        "• Luck **-10** = jeetne ke chance **10% kam**\n\n"
+        "Ye sirf /bbet, /slot aur /roulette pe lagta hai. "
+        "Duel (player vs player) hamesha fair rahega ⚔️\n"
+        "Luck -50 se +50 ke beech set kar sakte ho 👇"
+    )
+
+
+def _bet_luck_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("-10", callback_data="own:luck:-10"),
+         InlineKeyboardButton("-5", callback_data="own:luck:-5"),
+         InlineKeyboardButton("+5", callback_data="own:luck:5"),
+         InlineKeyboardButton("+10", callback_data="own:luck:10")],
+        [InlineKeyboardButton("🔄 Reset (0 = normal)", callback_data="own:luck:reset")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
     ])
 
 
@@ -15526,7 +15689,10 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
         # v2.6.46: groups NEVER return "dead" from a send (no send error
         # proves the bot left) — dead=() so ChatWriteForbidden /
         # ChatAdminRequired / PeerIdInvalid only skip, never delete.
-        kinds.append(("group", list(DATA["chats"].keys()), (), _BC_SKIP_GROUP))
+        kinds.append(("group",
+                      [c for c in DATA["chats"].keys()
+                       if not _is_group_deleted(c)],  # v2.6.62
+                      (), _BC_SKIP_GROUP))
     try:
         for kind_name, ids, dead, skip in kinds:
             for i in range(0, len(ids), _BC_BATCH):
@@ -15557,7 +15723,7 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
                             counts["g_ok"] += 1
                         elif result == "dead":
                             counts["g_removed"] += 1
-                            DATA["chats"].pop(str(raw_id), None)
+                            _tombstone_group(raw_id)  # v2.6.62
                         else:
                             counts["g_fail"] += 1
                     sent += 1
@@ -15984,6 +16150,16 @@ async def _check_all_groups(force: bool = False) -> list:
             return _GROUPS_CACHE["rows"]
         me_id = await _bot_me_id()
         sem = asyncio.Semaphore(5)
+        # v2.6.62: tombstoned (owner-deleted) groups list me kabhi
+        # wapas nahi — kisi mod command se record ban bhi gaya ho to
+        # yahan hata do.
+        _pruned = False
+        for _cid in list(DATA["chats"].keys()):
+            if _is_group_deleted(_cid):
+                DATA["chats"].pop(_cid, None)
+                _pruned = True
+        if _pruned:
+            save_data()
         rows = await asyncio.gather(*(
             _check_one_group(cid_str, rec, me_id, sem)
             for cid_str, rec in list(DATA["chats"].items())))
@@ -16379,8 +16555,9 @@ async def _cleanup_dead_ids(scan: dict | None = None) -> dict:
             u_removed += 1
     g_removed = 0
     for raw_id in g_remove:
-        if DATA["chats"].pop(str(raw_id), None) is not None:
+        if DATA["chats"].get(str(raw_id)) is not None:
             g_removed += 1
+        _tombstone_group(raw_id)  # v2.6.62: cleanup ke baad wapas na aaye
     if u_removed or g_removed:
         save_data()
     return {"u_checked": scan.get("u_checked", 0), "u_removed": u_removed,
@@ -16737,7 +16914,7 @@ async def owner_callbacks(client: Client, query):
                                 "⬅️ Groups list",
                                 callback_data=f"own:groups:{page}")]]))
                 else:
-                    DATA["chats"].pop(cid_str, None)
+                    _tombstone_group(cid_str)  # v2.6.62: wapas na aaye
                     save_data()
                     if cid_str in _LAST_DEAD_GROUPS:
                         _LAST_DEAD_GROUPS.remove(cid_str)
@@ -16749,7 +16926,8 @@ async def owner_callbacks(client: Client, query):
                                f"group chhod diya ✅",
                         reply_markup=markup)
             else:  # delete record only
-                removed = DATA["chats"].pop(cid_str, None)
+                removed = DATA["chats"].get(cid_str)
+                _tombstone_group(cid_str)  # v2.6.62: wapas na aaye
                 if removed is None:
                     await query.answer("Ye group pehle hi hata diya gaya hai 🙂",
                                        show_alert=True)
@@ -16769,8 +16947,10 @@ async def owner_callbacks(client: Client, query):
             # v2.6.48: owner manually deletes one dead group record
             # (12-hour report buttons; Groups list uses gdelq confirm).
             cid_str = action.split(":", 1)[1]
-            rec = DATA["chats"].pop(cid_str, None)
+            rec = DATA["chats"].get(cid_str)
+            _tombstone_group(cid_str)  # v2.6.62: wapas na aaye
             if rec is None:
+                save_data()
                 await query.answer("Ye group pehle hi hata diya gaya hai 🙂",
                                    show_alert=True)
             else:
@@ -16792,7 +16972,8 @@ async def owner_callbacks(client: Client, query):
             # v2.6.48: owner deletes every dead group from the last check.
             removed = []
             for cid_str in list(_LAST_DEAD_GROUPS):
-                rec = DATA["chats"].pop(cid_str, None)
+                rec = DATA["chats"].get(cid_str)
+                _tombstone_group(cid_str)  # v2.6.62: wapas na aaye
                 if rec is not None:
                     removed.append(rec.get("title") or cid_str)
             _LAST_DEAD_GROUPS[:] = []
@@ -17093,6 +17274,25 @@ async def owner_callbacks(client: Client, query):
                 text,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
+        elif action == "betluck":
+            # v2.6.62: bet luck setting screen (owner-only, upar gate).
+            await query.message.edit_text(_bet_luck_text(),
+                                          reply_markup=_bet_luck_keyboard())
+        elif action.startswith("luck:"):
+            # v2.6.62: -10/-5/+5/+10 adjust ya reset; clamp -50..+50.
+            arg = action.split(":", 1)[1]
+            if arg == "reset":
+                new_luck = set_bet_luck(0)
+            else:
+                try:
+                    new_luck = set_bet_luck(bet_luck() + int(arg))
+                except ValueError:
+                    new_luck = bet_luck()
+            sign = f"+{new_luck}" if new_luck > 0 else str(new_luck)
+            await query.answer(f"🎲 Bet luck {sign} kar diya ✅",
+                               show_alert=True)
+            await query.message.edit_text(_bet_luck_text(),
+                                          reply_markup=_bet_luck_keyboard())
         elif action == "logs":
             # v2.6.57: in-bot logs + AI status (owner-only, upar gate hai).
             await query.message.edit_text(_logs_text(),
@@ -17640,6 +17840,10 @@ async def bot_added_owner_dm(client: Client, update):
         if event is None:
             return
         title = (getattr(chat, "title", "") or "").strip() or "group"
+        # v2.6.62: bot ko group me dobara add/promote kiya gaya —
+        # genuine re-add hai, purana delete-tombstone hata do taaki
+        # group list me phir dikhe.
+        _untombstone_group(chat.id)
         # Remember the group right away so the panel list knows it even
         # before anyone messages there; drop the stale groups cache.
         rec = DATA["chats"].setdefault(str(chat.id), {

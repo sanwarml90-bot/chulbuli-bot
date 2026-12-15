@@ -8108,7 +8108,11 @@ async def main():
     # ---- v2.6.48 groups list: ALL groups + status, public clickable,
     # private marked (invite links NEVER exported), pagination, cache ----
     _g_chats = B.DATA["chats"]
+    _g_del = list(B.DATA.get("deleted_group_ids", []))
     try:
+        # v2.6.62: pehle ke cleanup tests -1002 ko tombstone kar chuke
+        # hain — is section ke liye fresh deleted list.
+        B.DATA["deleted_group_ids"] = []
         B.DATA["chats"] = {"-1001": {"title": "Alpha"}, "-1002": {"title": "Beta"}}
         B._GROUPS_CACHE["rows"] = None
         FakeApp.member_count = 42
@@ -8189,6 +8193,7 @@ async def main():
         FakeApp.member_count = 42
         B._GROUPS_CACHE["rows"] = None
         B.DATA["chats"] = _g_chats
+        B.DATA["deleted_group_ids"] = _g_del
         B.save_data()
 
     # ---- v2.6.40 /import restore ----
@@ -9496,6 +9501,7 @@ async def main():
         # string-compare bug made every group look "member"), dead ones
         # in their own section, NOTHING auto-pruned.
         from pyrogram.enums import ChatMemberStatus as _CMS46
+        B.DATA["deleted_group_ids"] = []  # v2.6.62: cleanup tombstone reset
         B.DATA["chats"] = {"-1001": {"title": "AdminG"}, "-1002": {"title": "LeftG"},
                            "-1003": {"title": "MemberG"}, "-1004": {"title": "GoneG"}}
         B._GROUPS_CACHE["rows"] = None
@@ -9542,7 +9548,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2661 version bumped", B.VERSION == "2.6.61", B.VERSION)
+    check("v2662 version bumped", B.VERSION == "2.6.62", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9737,7 +9743,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.61" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.62" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -12177,6 +12183,183 @@ async def main():
             B.save_data()
     finally:
         B.DATA["toggles"] = _saved_tg60
+
+
+    # ---- v2.6.62: bet luck (Owner Panel) + deleted-group tombstones ----
+    _saved_luck62 = B.DATA.get("bet_luck", 0)
+    _saved_chats62 = json.loads(json.dumps(B.DATA.get("chats", {})))
+    _saved_del62 = list(B.DATA.get("deleted_group_ids", []))
+    try:
+        # luck basics: default/clamp/chance math
+        B.DATA["bet_luck"] = 0
+        check("v2662 luck default 0 normal odds",
+              B.bet_luck() == 0 and B._luck_chance(0.5) == 0.5
+              and abs(B._slot_win_chance(0) - 96 / 216) < 1e-9)
+        check("v2662 luck +10 = 10% zyada chance",
+              abs(B._luck_chance(0.5, 10) - 0.6) < 1e-9
+              and abs(B._slot_win_chance(10) - (96 / 216 + 0.10)) < 1e-9
+              and abs(B._luck_chance(0.5, -10) - 0.4) < 1e-9)
+        check("v2662 luck clamp -50..+50",
+              B.set_bet_luck(999) == 50 and B.set_bet_luck(-999) == -50
+              and B._luck_chance(0.99, 50) == 0.99
+              and B._luck_chance(0.01, -50) == 0.01)
+        B.set_bet_luck(0)
+        # panel screen + buttons
+        _luck_txt = B._bet_luck_text()
+        _luck_cbs = _cbs_of(B._bet_luck_keyboard())
+        check("v2662 luck panel screen hinglish + buttons",
+              "Bet Luck" in _luck_txt and "+10" in _luck_txt
+              and "10% zyada" in _luck_txt and "Duel" in _luck_txt
+              and {"own:luck:-10", "own:luck:-5", "own:luck:5",
+                   "own:luck:10", "own:luck:reset", "own:back"} <= set(_luck_cbs)
+              and "own:betluck" in _cbs_of(B.owner_keyboard()))
+        _own62_msg = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                                 chat_id=B.OWNER_ID, ctype="private")
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:luck:10", uid=999, name="Stranger", message=_own62_msg))
+        check("v2662 luck adjust owner-only", B.bet_luck() == 0)
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:betluck", uid=B.OWNER_ID, name="Sanji", message=_own62_msg))
+        check("v2662 luck screen renders via panel",
+              "Bet Luck" in FakeMessage.edits[-1][1])
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:luck:10", uid=B.OWNER_ID, name="Sanji", message=_own62_msg))
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:luck:10", uid=B.OWNER_ID, name="Sanji", message=_own62_msg))
+        check("v2662 luck adjust buttons + persisted",
+              B.bet_luck() == 20 and B.DATA["bet_luck"] == 20
+              and "+20" in FakeMessage.edits[-1][1])
+        for _ in range(10):
+            await B.owner_callbacks(client, FakeCallbackQuery(
+                "own:luck:10", uid=B.OWNER_ID, name="Sanji",
+                message=_own62_msg))
+        check("v2662 luck buttons clamp at +50", B.bet_luck() == 50)
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:luck:reset", uid=B.OWNER_ID, name="Sanji",
+            message=_own62_msg))
+        check("v2662 luck reset to 0", B.bet_luck() == 0)
+        # outcome shift: seeded statistical (bbet/slot/roulette)
+        import random as _rnd62
+        _rnd62.seed(62)
+        _wins_hi = sum(1 for _ in range(4000)
+                       if B.slot_payout(B.slot_spin(luck=50), 100) > 0)
+        _rnd62.seed(62)
+        _wins_lo = sum(1 for _ in range(4000)
+                       if B.slot_payout(B.slot_spin(luck=-50), 100) > 0)
+        _rnd62.seed(62)
+        _wins_mid = sum(1 for _ in range(4000)
+                        if B.slot_payout(B.slot_spin(luck=0), 100) > 0)
+        check("v2662 slot luck shifts win rate",
+              _wins_hi > _wins_mid > _wins_lo
+              and _wins_hi / 4000 > 0.85 and _wins_lo / 4000 < 0.05,
+              f"hi={_wins_hi} mid={_wins_mid} lo={_wins_lo}")
+        _rnd62.seed(7)
+        _r_hi = sum(1 for _ in range(4000)
+                    if B.roulette_color(B.roulette_spin_for("red", luck=50)) == "red")
+        _rnd62.seed(7)
+        _r_lo = sum(1 for _ in range(4000)
+                    if B.roulette_color(B.roulette_spin_for("red", luck=-50)) == "red")
+        check("v2662 roulette luck shifts win rate",
+              _r_hi / 4000 > 0.9 and _r_lo / 4000 < 0.1,
+              f"hi={_r_hi} lo={_r_lo}")
+        B.set_bet_luck(50)
+        _u62 = dict(B.DEFAULT_USER)
+        _u62["coins"] = 100000
+        _bb_wins = sum(1 for _ in range(200)
+                       if "JEET" in B._bbet_play(_u62, 100))
+        check("v2662 bbet luck +50 mostly wins", _bb_wins > 180, str(_bb_wins))
+        B.set_bet_luck(0)
+        # duel unaffected: source me luck ka koi istemal nahi
+        import inspect as _insp62
+        check("v2662 duel unaffected by luck",
+              "bet_luck" not in _insp62.getsource(B.cmd_duel)
+              and "_luck_chance" not in _insp62.getsource(B.cmd_duel))
+
+        # ---- deleted groups tombstone ----
+        B.DATA["chats"] = {"-1006200000001": {"title": "Del62"},
+                           "-1006200000002": {"title": "Keep62"}}
+        B.DATA["deleted_group_ids"] = []
+        FakeApp.member_status = {-1006200000001: _CMS50.MEMBER,
+                                 -1006200000002: _CMS50.MEMBER}
+        FakeApp.member_privileges = {}
+        FakeApp.left_chats = []
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gdelok:-1006200000001:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own62_msg))
+        check("v2662 delete tombstones group",
+              "-1006200000001" not in B.DATA["chats"]
+              and "-1006200000001" in B.DATA["deleted_group_ids"]
+              and "Del62 —" not in FakeMessage.edits[-1][1]
+              and "Keep62" in FakeMessage.edits[-1][1])
+        # passive group message record wapas nahi banata (asli bug)
+        B.track_user(FakeMessage("hello sab", uid=620001, name="Rahul",
+                                 chat_id=-1006200000001, ctype="group"))
+        check("v2662 passive group msg does not recreate deleted group",
+              "-1006200000001" not in B.DATA["chats"])
+        # mod-command se record ban bhi jaye to groups check hata dega
+        B.DATA["chats"]["-1006200000001"] = {"title": "Del62"}
+        _rows62 = await B._check_all_groups(force=True)
+        check("v2662 groups list excludes tombstoned",
+              all(r["cid"] != "-1006200000001" for r in _rows62)
+              and "-1006200000001" not in B.DATA["chats"])
+        # genuine re-add tombstone hatata hai
+        from types import SimpleNamespace as _NS62
+        FakeMessage.outbox_full.clear()
+        await B.bot_added_owner_dm(client, _NS62(
+            chat=_NS62(id=-1006200000001, title="Del62",
+                       type=_CT50.SUPERGROUP, username=None,
+                       members_count=10),
+            from_user=FakeUser(222, "Ravi"),
+            old_chat_member=FakeChatMember(
+                FakeUser(8405203833, "Chulbuli"), _CMS50.LEFT),
+            new_chat_member=FakeChatMember(
+                FakeUser(8405203833, "Chulbuli"), _CMS50.MEMBER)))
+        check("v2662 re-add clears tombstone",
+              "-1006200000001" not in B.DATA["deleted_group_ids"]
+              and "-1006200000001" in B.DATA["chats"])
+        # leave bhi tombstone karta hai
+        FakeApp.leave_fail = {}
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:gleaveok:-1006200000002:0", uid=B.OWNER_ID, name="Sanji",
+            message=_own62_msg))
+        check("v2662 leave tombstones group",
+              "-1006200000002" not in B.DATA["chats"]
+              and "-1006200000002" in B.DATA["deleted_group_ids"])
+        B.track_user(FakeMessage("hi", uid=620002, name="Aman",
+                                 chat_id=-1006200000002, ctype="group"))
+        check("v2662 left group passive msg se wapas nahi aata",
+              "-1006200000002" not in B.DATA["chats"])
+        # export/import: luck + tombstones saath jate hain
+        B.set_bet_luck(15)
+        _exp62 = B._do_export()
+        _obj62 = json.loads(open(_exp62["file"], encoding="utf-8").read()) \
+            if _exp62.get("file") else json.loads(json.dumps(B.DATA))
+        check("v2662 export keeps luck + tombstones",
+              _obj62.get("bet_luck") == 15
+              and "-1006200000002" in _obj62.get("deleted_group_ids", []))
+        _saved62 = json.loads(json.dumps(B.DATA))
+        try:
+            B._import_apply(_obj62)
+            check("v2662 import keeps luck + tombstones",
+                  B.bet_luck() == 15
+                  and "-1006200000002" in B.DATA["deleted_group_ids"])
+            _old62 = json.loads(json.dumps(_obj62))
+            _old62.pop("bet_luck", None)
+            _old62.pop("deleted_group_ids", None)
+            B._import_apply(_old62)
+            check("v2662 old backup import defaults luck/tombstone",
+                  B.bet_luck() == 0 and B.DATA["deleted_group_ids"] == [])
+        finally:
+            B.DATA.clear()
+            B.DATA.update(_saved62)
+            B.save_data()
+    finally:
+        B.DATA["bet_luck"] = _saved_luck62
+        B.DATA["chats"] = _saved_chats62
+        B.DATA["deleted_group_ids"] = _saved_del62
+        B._GROUPS_CACHE["rows"] = None
+        B.save_data()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
