@@ -226,7 +226,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.58"
+VERSION = "2.6.59"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -6849,14 +6849,16 @@ AI_PROVIDERS = {
         "key_env": "GEMINI_API_KEY",
         # v2.6.58 (Sanji: "model me kam credits khane wala ya free wala
         # use karna"): CHEAPEST-FIRST order — flash-lite sabse kam
-        # quota khata hai, wahi pehle; phir 2.5-flash fallback; baaki
-        # free flash/lite models uske baad (har model ka quota alag,
-        # ek khatam ho to dusra). Pro/expensive model chain me kabhi
-        # nahi. (2.5-flash Dec 2026 se 3.5-flash-lite pe route hota
-        # hai per purani verification — id chalegi, 404 aaye to
-        # cooldown+fallthrough hai hi.)
-        "models": ["gemini-2.5-flash-lite", "gemini-2.5-flash",
-                   "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+        # quota khata hai, wahi pehle; baaki free flash/lite models
+        # uske baad (har model ka quota alag, ek khatam ho to dusra).
+        # Pro/expensive model chain me kabhi nahi.
+        # v2.6.59 (live logs 2026-12-15 16:30 IST): gemini-2.5-flash-
+        # lite pehli hi call pe 404 — "This model is no longer
+        # available to new users". 2.5 family naye users ke liye band
+        # hai, isliye 2.5-flash-lite + 2.5-flash dono list se hataye;
+        # ab 3.5-flash-lite sabse pehle (sabse kam quota wala current
+        # model).
+        "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
                    "gemini-3.6-flash", "gemini-3-flash-preview",
                    "gemini-3.8-flash", "gemini-4-hydrogen"],
     },
@@ -7265,7 +7267,8 @@ def ai_system_prompt() -> str:
 
 def _ai_cooldown_model(model: str, secs: float) -> None:
     """Model ko kuch der chain se bahar rakho (v2.6.56): 429 pe 60s,
-    404 pe 15 min (model gaya), 5xx pe 2 min, 401/403 pe 5 min — taaki
+    404 pe 1 ghanta (v2.6.59 — model gaya to gaya, har message pe
+    retry nahi), 5xx pe 2 min, 401/403 pe 5 min — taaki
     har chat mare hue model pe call waste na kare, seedha agle pe jaye.
     _AI_LAST_429 dict hi cooldown store hai (naam purana, kaam naya)."""
     _AI_LAST_429[model] = time.time() + secs - _AI_COOLDOWN_SECS
@@ -7435,7 +7438,12 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
                 _ai_cooldown_model(model, 90)
                 _AI_LAST_POST_ERROR = "429 (free limit / TPM)"
             elif status == 404:
-                _ai_cooldown_model(model, 900)
+                # v2.6.59 (live: gemini-2.5-flash-lite "no longer
+                # available to new users"): model-unavailable 404 pe
+                # 1 ghante ka cooldown — mare model pe har message
+                # call waste nahi hogi. Chain loop isi request me
+                # turant agle model pe jata hai (fallthrough).
+                _ai_cooldown_model(model, 3600)
                 _AI_LAST_POST_ERROR = "404 (model nahi mila)"
             elif status == 401:
                 _ai_cooldown_model(model, 300)

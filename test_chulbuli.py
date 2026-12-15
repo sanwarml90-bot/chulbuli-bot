@@ -3532,12 +3532,12 @@ async def main():
     check("v265 groq all free models", B.AI_PROVIDERS["groq"]["models"]
           == ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
     _gem265 = B.AI_PROVIDERS["gemini"]["models"]
-    check("v265 gemini all free models", _gem265[0] == "gemini-2.5-flash-lite"
-          and _gem265[1] == "gemini-2.5-flash"
+    check("v265 gemini all free models", _gem265[0] == "gemini-3.5-flash-lite"
+          and _gem265[1] == "gemini-3.1-flash-lite"
           and "gemini-4-hydrogen" in _gem265
           and "gemini-3.6-flash" in _gem265 and "gemini-3-flash-preview" in _gem265
-          and "gemini-3.5-flash-lite" in _gem265 and "gemini-3.1-flash-lite" in _gem265
-          and len(_gem265) == 8)
+          and "gemini-3.8-flash" in _gem265
+          and len(_gem265) == 6)
     check("v265 gemini dead models removed", "gemini-2.0-flash" not in _gem265
           and "gemini-2.5-pro" not in _gem265
           and not any("pro" in m for m in _gem265))
@@ -3547,7 +3547,7 @@ async def main():
     FakeMessage.edits.clear()
     await B.owner_callbacks(client, FakeCallbackQuery("own:model", uid=B.OWNER_ID, name="Sanji", message=_own_msg))
     check("v265 gemini screen only gemini",
-          FakeMessage.edits and "gemini-2.5-flash-lite" in FakeMessage.edits[-1][1]
+          FakeMessage.edits and "gemini-3.5-flash-lite" in FakeMessage.edits[-1][1]
           and "gpt-oss" not in FakeMessage.edits[-1][1]
           and "gemma-4-31b" not in FakeMessage.edits[-1][1])
     B.DATA["ai_provider"] = _saved_prov
@@ -9542,7 +9542,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2658 version bumped", B.VERSION == "2.6.58", B.VERSION)
+    check("v2659 version bumped", B.VERSION == "2.6.59", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9737,7 +9737,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.58" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.59" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -11907,15 +11907,15 @@ async def main():
         check("v2658 normal chain gemini first",
               B.AI_PROVIDER_ORDER == ["gemini", "openrouter", "groq",
                                       "mistral"]
-              and _chain_n58[0] == ("gemini", "gemini-2.5-flash-lite")
-              and _chain_n58[1] == ("gemini", "gemini-2.5-flash")
+              and _chain_n58[0] == ("gemini", "gemini-3.5-flash-lite")
+              and _chain_n58[1] == ("gemini", "gemini-3.1-flash-lite")
               and [p for p, _m in _chain_n58].index("openrouter")
                   > [p for p, _m in _chain_n58].index("gemini"))
         check("v2658 roast chain permissive first, gemini last",
               _chain_r58[:3] == [("mistral", "mistral-small-latest"),
                                  ("groq", "qwen/qwen3.8-27b"),
                                  ("openrouter", "z-ai/glm-5.3:free")]
-              and all(p == "gemini" for p, _m in _chain_r58[-8:])
+              and all(p == "gemini" for p, _m in _chain_r58[-6:])
               and sorted(_chain_r58) == sorted(_chain_n58)
               and len(_chain_r58) == len(set(_chain_r58)),
               str(_chain_r58[:4] + _chain_r58[-2:]))
@@ -11955,6 +11955,91 @@ async def main():
                 os.environ.pop(_k58, None)
             else:
                 os.environ[_k58] = _v58
+        B._AI_LAST_429.clear()
+
+    # ---- v2.6.59: Gemini 2.5 family naye users ke liye band (live
+    # logs 2026-12-15 16:30 IST: gemini-2.5-flash-lite pehli call pe
+    # 404 "no longer available to new users"). 2.5 models list se
+    # hate, cheapest-first current list, 404 pe 1-ghanta cooldown +
+    # isi request me turant agla model (fallthrough). ----
+    _gem59 = B.AI_PROVIDERS["gemini"]["models"]
+    check("v2659 gemini models cheapest-first, no 2.5, no pro",
+          _gem59 == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+                     "gemini-3.6-flash", "gemini-3-flash-preview",
+                     "gemini-3.8-flash", "gemini-4-hydrogen"]
+          and not any(m.startswith("gemini-2.5") for m in _gem59)
+          and not any("pro" in m for m in _gem59), str(_gem59))
+    _saved_prov59 = B.DATA.get("ai_provider")
+    _saved_model59 = B.DATA.get("ai_model")
+    _saved_keys59 = dict(B.DATA.get("ai_keys") or {})
+    _saved_env59 = {k: os.environ.get(k) for k in
+                    ("OPENROUTER_API_KEY", "GROQ_API_KEY",
+                     "MISTRAL_API_KEY", "GEMINI_API_KEY")}
+    try:
+        B.DATA["ai_provider"] = "gemini"
+        B.DATA["ai_model"] = "auto"
+        B.DATA["ai_keys"] = {}
+        for _k59 in ("OPENROUTER_API_KEY", "GROQ_API_KEY",
+                     "MISTRAL_API_KEY"):
+            os.environ.pop(_k59, None)
+        os.environ["GEMINI_API_KEY"] = "AQ.testauthkey59"
+        B._AI_LAST_429.clear()
+        _attempts59 = []
+        import urllib.error as _ue59
+        def _gemini_404_then_ok59(req, timeout=None):
+            _attempts59.append(req.full_url)
+            if "gemini-3.5-flash-lite" in req.full_url:
+                raise _ue59.HTTPError(
+                    req.full_url, 404, "Not Found", {},
+                    io.BytesIO(json.dumps({"error": {
+                        "code": 404,
+                        "message": "This model is no longer available "
+                                   "to new users",
+                        "status": "NOT_FOUND"}}).encode()))
+            return _FakeResp({"candidates": [{"content": {"parts": [
+                {"text": "hieee hero, kya scene hai"}]}}]})
+        _real_urlopen59 = urllib.request.urlopen
+        urllib.request.urlopen = _gemini_404_then_ok59
+        try:
+            _r59 = await B.ai_chat_reply("aur batao kya chal raha hai",
+                                         "Tester", chat_id=-100359,
+                                         user_id=111)
+        finally:
+            urllib.request.urlopen = _real_urlopen59
+        check("v2659 404 fallthrough same request, next model replies",
+              _r59 is not None and "kya scene hai" in _r59
+              and len(_attempts59) == 2
+              and "gemini-3.5-flash-lite" in _attempts59[0]
+              and "gemini-3.1-flash-lite" in _attempts59[1],
+              str((_r59, _attempts59)))
+        check("v2659 404 cooldown 1 hour",
+              B._AI_LAST_429.get("gemini-3.5-flash-lite", 0)
+              > time.time() + 3000,
+              str(B._AI_LAST_429.get("gemini-3.5-flash-lite")))
+        # dusra message: mare model pe call hi nahi jayegi (cooldown
+        # skip), seedha agla model try hoga
+        _attempts59.clear()
+        urllib.request.urlopen = _gemini_404_then_ok59
+        try:
+            _r59b = await B.ai_chat_reply("aur batao kya chal raha hai",
+                                          "Tester", chat_id=-100359,
+                                          user_id=111)
+        finally:
+            urllib.request.urlopen = _real_urlopen59
+        check("v2659 cooled-down 404 model skipped next message",
+              _r59b is not None and "kya scene hai" in _r59b
+              and len(_attempts59) == 1
+              and "gemini-3.1-flash-lite" in _attempts59[0],
+              str((_r59b, _attempts59)))
+    finally:
+        B.DATA["ai_provider"] = _saved_prov59
+        B.DATA["ai_model"] = _saved_model59
+        B.DATA["ai_keys"] = _saved_keys59
+        for _k59, _v59 in _saved_env59.items():
+            if _v59 is None:
+                os.environ.pop(_k59, None)
+            else:
+                os.environ[_k59] = _v59
         B._AI_LAST_429.clear()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
