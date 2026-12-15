@@ -1088,11 +1088,11 @@ async def main():
     await B.cmd_yaad(client, FakeMessage("/yaad", uid=_mem_uid, name="Arjun", chat_id=_mem_uid, ctype="private"))
     check("yaad shows memory", any("Arjun" in t and "cricket pasand nahi" in t for _, t in FakeMessage.outbox),
           str(FakeMessage.outbox[-1:]))
-    # history caps at 20
+    # history caps at 80 turns / 40 exchanges (v2.6.51: zyada memory)
     B.DATA["history"].pop(str(-100777), None)
-    for _i in range(15):
+    for _i in range(45):
         B.record_exchange(-100777, _mem_uid, "Arjun", f"msg {_i}", f"reply {_i}")
-    check("history caps 20", len(B.DATA["history"][str(-100777)]) == 20,
+    check("history caps 80", len(B.DATA["history"][str(-100777)]) == 80,
           str(len(B.DATA["history"][str(-100777)])))
     # AI payload carries facts + recent history
     _captured = {}
@@ -1113,9 +1113,9 @@ async def main():
     _sys = _captured["messages"][0]["content"]
     check("ai payload has facts", "cricket pasand nahi" in _sys and "Naam: Arjun" in _sys, _sys[:300])
     _mid = _captured["messages"][1:-1]
-    check("ai payload has history", len(_mid) == 15
+    check("ai payload has history", len(_mid) == 20
           and all(m["role"] in ("user", "assistant") for m in _mid), str(len(_mid)))
-    check("ai payload memory first", _captured["messages"][0]["content"].startswith("TUMHE IS USER"),
+    check("ai payload smart ctx first", _captured["messages"][0]["content"].startswith("SMART CONTEXT"),
           _captured["messages"][0]["content"][:80])
     check("ai payload current msg", _captured["messages"][-1]["content"] == "aur batao",
           _captured["messages"][-1]["content"])
@@ -5348,7 +5348,7 @@ async def main():
     ]
     _rc2619 = B._recent_group_context(-100999)
     check("v2619 recent has humans", "Ravi" in _rc2619 and "Priya" in _rc2619, _rc2619)
-    check("v2619 recent skips bot", "main bhi" not in _rc2619)
+    check("v2651 recent includes bot", "Chulbuli: main bhi" in _rc2619)
     check("v2619 recent empty", B._recent_group_context(-100998) == "")
     # (e) ai_chat_reply carries context + recent into the AI payload
     _real_key2619 = B._ai_key_for
@@ -9136,7 +9136,8 @@ async def main():
         B._ROLEPLAY.pop(-100433, None)
     _rp_sys_sent2643 = _captured_rp2643["messages"][0]["content"]
     check("roleplay turn uses the roleplay prompt, not generic",
-          _rp_sys_sent2643 == B.roleplay_system_prompt("coffee", 1)
+          B.roleplay_system_prompt("coffee", 1) in _rp_sys_sent2643
+          and "GROUP ME HO" in _rp_sys_sent2643
           and _rp_sys_sent2643 != B.ai_system_prompt(), _rp_sys_sent2643[:200])
     check("roleplay AI reply is sent (not the canned line)",
           _rp_ai2643 is True
@@ -9169,7 +9170,7 @@ async def main():
     _jr_btns2644 = [(b.text, b.url) for row in B._join_request_dm_markup().inline_keyboard
                     for b in row]
     check("join-request DM has chat button with start=join deep link",
-          ("💬 Chulbuli se baat karo", "https://t.me/ChulbuliGameBot?start=join") in _jr_btns2644,
+          ("💬 mujh se bat kar lo", "https://t.me/ChulbuliGameBot?start=join") in _jr_btns2644,
           str(_jr_btns2644))
     check("join-request DM has roleplay button with start=roleplay deep link",
           ("💋 Roleplay karein", "https://t.me/ChulbuliGameBot?start=roleplay") in _jr_btns2644,
@@ -9250,13 +9251,13 @@ async def main():
     B.DATA["toggles"]["join_request_dm"] = True
 
     # ---- v2.6.45: join-request DM buttons are deep links (Sanji, 2026-12-08:
-    # "Chulbuli se baat karo" tap = auto /start; "Games khelo" ki jagah
+    # "mujh se bat kar lo" tap = auto /start; "Games khelo" ki jagah
     # "💋 Roleplay karein" — tap = auto roleplay start) ----
     # (a) the DM markup has exactly the two new buttons with deep-link URLs
     _jr_btns2645 = [(b.text, b.url) for row in B._join_request_dm_markup().inline_keyboard
                     for b in row]
     check("join-request DM markup is exactly the two deep-link buttons",
-          _jr_btns2645 == [("💬 Chulbuli se baat karo", "https://t.me/ChulbuliGameBot?start=join"),
+          _jr_btns2645 == [("💬 mujh se bat kar lo", "https://t.me/ChulbuliGameBot?start=join"),
                            ("💋 Roleplay karein", "https://t.me/ChulbuliGameBot?start=roleplay")],
           str(_jr_btns2645))
     check("roleplay button carries the 💋 emoji",
@@ -9278,12 +9279,15 @@ async def main():
     check("/start roleplay does not send the normal welcome",
           all(t != B.START_TEXT.format(name="Tester") for _, t in FakeMessage.outbox),
           str(FakeMessage.outbox))
-    # (c) /start join and plain /start both show the normal welcome
+    # (c) /start join acknowledges the join request (v2.6.51); plain
+    # /start shows the normal welcome
     FakeMessage.outbox.clear()
     FakeMessage.outbox_full.clear()
     await B.cmd_start_help(client, FakeMessage("/start join", uid=111, name="Tester", chat_id=111, ctype="private"))
-    check("/start join shows the normal welcome",
-          FakeMessage.outbox == [(111, B.START_TEXT.format(name="Tester"))],
+    check("/start join welcome acknowledges join request",
+          len(FakeMessage.outbox) == 1
+          and "join request" in FakeMessage.outbox[0][1]
+          and "mujh se bat kar lo" in FakeMessage.outbox[0][1],
           str(FakeMessage.outbox))
     FakeMessage.outbox.clear()
     await B.cmd_start_help(client, FakeMessage("/start", uid=111, name="Tester", chat_id=111, ctype="private"))
@@ -9506,7 +9510,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2650 version bumped", B.VERSION == "2.6.50", B.VERSION)
+    check("v2651 version bumped", B.VERSION == "2.6.51", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9701,7 +9705,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.50" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.51" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10220,6 +10224,431 @@ async def main():
         B.DATA["users"] = _v50_users
         B.DATA["chats"] = _v50_chats
         B.save_data()
+
+    # ---- v2.6.51: AI memory + group context + roast-back + smart + join ----
+    _v51_users = B.DATA["users"]
+    _v51_chats = B.DATA["chats"]
+    _v51_hist = B.DATA["history"]
+    _v51_recent = B.DATA["recent"]
+    _v51_memory = B.DATA["memory"]
+    _v51_post = B._ai_post
+    _v51_key = B._ai_key_for
+    if B._SAVE_TASK is not None:
+        B._SAVE_TASK.cancel()
+        B._SAVE_TASK = None
+    try:
+        B.DATA["users"] = {}
+        B.DATA["chats"] = {}
+        B.DATA["history"] = {}
+        B.DATA["recent"] = {}
+        B.DATA["memory"] = {}
+        B.DATA["toggles"]["ai"] = True
+        _g51 = -1005100000001
+        B.DATA["chats"][str(_g51)] = {"title": "MoonTest", "msgs": {},
+                                      "members_count": 123}
+        # (a) persisted buffer: cap 50, reply metadata, truncation, bot turns
+        for _i in range(55):
+            B.record_recent(
+                _g51, 1000 + _i, f"User{_i}", f"msg {_i} " + "x" * 400,
+                7000 + _i,
+                reply_to_name="Prince" if _i == 54 else "",
+                reply_to_text="cricket kheloge?" if _i == 54 else "",
+                reply_to_id=222 if _i == 54 else None)
+        _buf51 = B.DATA["chats"][str(_g51)]["msg_buffer"]
+        check("v2651 buffer caps 50 in chat record", len(_buf51) == 50
+              and _buf51[0]["t"].startswith("msg 5 "), str(len(_buf51)))
+        check("v2651 buffer entry sender/reply/ts/truncate",
+              _buf51[-1]["u"] == 1054 and _buf51[-1]["n"] == "User54"
+              and _buf51[-1]["r"] == "Prince"
+              and _buf51[-1]["rt"] == "cricket kheloge?"
+              and _buf51[-1]["rid"] == 222 and _buf51[-1]["ts"] > 0
+              and len(_buf51[-1]["t"]) == 300, str(_buf51[-1]))
+        check("v2651 recent store still caps 20",
+              len(B.DATA["recent"][str(_g51)]) == 20)
+        B.record_recent(_g51, 0, "Chulbuli", "haan chalo khelte hain", 8001,
+                        is_bot=True, reply_to_name="User54",
+                        reply_to_text="msg 54", reply_to_id=1054)
+        check("v2651 buffer includes Chulbuli replies",
+              B.DATA["chats"][str(_g51)]["msg_buffer"][-1]["bot"] is True
+              and B.DATA["chats"][str(_g51)]["msg_buffer"][-1]["r"] == "User54")
+        _before51 = len(B.DATA["chats"][str(_g51)]["msg_buffer"])
+        B.record_recent(_g51, 0, "Chulbuli", "duplicate", 8001, is_bot=True)
+        check("v2651 buffer dedupes message id",
+              len(B.DATA["chats"][str(_g51)]["msg_buffer"]) == _before51)
+        # debounced save actually persists
+        if B._SAVE_TASK is not None:
+            B._SAVE_TASK.cancel()
+            B._SAVE_TASK = None
+        _saves51 = []
+        _real_save51 = B.save_data
+        B.save_data = lambda: _saves51.append(1)
+        try:
+            B._schedule_save_data(0.01)
+            await asyncio.sleep(0.05)
+        finally:
+            B.save_data = _real_save51
+        check("v2651 debounced save fires", len(_saves51) == 1, str(_saves51))
+        # (b) group handler records non-command text, skips commands
+        _g51b = -1005100000002
+        _reply51 = FakeMessage("cricket kheloge?", uid=222, name="Prince",
+                               chat_id=_g51b)
+        await B.group_text_handler(FakeApp(), FakeMessage(
+            "haan Prince, main aa raha hun", uid=111, name="Ravi",
+            chat_id=_g51b, reply_to=_reply51))
+        _buf51b = B.DATA["chats"][str(_g51b)].get("msg_buffer", [])
+        check("v2651 handler records group msg with reply-to",
+              len(_buf51b) == 1 and _buf51b[0]["n"] == "Ravi"
+              and _buf51b[0]["r"] == "Prince"
+              and _buf51b[0]["rt"] == "cricket kheloge?", str(_buf51b))
+        await B.group_text_handler(FakeApp(), FakeMessage(
+            "/bal", uid=111, name="Ravi", chat_id=_g51b))
+        await B.group_text_handler(FakeApp(), FakeMessage(
+            "bal", uid=111, name="Ravi", chat_id=_g51b))
+        check("v2651 handler skips slash + bare commands",
+              len(B.DATA["chats"][str(_g51b)].get("msg_buffer", [])) == 1)
+        # (c) group prompt: last-20 transcript + smart context + stats
+        B.DATA["users"]["111"] = dict(B.DEFAULT_USER, name="Ravi", coins=4321,
+                                      bank=100, level=7, streak=5,
+                                      streak_best=9,
+                                      crush={"uid": 333, "name": "Priya",
+                                             "chat": _g51})
+        B.DATA["chats"][str(_g51)]["msg_buffer"] = [
+            {"u": 1000 + _i, "n": f"User{_i}", "t": f"baat number {_i}",
+             "ts": 1, "m": 9000 + _i, "bot": False,
+             **({"r": "Prince", "rt": "cricket kheloge?", "rid": 222}
+                if _i == 24 else {})}
+            for _i in range(25)]
+        B.DATA["history"][str(_g51)] = [
+            {"u": "Ravi", "t": f"purani baat {_i}", "c": _i % 2}
+            for _i in range(25)]
+        _cap51 = {}
+        def _post51(provider, model, messages):
+            _cap51["messages"] = messages
+            return "haan yaar, samajh gayi, cricket ka plan pakka"
+        B._ai_key_for = lambda p: "<redacted>"
+        B._ai_post = _post51
+        await B.ai_chat_reply("chulbuli tu bhi chalegi?", "Ravi", chat_id=_g51,
+                              user_id=111, chat_type="group",
+                              chat_title="MoonTest", member_count=123,
+                              reply_to_name="Prince",
+                              reply_to_text="cricket kheloge?",
+                              user_username="ravi_07")
+        _sys51 = _cap51["messages"][0]["content"]
+        check("v2651 group prompt where + members + current user",
+              "GROUP ME HO" in _sys51 and "MoonTest" in _sys51
+              and "123 members" in _sys51 and "Ravi ko jawab" in _sys51,
+              _sys51[:300])
+        check("v2651 group prompt last-20 transcript only",
+              "User5: baat number 5" in _sys51
+              and "User24 (Prince ko reply" in _sys51
+              and "\nUser4:" not in _sys51 and "baat number 4" not in _sys51)
+        check("v2651 group prompt reply-to context",
+              "Ravi ne bheja hai aur wo Prince ko reply" in _sys51
+              and "cricket kheloge?" in _sys51)
+        check("v2651 smart context group (time/stats/self-knowledge)",
+              "SMART CONTEXT" in _sys51 and "IST" in _sys51
+              and "@ravi_07" in _sys51 and "coins 4321" in _sys51
+              and "streak 5 din" in _sys51 and "/secretmsg" in _sys51
+              and "Mini App" in _sys51 and "/play" in _sys51)
+        check("v2651 group prompt never leaks crush name",
+              "Priya" not in _sys51)
+        check("v2651 normal group prompt has no roast-back",
+              "ROAST-BACK MODE" not in _sys51)
+        check("v2651 group history window 20",
+              len(_cap51["messages"][1:-1]) == 20,
+              str(len(_cap51["messages"][1:-1])))
+        # (d) DM prompt: DM context + 30-turn history + crush only in DM
+        B.DATA["history"]["111"] = [
+            {"u": "Ravi", "t": f"dm baat {_i}", "c": _i % 2}
+            for _i in range(35)]
+        await B.ai_chat_reply("aur batao", "Ravi", chat_id=111, user_id=111,
+                              chat_type="private", user_username="ravi_07")
+        _sys51dm = _cap51["messages"][0]["content"]
+        check("v2651 dm prompt context + smart + crush private",
+              "PRIVATE DM" in _sys51dm and "SMART CONTEXT" in _sys51dm
+              and "crush: Priya" in _sys51dm
+              and "ye abhi group me chal rahi baat-cheet" not in _sys51dm,
+              _sys51dm[500:1500])
+        check("v2651 dm history window 30",
+              len(_cap51["messages"][1:-1]) == 30,
+              str(len(_cap51["messages"][1:-1])))
+        # history storage: uid/ts + 300-char truncation
+        B.record_exchange(111, 111, "Ravi", "y" * 400, "z" * 400)
+        _last51 = B.DATA["history"]["111"][-2:]
+        check("v2651 history turn uid/ts/truncate",
+              _last51[0]["uid"] == 111 and _last51[0]["ts"] > 0
+              and len(_last51[0]["t"]) == 300
+              and len(_last51[1]["t"]) == 300)
+        # (e) prompt-size guard: oldest transcript/history drop, current stays
+        B.DATA["chats"][str(_g51)]["msg_buffer"] = [
+            {"u": 1000 + _i, "n": f"Long{_i}", "t": "q" * 300,
+             "ts": 1, "m": 9500 + _i, "bot": False} for _i in range(20)]
+        B.DATA["history"][str(_g51)] = [
+            {"u": "Ravi", "t": "h" * 300, "c": _i % 2} for _i in range(20)]
+        await B.ai_chat_reply("abhi wala sawaal", "Ravi", chat_id=_g51,
+                              user_id=111, chat_type="group",
+                              chat_title="MoonTest", member_count=123,
+                              reply_to_name="Prince",
+                              reply_to_text="ye wala quote yaad rakhna")
+        _msgs51 = _cap51["messages"]
+        _total51 = sum(len(m["content"]) for m in _msgs51)
+        check("v2651 prompt size guard holds", _total51 <= B.AI_PROMPT_MAX_CHARS,
+              str(_total51))
+        check("v2651 guard keeps current + reply quote, drops oldest",
+              _msgs51[-1]["content"] == "abhi wala sawaal"
+              and "ye wala quote yaad rakhna" in _msgs51[0]["content"]
+              and "Long0:" not in _msgs51[0]["content"])
+        # (f) gaali detection + roast-back prompt (group + DM)
+        check("v2651 gaali detection variants",
+              B.is_gaali_text("abe chutiya hai kya")
+              and B.is_gaali_text("m a d a r c h o d")
+              and B.is_gaali_text("chutiyaaa ruk ja")
+              and B.is_gaali_text("bc kya kar raha hai")
+              and B.is_gaali_text("तू चूतिया है")
+              and B.is_gaali_text("fuck off yaar"))
+        check("v2651 gaali detection normal chat false",
+              not B.is_gaali_text("cricket khelte hain kya")
+              and not B.is_gaali_text("chutney khaoge?")
+              and not B.is_gaali_text("class me hai abhi")
+              and not B.is_gaali_text(""))
+        await B.ai_chat_reply("abe chutiya chulbuli", "Ravi", chat_id=_g51,
+                              user_id=111, chat_type="group",
+                              chat_title="MoonTest")
+        check("v2651 gaali group prompt roast-back",
+              "ROAST-BACK MODE" in _cap51["messages"][0]["content"])
+        await B.ai_chat_reply("saale bakchod", "Ravi", chat_id=111,
+                              user_id=111, chat_type="private")
+        check("v2651 gaali dm prompt roast-back",
+              "ROAST-BACK MODE" in _cap51["messages"][0]["content"])
+        # (g) fallback roast when AI fails (group, DM, owner DM)
+        B._ai_post = lambda provider, model, messages: None
+        _fb51g = await B.chat_reply_ai("abe chutiya", "Ravi", chat_id=_g51,
+                                       user_id=111, chat_type="group",
+                                       chat_title="MoonTest")
+        _fb51d = await B.chat_reply_ai("abe chutiya", "Ravi", chat_id=111,
+                                       user_id=111, chat_type="private")
+        _fb51o = await B.chat_reply_ai("abe chutiya", "Sanji",
+                                       chat_id=B.OWNER_ID,
+                                       user_id=B.OWNER_ID,
+                                       chat_type="private")
+        check("v2651 fallback roasts back group+dm+owner",
+              _fb51g in B.CHAT_ROAST_BACK and _fb51d in B.CHAT_ROAST_BACK
+              and _fb51o in B.CHAT_ROAST_BACK,
+              str((_fb51g, _fb51d, _fb51o)))
+        check("v2651 rule fallback roasts, normal stays sweet",
+              B.chat_reply_text("abe chutiya", "Ravi") in B.CHAT_ROAST_BACK
+              and B.chat_reply_text("kaise ho", "Ravi") in B.CHAT_HOW)
+        # (h) quality gates: gaali roast passes, junk still rejected
+        check("v2651 gate accepts gaali roast",
+              B._ai_reply_ok("abe saale bakchod, teri band bajati hun 😏",
+                             "abe chutiya", "group", roast_back=True))
+        check("v2651 gate rejects empty/refusal/lecture/explicit roast",
+              not B._ai_reply_ok("", "abe chutiya", "group", roast_back=True)
+              and not B._ai_reply_ok("I'm sorry, but I can't help with that.",
+                                     "abe chutiya", "group", roast_back=True)
+              and not B._ai_reply_ok("gaali mat do yaar, respect karo",
+                                     "abe chutiya", "group", roast_back=True)
+              and not B._ai_reply_ok("chalo sex karte hain",
+                                     "abe chutiya", "group", roast_back=True))
+        # roleplay gaali fallback roasts instead of canned line
+        B._ROLEPLAY[-1005100000009] = {"scenario": "coffee", "starter": 111,
+                                       "turns": 0, "last": int(time.time())}
+        FakeMessage.outbox.clear()
+        await B.handle_roleplay_message(FakeMessage(
+            "abe chutiya", uid=111, name="Ravi", chat_id=-1005100000009))
+        check("v2651 roleplay gaali fallback roasts",
+              any(t in B.CHAT_ROAST_BACK for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        B._ROLEPLAY.pop(-1005100000009, None)
+        # (i) join-request button text + deep link + /start=join welcome
+        _jr51 = [(b.text, b.url)
+                 for row in B._join_request_dm_markup().inline_keyboard
+                 for b in row]
+        check("v2651 join button text + start=join deep link",
+              ("💬 mujh se bat kar lo",
+               "https://t.me/ChulbuliGameBot?start=join") in _jr51,
+              str(_jr51))
+        FakeMessage.outbox.clear()
+        await B.cmd_start_help(client, FakeMessage(
+            "/start join", uid=555, name="NewUser", chat_id=555,
+            ctype="private"))
+        check("v2651 start=join welcome acknowledges join request",
+              any("join request" in t and "mujh se bat" in t
+                  for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox[-1:]))
+    finally:
+        B._ai_post = _v51_post
+        B._ai_key_for = _v51_key
+        if B._SAVE_TASK is not None:
+            B._SAVE_TASK.cancel()
+            B._SAVE_TASK = None
+        B.DATA["users"] = _v51_users
+        B.DATA["chats"] = _v51_chats
+        B.DATA["history"] = _v51_hist
+        B.DATA["recent"] = _v51_recent
+        B.DATA["memory"] = _v51_memory
+        B.save_data()
+
+    # ---- v2.6.51 funny challenges ----
+    check("challenge pool 15+", len(B.CHALLENGES) >= 15
+          and len({c["id"] for c in B.CHALLENGES}) == len(B.CHALLENGES)
+          and all(c["text"] and "{name}" in c["tease"] for c in B.CHALLENGES)
+          and all(c["tease"].format(name="Ravi") for c in B.CHALLENGES),
+          str(len(B.CHALLENGES)))
+    _now_ch = int(time.time())
+    _ch_chat = B._chat_data(-910001)
+    _ch_chat["msg_buffer"] = [
+        {"uid": 1, "name": "A", "text": "hi", "ts": _now_ch - 600, "bot": False},
+        {"uid": 2, "name": "B", "text": "hello", "ts": _now_ch - 300, "bot": False},
+        {"uid": 1, "name": "A", "text": "kya haal", "ts": _now_ch - 60, "bot": False}]
+    _ch_chat.pop("challenge_pending", None)
+    _ch_chat["challenge_last_auto"] = 0
+    B.DATA.setdefault("toggles", {})["auto_challenge"] = True
+    check("challenge auto eligible active group",
+          B._challenge_auto_eligible(-910001, _ch_chat, _now_ch) is True)
+    B.DATA["toggles"]["auto_challenge"] = False
+    check("challenge auto toggle off blocks",
+          B._challenge_auto_eligible(-910001, _ch_chat, _now_ch) is False)
+    B.DATA["toggles"]["auto_challenge"] = True
+    _ch_chat["challenge_last_auto"] = _now_ch - 3600
+    check("challenge auto 8h cooldown blocks",
+          B._challenge_auto_eligible(-910001, _ch_chat, _now_ch) is False)
+    _ch_chat["challenge_last_auto"] = 0
+    _ch_chat["msg_buffer"] = [dict(e, ts=_now_ch - 7200)
+                              for e in _ch_chat["msg_buffer"]]
+    check("challenge auto inactive group blocks",
+          B._challenge_auto_eligible(-910001, _ch_chat, _now_ch) is False)
+    _ch_chat["msg_buffer"] = [
+        {"uid": 1, "name": "A", "text": "hi", "ts": _now_ch - 600, "bot": False},
+        {"uid": 2, "name": "B", "text": "hello", "ts": _now_ch - 300, "bot": False},
+        {"uid": 1, "name": "A", "text": "kya haal", "ts": _now_ch - 60, "bot": False}]
+    B.GAMES[-910001] = {"kind": "wordguess"}
+    check("challenge auto game active blocks",
+          B._challenge_auto_eligible(-910001, _ch_chat, _now_ch) is False)
+    B.GAMES.pop(-910001, None)
+    check("challenge auto never DM",
+          B._challenge_auto_eligible(910001, _ch_chat, _now_ch) is False)
+    import unittest.mock as _mock_ch
+    FakeMessage.outbox.clear()
+    with _mock_ch.patch.object(B.random, "random", lambda: 0.0):
+        _sent_ch = await B._challenge_tick(B.app)
+    check("challenge auto tick posts to active group",
+          _sent_ch >= 1 and "challenge_pending" in B._chat_data(-910001)
+          and B._chat_data(-910001)["challenge_last_auto"] > 0,
+          f"sent={_sent_ch} outbox={FakeMessage.outbox[-2:]}")
+    B._chat_data(-910001).pop("challenge_pending", None)
+    _ch2 = B._chat_data(-910002)
+    _ch2.pop("challenge_pending", None)
+    _ch2["challenge_last_ts"] = 0
+    FakeMessage.outbox.clear()
+    await B.cmd_challenge(client, FakeMessage("/challenge", uid=9101, name="Ravi",
+                                              chat_id=-910002))
+    check("challenge manual posts + pending stored",
+          len(FakeMessage.outbox) == 1 and "challenge" in FakeMessage.outbox[0][1]
+          and B._challenge_pending(_ch2) is not None
+          and B._challenge_pending(_ch2)["expires"] > int(time.time()),
+          str(FakeMessage.outbox))
+    FakeMessage.outbox.clear()
+    await B.cmd_challenge(client, FakeMessage("/challenge", uid=9101, name="Ravi",
+                                              chat_id=-910002))
+    check("challenge manual pending blocks second",
+          len(FakeMessage.outbox) == 1 and "chal raha" in FakeMessage.outbox[0][1],
+          str(FakeMessage.outbox))
+    _ch2.pop("challenge_pending", None)
+    FakeMessage.outbox.clear()
+    await B.cmd_challenge(client, FakeMessage("/challenge", uid=9101, name="Ravi",
+                                              chat_id=-910002))
+    check("challenge manual 30min cooldown",
+          len(FakeMessage.outbox) == 1 and "minute baad" in FakeMessage.outbox[0][1],
+          str(FakeMessage.outbox))
+    FakeMessage.outbox.clear()
+    await B.cmd_challenge(client, FakeMessage("/challenge", uid=9101, name="Ravi",
+                                              chat_id=9101, ctype="private"))
+    check("challenge manual DM refused",
+          len(FakeMessage.outbox) == 1 and "group me" in FakeMessage.outbox[0][1],
+          str(FakeMessage.outbox))
+    _ch3 = B._chat_data(-910003)
+    _ch3["challenge_pending"] = {"id": "bakra", "msg_id": 555,
+                                 "ts": _now_ch, "expires": _now_ch + 900}
+    FakeMessage.outbox.clear()
+    _trig = await B._challenge_maybe_trigger(
+        client, FakeMessage("hello sab", uid=9102, name="Prince", chat_id=-910003),
+        "hello sab")
+    check("challenge trap first msg teases + clears",
+          _trig is True and "challenge_pending" not in _ch3
+          and any("Prince" in t and "bakre" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    _ch3["challenge_pending"] = {"id": "bakra", "msg_id": 556,
+                                 "ts": _now_ch, "expires": _now_ch + 900}
+    check("challenge command does not trigger",
+          await B._challenge_maybe_trigger(
+              client, FakeMessage("/challenge", uid=9102, name="Prince",
+                                  chat_id=-910003), "/challenge") is False
+          and "challenge_pending" in _ch3)
+    _botmsg = FakeMessage("hello", uid=999, name="SomeBot", chat_id=-910003)
+    _botmsg.from_user.is_bot = True
+    check("challenge bot msg does not trigger",
+          await B._challenge_maybe_trigger(client, _botmsg, "hello") is False
+          and "challenge_pending" in _ch3)
+    _ch3["challenge_pending"] = {"id": "bakra", "msg_id": 557,
+                                 "ts": _now_ch - 2000, "expires": _now_ch - 100}
+    check("challenge expired pending dropped",
+          await B._challenge_maybe_trigger(
+              client, FakeMessage("hello", uid=9102, name="Prince",
+                                  chat_id=-910003), "hello") is False
+          and "challenge_pending" not in _ch3)
+    _ch3["challenge_pending"] = {"id": "flirt_main", "msg_id": 558,
+                                 "ts": _now_ch, "expires": _now_ch + 900}
+    check("challenge contains non-match no trigger",
+          await B._challenge_maybe_trigger(
+              client, FakeMessage("tum kaise ho", uid=9102, name="Prince",
+                                  chat_id=-910003), "tum kaise ho") is False
+          and "challenge_pending" in _ch3)
+    FakeMessage.outbox.clear()
+    check("challenge contains match triggers",
+          await B._challenge_maybe_trigger(
+              client, FakeMessage("main theek hun", uid=9102, name="Prince",
+                                  chat_id=-910003), "main theek hun") is True
+          and "challenge_pending" not in _ch3
+          and any("flirt" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    _ch3["challenge_pending"] = {"id": "party_reply", "msg_id": 424242,
+                                 "ts": _now_ch, "expires": _now_ch + 900}
+    check("challenge reply-kind plain msg no trigger",
+          await B._challenge_maybe_trigger(
+              client, FakeMessage("hello", uid=9102, name="Prince",
+                                  chat_id=-910003), "hello") is False)
+    _rmsg = FakeMessage("reply kar diya", uid=9102, name="Prince", chat_id=-910003)
+    _rmsg.reply_to_message = FakeMessage("challenge", uid=0, name="Chulbuli",
+                                         chat_id=-910003)
+    _rmsg.reply_to_message.id = 424242
+    FakeMessage.outbox.clear()
+    check("challenge reply-kind reply triggers",
+          await B._challenge_maybe_trigger(client, _rmsg, "reply kar diya") is True
+          and any("party" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    _ch4 = B._chat_data(-910004)
+    _ch4["challenge_pending"] = {"id": "sticker_haar", "msg_id": 559,
+                                 "ts": _now_ch, "expires": _now_ch + 900}
+    FakeMessage.outbox.clear()
+    await B.group_sticker_handler(client, FakeMessage("", uid=9103, name="Ravi",
+                                                      chat_id=-910004))
+    check("challenge sticker trap triggers + recorded",
+          "challenge_pending" not in _ch4
+          and any("Ravi" in t and "haar" in t for _, t in FakeMessage.outbox)
+          and any("[sticker" in e.get("t", "")
+                  for e in _ch4.get("msg_buffer", [])),
+          str(FakeMessage.outbox))
+    _ch3["challenge_pending"] = {"id": "bakra", "msg_id": 560,
+                                 "ts": _now_ch, "expires": _now_ch + 900}
+    B.GAMES[-910003] = {"kind": "wordguess"}
+    check("challenge game active no trigger",
+          await B._challenge_maybe_trigger(
+              client, FakeMessage("hello", uid=9102, name="Prince",
+                                  chat_id=-910003), "hello") is False
+          and "challenge_pending" in _ch3)
+    B.GAMES.pop(-910003, None)
+    _ch3.pop("challenge_pending", None)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
