@@ -2224,8 +2224,9 @@ async def main():
           f"{_clean}/{len(_all_chat_v23)} clean")
     check("fewer emojis max one per line", all(_emoji_count(s) <= 1 for s in _all_chat_v23),
           str([s for s in _all_chat_v23 if _emoji_count(s) > 1]))
-    check("ai system rare emojis", "rare" in B.AI_SYSTEM.lower()
-          and "every message" in B.AI_SYSTEM.lower())
+    check("ai system rare emojis", "emoji" in B.AI_SYSTEM.lower()
+          and "sirf ek" in B.AI_SYSTEM.lower()
+          and "do emoji kabhi nahi" in B.AI_SYSTEM.lower())
     check("ai system no re-greet", "never greet them again" in B.AI_SYSTEM.lower())
     # v2.5.8: Sanji — "reply bahut long hai" — the old "3-4 lines is fine"
     # allowance is GONE; the prompt now demands 1-2 lines, max 25-30 words.
@@ -3556,31 +3557,34 @@ async def main():
     check("v266 system roast+attitude", "roast" in B.AI_SYSTEM.lower()
           and "attitude" in B.AI_SYSTEM.lower()
           and "friendly" in B.AI_SYSTEM.lower()
-          and "queen" in B.AI_SYSTEM.lower())
+          and "sweet pehle" in B.AI_SYSTEM.lower())
     # ---- v2.6.7: roast ki koi limit nahi (Sanji 22:29 IST: "ye limit achhi
     # nahi hai gali chalegi bezati bhi bura lagne wala bhi chalega") ----
+    # v2.6.64: tez jawab sirf gaali pe, tab koi limit nahi; normal sweet.
     check("v267 system roast no limits", "koi limit nahi" in B.AI_SYSTEM.lower()
-          and "gaali bhi chalegi" in B.AI_SYSTEM.lower()
-          and "beizzati bhi" in B.AI_SYSTEM.lower())
+          and "sirf tab" in B.AI_SYSTEM.lower()
+          and "sweet" in B.AI_SYSTEM.lower())
     check("v267 old bans gone", "kabhi gaali nahi" not in B.AI_SYSTEM.lower()
           and "kabhi beizzati nahi" not in B.AI_SYSTEM.lower()
           and "bura lagane wala nahi" not in B.AI_SYSTEM.lower())
     check("v267 attitude still halka", "halka" in B.AI_SYSTEM.lower())
-    check("v267 fallback spicy lines", any("bakwas" in s for s in B.CHAT_DEFAULT))
+    check("v267 fallback sweet lines", not any("bakwas" in s for s in B.CHAT_DEFAULT)
+          and any("mood achha" in s for s in B.CHAT_DEFAULT))
     check("v266 system still ladki bhasha", "LADKI BHASHA" in B.AI_SYSTEM
           and "btati hun" in B.AI_SYSTEM and "1-2 lines" in B.AI_SYSTEM)
-    check("v266 fallback roast lines", any("smart lag raha hai" in s for s in B.CHAT_DEFAULT)
-          and any("queen hun" in s for s in B.CHAT_DEFAULT))
-    check("v266 roast lines pass gate",
-          B._ai_reply_ok("arre waah, aaj to tu bhi smart lag raha hai 😏")
-          and B._ai_reply_ok("main to queen hun, pehle bata kya chahiye 👑")
-          and B._ai_reply_ok("itni der soch raha tha, abhi tak samajh nahi aaya? hehe"))
+    check("v266 fallback sweet lines", any("smart lag rahe ho" in s for s in B.CHAT_DEFAULT)
+          and not any("queen" in s for s in B.CHAT_DEFAULT))
+    check("v266 sweet lines pass gate",
+          B._ai_reply_ok("arre waah, aaj to bade smart lag rahe ho")
+          and B._ai_reply_ok("hehe, tumhari baatein sunke hasi aa jati hai")
+          and B._ai_reply_ok("acha suno, kuch mazedaar batao na"))
     _greet_seen266 = {B._greet("Test") for _ in range(50)}
-    check("v266 greet has roast variant",
-          any("😏" in g or "queen" in g for g in _greet_seen266))
+    check("v266 greet sweet variant",
+          any("miss kiya" in g for g in _greet_seen266))
     _cont_seen266 = {B._continue("Test") for _ in range(50)}
-    check("v266 continue has attitude variant",
-          any("busy hun" in c for c in _cont_seen266))
+    check("v266 continue sweet variant",
+          any("sun rahi hun main" in c for c in _cont_seen266)
+          and not any("busy hun" in c for c in _cont_seen266))
     # ---- v2.6.8: owner ko asli error, users ko scripted (Sanji 22:35 IST:
     # "owner ko real reply de yani error de or users ko scripted de jab bhi
     # koi error ho") ----
@@ -9548,7 +9552,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2662 version bumped", B.VERSION == "2.6.63", B.VERSION)
+    check("v2664 version bumped", B.VERSION == "2.6.64", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9743,7 +9747,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.63" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.64" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -11335,7 +11339,7 @@ async def main():
     check("v2656 persona lively examples",
           "chai pee rahi thi" in B.AI_SYSTEM
           and "bas 'ha'?" in B.AI_SYSTEM
-          and "tameez se baat kar varna muh tod jawab milega" in B.AI_SYSTEM
+          and "arre kya hua, itna mood off kyu hai aaj" in B.AI_SYSTEM
           and "PERSONALITY" in B.AI_SYSTEM
           and "tu kaisa hai" in B.AI_SYSTEM
           and "kuch nhi, leti hui hu" not in B.AI_SYSTEM)
@@ -12367,7 +12371,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 version bumped", B.VERSION == "2.6.63", B.VERSION)
+        check("v2663 logs section (version v2664)", B.VERSION == "2.6.64", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12490,6 +12494,63 @@ async def main():
         B.DATA["memory"] = _saved_mem63
         B.DATA["users"] = _saved_users63
         B.save_data()
+
+    # ---- v2.6.64: tone soft + emoji cap + fixed fake profile ----
+    # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
+    # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
+    # taki har bar galat na bataye jese address ect.")
+    check("v2664 version", B.VERSION == "2.6.64", B.VERSION)
+    # gate: normal mode rude/gaali reject, sweet pass
+    check("v2664 gate rejects rude normal",
+          not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
+          and not B._ai_reply_ok("mera dimag kharab mat kar, chal apna rasta nap", "tere bina maza nahi aayega")
+          and not B._ai_reply_ok("arre yaar, kitna chipko hai tu", "bta na")
+          and not B._ai_reply_ok("pagal hai kya, id nahi dungi", "id de apni")
+          and not B._ai_reply_ok("abe saale bakchod, chup kar", "hello"))
+    check("v2664 gate sweet passes",
+          B._ai_reply_ok("arre kya hua, itna mood off kyu hai aaj", "kya be")
+          and B._ai_reply_ok("pehle dhang se dost to bano, fir aage ka dekhenge hehe", "dost bane ya gf")
+          and B._ai_reply_ok("ye kaisa sawal hai pagal, main yahin hun na", "tum real ho")
+          and B._ai_reply_ok("arre gadha, tum bhi na hehe", "hello"))
+    check("v2664 gate roast mode gaali passes",
+          B._ai_reply_ok("abe saale, gaali dene se pehle apni aukaat dekh", "abe chutiye",
+                         roast_back=True)
+          and B._ai_reply_ok("abe saale bakchod, chup kar", "gaali",
+                             allow_rude=True))
+    # emoji cap: cleanup me max 1
+    check("v2664 emoji strip max1",
+          B._strip_extra_emojis("hiee 😄😂😏 kya haal") == "hiee 😄 kya haal"
+          and B._strip_extra_emojis("koi emoji nahi") == "koi emoji nahi"
+          and B._clean_chat_reply("hehe 😂😂 bahut hasi aayi 🙈").count("😂") == 1
+          and "🙈" not in B._clean_chat_reply("hehe 😂😂 bahut hasi aayi 🙈"))
+    # canned pools: rude nahi, emoji max 1 (normal pools)
+    _pools64 = (B.CHAT_GREET + B.CHAT_HOW + B.CHAT_DEFAULT + B.CHAT_LOVE
+                + B.CHAT_ANGRY + B.CHAT_REAL + B.CHAT_CREATOR
+                + B.CHAT_CONTINUE + B.DM_INVITE_LINES)
+    check("v2664 canned pools rude-free",
+          not any(B._reply_too_rude(x) for x in _pools64),
+          str([x for x in _pools64 if B._reply_too_rude(x)]))
+    check("v2664 canned pools emoji max1",
+          all(len(B._EMOJI_CLUSTER_RE.findall(x)) <= 1 for x in _pools64),
+          str([x for x in _pools64
+               if len(B._EMOJI_CLUSTER_RE.findall(x)) > 1]))
+    # fixed profile prompt + card me
+    check("v2664 profile in system+card",
+          all(k in B.AI_SYSTEM for k in ("20 saal", "Jaipur", "Malviya Nagar",
+                                         "B.Com 2nd year", "chhota bhai",
+                                         "rishta bhejna hai kya"))
+          and all(k in B.CHARACTER_CARD for k in ("20", "Jaipur",
+                                                  "Malviya Nagar",
+                                                  "B.Com 2nd year"))
+          and "tum kahan rehti ho" in B.AI_SYSTEM
+          and "sweet pehle" in B.AI_SYSTEM.lower())
+    # canned profile jawab consistent
+    check("v2664 canned profile answers",
+          "Jaipur" in B.chat_reply_text("tum kahan rehti ho")
+          and "20" in B.chat_reply_text("tumhari umar kya hai")
+          and "B.Com" in B.chat_reply_text("kya karti ho tum")
+          and "address" in B.chat_reply_text("apna address do na").lower()
+          and "Jaipur" not in B.chat_reply_text("apna address do na"))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
