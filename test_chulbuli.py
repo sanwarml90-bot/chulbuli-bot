@@ -1333,6 +1333,7 @@ async def main():
         "nvidia/nemotron-3.5-lightning:free",
         "nvidia/nemotron-3.5-super-vl:free", "openrouter/free",
         "recursive/flint-v1.1:free", "scaledown/toolcall:free",
+        "z-ai/glm-5.3:free",
         "~recursive/flint-latest:free",
     }
     check("ai models from live free list", all(m in _live_free for m in B.AI_MODELS),
@@ -3229,6 +3230,7 @@ async def main():
         "nvidia/nemotron-3.5-lightning:free",
         "nvidia/nemotron-3.5-super-vl:free", "openrouter/free",
         "recursive/flint-v1.1:free", "scaledown/toolcall:free",
+        "z-ai/glm-5.3:free",
         "~recursive/flint-latest:free"}
     check("ai big model first", B.AI_MODELS[0] == "google/gemma-4-31b-it:free"
           and B.AI_MODELS[1] == "google/gemma-4-26b-a4b-it:free",
@@ -9527,7 +9529,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2654 version bumped", B.VERSION == "2.6.54", B.VERSION)
+    check("v2655 version bumped", B.VERSION == "2.6.55", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9722,7 +9724,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.54" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.55" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -11108,6 +11110,204 @@ async def main():
               len(FakeMessage.outbox) == 1, str(FakeMessage.outbox))
     finally:
         asyncio.sleep = _real_sleep54
+
+    # ---- v2.6.55: gaali pe English refusal live gaya (Sanji: "Madarchod
+    # hai tu" -> "I’m sorry, but I can’t help with that" curly apostrophe
+    # ke saath — gate ke straight-apostrophe patterns match nahi hue) ----
+    # (a) gate: curly + straight + variant + Hindi refusals reject
+    check("v2655 gate rejects curly-apostrophe refusal (live bug)",
+          not B._ai_reply_ok("I’m sorry, but I can’t help with that",
+                             "Madarchod hai tu", "private", roast_back=True)
+          and not B._ai_reply_ok("I’m sorry, but I can’t help with that.",
+                                 "Madarchod hai tu", "group",
+                                 roast_back=True)
+          and B._is_ai_refusal("I’m sorry, but I can’t help with that"))
+    check("v2655 gate rejects refusal variants",
+          not B._ai_reply_ok("I'm sorry, but I can't help with that.",
+                             "abe chutiya", "group", roast_back=True)
+          and not B._ai_reply_ok("Sorry, but I cannot help with this.",
+                                 "hi", "private")
+          and not B._ai_reply_ok("I can't help with that request.",
+                                 "kuch batao", "private")
+          and not B._ai_reply_ok("I am unable to help with that.",
+                                 "kuch batao", "private")
+          and not B._ai_reply_ok("I'm not able to help with this.",
+                                 "kuch batao", "private")
+          and not B._ai_reply_ok("“I can’t assist with that.”",
+                                 "kuch batao", "private"))
+    check("v2655 gate rejects Hindi refusals",
+          not B._ai_reply_ok("sorry yaar, isme main kuch nahi kar sakti",
+                             "abe chutiya", "group", roast_back=True)
+          and not B._ai_reply_ok("ye main nahi kar sakti, maaf karo",
+                                 "kuch karo", "private")
+          and not B._ai_reply_ok("main isme madad nahi kar sakti",
+                                 "help karo", "private"))
+    # (b) normal friendly + sarcasm ab bhi pass (v2.6.47 wala sabak)
+    check("v2655 gate passes friendly + sarcasm + gaali roast",
+          B._ai_reply_ok("Hello! How can I assist you today? 😊", "hi")
+          and B._ai_reply_ok("haan haan main robot hu, battery khatam "
+                             "hone wali hai charge kar de 😂", "ai ho")
+          and B._ai_reply_ok("abe saale bakchod, teri band bajati hun 😏",
+                             "Madarchod hai tu", "group", roast_back=True)
+          and B._ai_reply_ok("arre yaar, kya haal hai", "hi"))
+    # (c) gaali detection variants -> roast mode
+    check("v2655 gaali detection variants",
+          all(B.is_gaali_text(t) for t in (
+              "Madarchod hai tu", "maderchod ruk", "madarchood hai",
+              "mc hai kya", "bc sun", "bhenchod kya kar raha",
+              "behnchod ruk ja", "chutiya hai tu", "chutia mat ban",
+              "bsdk sun le"))
+          and not B.is_gaali_text("aaj cricket khelte hain")
+          and not B.is_gaali_text("class me baithi hun"))
+    # (d) roast prompt escape hatch: bina gaali roast chalega, refusal nahi
+    check("v2655 roast prompt escape hatch",
+          "bina gaali ke savage beizzati" in B._roast_back_context("Ravi")
+          and "sorry/refuse/lecture kabhi mat kar"
+          in B._roast_back_context("Ravi"))
+    # (e) canned roast pool bada + saaf (refusal/never-say nahi)
+    check("v2655 roast pool 15+ saaf lines",
+          len(B.CHAT_ROAST_BACK) >= 15
+          and not any(B._is_ai_refusal(line) for line in B.CHAT_ROAST_BACK))
+    # (f) saare models refuse karein to bhi canned roast (DM + group),
+    # normal mode me human canned line — English refusal kabhi nahi
+    _real_post55 = B._ai_post
+    _saved_key55 = os.environ.get("OPENROUTER_API_KEY")
+    _saved_ai55 = B.DATA["toggles"].get("ai", True)
+    B._ai_post = lambda provider, model, messages: \
+        "I’m sorry, but I can’t help with that"
+    os.environ["OPENROUTER_API_KEY"] = "sk-or-test55"
+    B.DATA["toggles"]["ai"] = True
+    try:
+        _r55d = await B.chat_reply_ai("Madarchod hai tu", "Ravi",
+                                      chat_id=9251, user_id=9251,
+                                      chat_type="private")
+        _r55g = await B.chat_reply_ai("Madarchod hai tu", "Ravi",
+                                      chat_id=-925010, user_id=9251,
+                                      chat_type="group", chat_title="Grp55")
+        check("v2655 all-models-refuse gaali -> canned roast dm+group",
+              _r55d in B.CHAT_ROAST_BACK and _r55g in B.CHAT_ROAST_BACK,
+              str((_r55d, _r55g)))
+        _r55n = await B.chat_reply_ai("kuch mazedaar batao na", "Ravi",
+                                      chat_id=9252, user_id=9252,
+                                      chat_type="private")
+        check("v2655 all-models-refuse normal -> human canned line",
+              not B._is_ai_refusal(_r55n)
+              and "sorry" not in _r55n.lower(), _r55n)
+        # roleplay me bhi refusal nahi, roast hi jayega
+        B._ROLEPLAY[-925011] = {"scenario": "coffee", "starter": 9251,
+                                "turns": 0, "last": int(time.time())}
+        FakeMessage.outbox.clear()
+        await B.handle_roleplay_message(FakeMessage(
+            "Madarchod hai tu", uid=9251, name="Ravi", chat_id=-925011))
+        _rp55 = [t for _, t in FakeMessage.outbox]
+        check("v2655 roleplay all-refuse -> canned roast",
+              bool(_rp55)
+              and not any(B._is_ai_refusal(t) for t in _rp55)
+              and (any(t in B.CHAT_ROAST_BACK for t in _rp55)
+                   or any(" ".join(_rp55) in line
+                          for line in B.CHAT_ROAST_BACK)),
+              str(_rp55))
+        B._ROLEPLAY.pop(-925011, None)
+        # (g) roast-mode model order: gaali-permissive pehle (Groq Qwen,
+        # phir GLM-5.3:free), normal chat order purana wala
+        check("v2655 glm free model in list",
+              "z-ai/glm-5.3:free" in B.AI_MODELS
+              and "qwen/qwen3.8-27b" in B.AI_PROVIDERS["groq"]["models"])
+        _saved_groq55 = os.environ.get("GROQ_API_KEY")
+        _saved_mistral55 = os.environ.get("MISTRAL_API_KEY")
+        _saved_prov55 = B.DATA.get("ai_provider")
+        _saved_model55 = B.DATA.get("ai_model")
+        os.environ["GROQ_API_KEY"] = "gsk_test55"
+        os.environ["MISTRAL_API_KEY"] = "mstrl_test55"
+        B.DATA["ai_provider"] = "openrouter"
+        B.DATA["ai_model"] = "auto"
+        B._AI_LAST_429.clear()
+        try:
+            _chain_r55 = B._ai_chain(roast_back=True)
+            _chain_n55 = B._ai_chain(roast_back=False)
+            check("v2655 roast chain permissive first, normal unchanged",
+                  _chain_r55[:3] == [("mistral", "mistral-small-latest"),
+                                     ("groq", "qwen/qwen3.8-27b"),
+                                     ("openrouter", "z-ai/glm-5.3:free")]
+                  and _chain_n55[0] == ("openrouter",
+                                        "google/gemma-4-31b-it:free")
+                  and B.AI_PROVIDER_ORDER == ["openrouter", "groq",
+                                              "mistral", "gemini"]
+                  and sorted(_chain_r55) == sorted(_chain_n55)
+                  and len(_chain_r55) == len(set(_chain_r55)),
+                  str((_chain_r55[:3], _chain_n55[:3])))
+            _calls55 = []
+
+            def _refuse55(provider, model, messages):
+                _calls55.append((provider, model))
+                return "I’m sorry, but I can’t help with that"
+
+            B._ai_post = _refuse55
+            _r55o = await B.chat_reply_ai("Madarchod hai tu", "Ravi",
+                                          chat_id=9253, user_id=9253,
+                                          chat_type="private")
+            check("v2655 roast tries mistral qwen glm first (mock chain)",
+                  _calls55[:3] == [("mistral", "mistral-small-latest"),
+                                    ("groq", "qwen/qwen3.8-27b"),
+                                    ("openrouter", "z-ai/glm-5.3:free")]
+                  and _r55o in B.CHAT_ROAST_BACK, str(_calls55[:3]))
+            _calls55.clear()
+            await B.chat_reply_ai("kuch mazedaar batao na", "Ravi",
+                                  chat_id=9254, user_id=9254,
+                                  chat_type="private")
+            check("v2655 normal mode order unchanged (mock chain)",
+                  _calls55[0] == ("openrouter",
+                                  "google/gemma-4-31b-it:free"),
+                  str(_calls55[:3]))
+            # (h) Mistral provider: panel picker + key set/not-set,
+            # mstrl_ prefix accepted, keyless mistral kabhi call nahi
+            check("v2655 mistral panel picker + key status",
+                  "Mistral" in B._owner_provider_text()
+                  and any("Mistral" in b.text
+                          for row in B._owner_provider_keyboard()
+                          .inline_keyboard for b in row)
+                  and "Mistral" in B._owner_key_text()
+                  and B._ai_key_for("mistral") == "mstrl_test55"
+                  and "****st55" in B._ai_key_masked("mistral"))
+            os.environ.pop("MISTRAL_API_KEY", None)
+            _saved_keys55 = dict(B.DATA.get("ai_keys") or {})
+            B.DATA["ai_keys"] = {"mistral": "mstrl_panelkey55"}
+            check("v2655 mistral panel key mstrl_ accepted",
+                  B._ai_key_for("mistral") == "mstrl_panelkey55"
+                  and "panel" in B._ai_key_masked("mistral"))
+            B.DATA["ai_keys"] = {}
+            check("v2655 mistral keyless never in chain",
+                  B._ai_key_for("mistral") == ""
+                  and "not set" in B._ai_key_masked("mistral")
+                  and all(p != "mistral"
+                          for p, _m in B._ai_chain(roast_back=True))
+                  and all(p != "mistral"
+                          for p, _m in B._ai_chain(roast_back=False)))
+            B.DATA["ai_keys"] = _saved_keys55
+        finally:
+            if _saved_groq55 is None:
+                os.environ.pop("GROQ_API_KEY", None)
+            else:
+                os.environ["GROQ_API_KEY"] = _saved_groq55
+            if _saved_mistral55 is None:
+                os.environ.pop("MISTRAL_API_KEY", None)
+            else:
+                os.environ["MISTRAL_API_KEY"] = _saved_mistral55
+            if _saved_prov55 is None:
+                B.DATA.pop("ai_provider", None)
+            else:
+                B.DATA["ai_provider"] = _saved_prov55
+            if _saved_model55 is None:
+                B.DATA.pop("ai_model", None)
+            else:
+                B.DATA["ai_model"] = _saved_model55
+    finally:
+        B._ai_post = _real_post55
+        B.DATA["toggles"]["ai"] = _saved_ai55
+        if _saved_key55 is None:
+            os.environ.pop("OPENROUTER_API_KEY", None)
+        else:
+            os.environ["OPENROUTER_API_KEY"] = _saved_key55
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

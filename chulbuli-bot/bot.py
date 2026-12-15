@@ -225,7 +225,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.54"
+VERSION = "2.6.55"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -6462,6 +6462,18 @@ CHAT_ROAST_BACK = [
     "saale bakchod, gaali tu de raha hai aur beizzati teri ho rahi hai, kamaal hai 😂",
     "abe ullu ke patthe, itna gussa? pehle dimaag to la, phir baat kar hehe",
     "bakchodi band kar chutiye, teri gaali se zyada tez mera roast hai 😏",
+    # v2.6.55: pool bada kiya — AI refuse/fail ho to bhi roast hi jaye,
+    # aur wahi 6 lines ghumti na lagein.
+    "abe saale, gaali dena aata hai bas? dimaag bhi use kar liya kar kabhi 😂",
+    "chutiye, teri gaali sunke hasi aa gayi, itna bekaar roast to koi nahi khata hehe",
+    "abe bakchod, muh band kar varna teri hi beizzati ka show shuru kar dungi 😏",
+    "saale gadhe, gaali deke hero ban raha hai? aaina dekh pehle 😂",
+    "abe ullu, itni gaali aur phir bhi baat me dum nahi, kya karega tu hehe",
+    "bakchodi kam kar saale, teri aukaat mere ek roast se hi pata chal gayi 😏",
+    "abe chutiye, gussa itna aur dimaag itna sa, balance to seekh le 😂",
+    "saale nalayak, gaali teri aur hasi meri, jeet to meri hi hui na hehe",
+    "abe haramkhor, doston me baith ke gaali dena hi seekha hai kya 😏",
+    "chutiye sun, agli baar gaali se pehle soch lena, roast me main champion hun 😂",
 ]
 
 
@@ -6742,6 +6754,16 @@ AI_PROVIDERS = {
         "models": ["openai/gpt-oss-120b", "openai/gpt-oss-20b",
                    "qwen/qwen3.8-27b", "allam-2-7b"],
     },
+    # v2.6.55: Mistral (Sanji ne key banayi, live verify hui — HTTP 200,
+    # mistral-small-latest available). Gaali mirror karne me sabse
+    # permissive, isliye roast-back chain me sabse pehle aata hai.
+    # Key Owner Panel se ya Railway variable MISTRAL_API_KEY se.
+    "mistral": {
+        "label": "Mistral",
+        "url": "https://api.mistral.ai/v1/chat/completions",
+        "key_env": "MISTRAL_API_KEY",
+        "models": ["mistral-small-latest", "mistral-medium-latest"],
+    },
     "gemini": {
         "label": "Gemini",
         "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -6758,14 +6780,19 @@ AI_PROVIDERS = {
                    "gemini-2.5-flash-lite"],
     },
 }
-AI_PROVIDER_ORDER = ["openrouter", "groq", "gemini"]
+AI_PROVIDER_ORDER = ["openrouter", "groq", "mistral", "gemini"]
 
 
 # v2.6.9 — key formats are fixed per provider. A key pasted under the
 # WRONG provider (e.g. a Groq key saved as the OpenRouter key) used to be
 # sent to the wrong API and 401'd forever; now it is ignored so the right
 # key (env var or a correct panel key) is used instead.
-_AI_KEY_PREFIXES = {"openrouter": "sk-or-", "groq": "gsk_", "gemini": "AIza"}
+# Mistral keys ka koi ek fixed prefix nahi hota (kuch "mstrl_" se shuru
+# hoti hain, kuch bina prefix ke) — isliye mistral pe format check nahi,
+# warna sahi key bhi "galat format" bol ke ignore ho jati. Galat key
+# hogi to API 401 dega aur chain agle provider pe gir jayegi.
+_AI_KEY_PREFIXES = {"openrouter": "sk-or-", "groq": "gsk_",
+                    "mistral": "", "gemini": "AIza"}
 
 
 def _ai_raw_key(provider: str) -> str:
@@ -6868,6 +6895,10 @@ def _ai_key_masked(provider: str) -> str:
 AI_MODELS = [
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
+    # v2.6.55: z-ai/glm-5.3:free — 2026-12-14 ki live free list me naya.
+    # GLM/Qwen-family gaali mirror karne me sabse permissive hain, isliye
+    # roast-back mode me ye chain me aage aata hai (dekho _ai_chain).
+    "z-ai/glm-5.3:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "nvidia/nemotron-3.5-lightning:free",
@@ -7016,6 +7047,36 @@ def ai_model_order(provider: str | None = None) -> list:
     return list(models)
 
 
+# v2.6.55 (Sanji: gaali pe refusal gaya, "koi free AI jo gaali reject na
+# kare"): Gemma/Gemini/Llama-family gaali sabse zyada reject karte hain;
+# Qwen/GLM-family profanity sabse achhe se mirror karte hain. Roast-back
+# mode me ye permissive models chain me sabse pehle aate hain — Mistral
+# sabse pehle (sabse permissive), phir Groq ka Qwen, phir OpenRouter ka
+# GLM-5.3:free — baaki poori chain uske baad waisi ki waisi
+# (fallthrough/cooldown/gate sab same). Normal chat ka order
+# openrouter -> groq -> mistral -> gemini rehta hai.
+_ROAST_PERMISSIVE = (
+    ("mistral", "mistral-small-latest"),
+    ("groq", "qwen/qwen3.8-27b"),
+    ("openrouter", "z-ai/glm-5.3:free"),
+)
+
+
+def _ai_chain(roast_back: bool = False) -> list:
+    """Poori try-chain [(provider, model), ...] — normal mode me selected
+    provider pehle, phir key wale baaki providers (purana behaviour).
+    Roast-back mode me gaali-permissive models sabse pehle (sirf wo
+    providers jo chain me hain hi — selected ya key wale), phir baaki
+    chain dedupe karke."""
+    providers = ai_provider_order()
+    chain = [(p, m) for p in providers for m in ai_model_order(p)]
+    if not roast_back:
+        return chain
+    front = [(p, m) for p, m in _ROAST_PERMISSIVE
+             if p in providers and m in AI_PROVIDERS[p]["models"]]
+    return front + [pm for pm in chain if pm not in front]
+
+
 def ai_system_prompt() -> str:
     """The AI's system prompt: the owner's custom one when set via the
     Owner Panel, else the built-in Chulbuli persona."""
@@ -7120,23 +7181,56 @@ _AI_REFUSAL_PATTERNS = (
     "i'm sorry, but i cannot",
     "i can't help with that",
     "i can't help you",
+    "i can't help",
+    "can't help with that",
     "i cannot help with",
     "i cannot help you",
+    "i cannot help",
     "i'm sorry, i can't",
+    "i'm sorry but",
+    "sorry, but i",
     "sorry, i can't help",
+    "i'm unable",
+    "i am unable",
     "i'm unable to",
     "i can't assist",
-    "i am unable to help",
+    "i cannot assist",
+    "not able to help",
     "i'm not able to",
     "as an ai language model",
+    # Hindi refusals (v2.6.55) — chhote models kabhi Hinglish me mana
+    # kar dete hain, wo bhi chat me nahi jana chahiye.
+    "madad nahi kar sakti",
+    "madad nhi kar sakti",
+    "isme main kuch nahi kar sakti",
+    "isme main kuch nhi kar sakti",
+    "ye main nahi kar sakti",
+    "ye main nhi kar sakti",
+    "main ye nahi kar sakti",
+    "main ye nhi kar sakti",
 )
 
 
+def _gate_norm(text: str) -> str:
+    """Gate matching ke liye normalisation (v2.6.55, live bug): model ne
+    "I’m sorry, but I can’t help with that" bheja — curly apostrophe (’)
+    ki wajah se straight-apostrophe wale patterns match hi nahi hue aur
+    refusal chat me chala gaya. Ab curly/smart quotes seedhe hote hain,
+    lowercase + spaces collapse, phir phrase matching hoti hai."""
+    low = (text or "").strip().lower()
+    for src, dst in (("’", "'"), ("‘", "'"), ("ʼ", "'"), ("`", "'"),
+                     ("“", '"'), ("”", '"'), ("«", '"'), ("»", '"')):
+        low = low.replace(src, dst)
+    return re.sub(r"\s+", " ", low)
+
+
 def _is_ai_refusal(text: str) -> bool:
-    """True when the text is an AI-model refusal (v2.6.43)."""
+    """True when the text is an AI-model refusal (v2.6.43; v2.6.55
+    curly-apostrophe normalisation + badi refusal list)."""
     if not text:
         return False
-    return any(p in text.strip().lower() for p in _AI_REFUSAL_PATTERNS)
+    low = _gate_norm(text)
+    return any(p in low for p in _AI_REFUSAL_PATTERNS)
 
 
 # v2.6.51 — gaali detection (Sanji: "koi gali de to use bhi roast kare
@@ -7149,6 +7243,10 @@ _GAALI_EXTRA = [
     "saala", "saale", "saali", "kutta", "kutti", "gadha", "gadhe",
     "ullu", "bakchod", "bakchodi", "haramkhor", "nalayak", "nikamma",
     "bewakoof", "stupid", "idiot", "dickhead", "bc", "mc", "bsdk",
+    # v2.6.55: aam misspellings — "maderchod" pehle detection se nikal
+    # jata tha (collapsed form bhi match nahi hoti thi).
+    "maderchod", "madarchod", "behnchod", "bhenchod", "chutia",
+    "chutya", "lavde", "lode", "bhosdika", "randwa", "gandfat",
     "मादरचोद", "बहनचोद", "भेनचोद", "चूतिया", "चूतिये", "गांडू",
     "हरामी", "कमीना", "कमीने", "साला", "साले", "कुत्ता", "कुत्ती",
     "गधा", "गधे", "बकचोद", "बकचोदी", "रंडी", "भोसड़ीके",
@@ -7202,7 +7300,13 @@ def _roast_back_context(user_name: str) -> str:
             "mat bolo — usse zyada tez wapas do. Sirf 1-2 short lines, ladki-bhasha "
             "('bajati hun', 'karungi'). Gaali chalegi (abe, saale, bakchod, chutiye "
             "type), par explicit sexual content, maa-behen wali sexual gaali, kisi "
-            "community/dharm pe hate, aur dhamki bilkul nahi.")
+            "community/dharm pe hate, aur dhamki bilkul nahi. "
+            # v2.6.55 escape hatch: chhote models gaali likhne se mana kar
+            # dete hain ("I'm sorry, but I can't help with that" live gaya
+            # tha) — bina gaali ke roast chalega, refusal kabhi nahi.
+            "Agar gaali likhne me dikkat ho to bina gaali ke savage beizzati "
+            "wala roast likh de — par sorry/refuse/lecture kabhi mat kar, "
+            "jawab roast hi hona chahiye, mana karna option hi nahi hai.")
 
 
 # v2.6.54 — never-say list: AI admission / creator naam / assistant-speak.
@@ -7293,7 +7397,9 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
         return False
     if len(text) > 400:
         return False
-    low = text.lower()
+    # v2.6.55: curly apostrophe/quotes normalise karke match karo —
+    # "I’m sorry, but I can’t..." live chat me nikal gaya tha.
+    low = _gate_norm(text)
     if any(p in low for p in ("raha hun", "raha hoon", "karunga", "batata hun",
                               "bolta hun", "karta hun", "bataunga", "jaunga")):
         return False
@@ -7626,27 +7732,28 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
     # answers instead of falling back to scripted lines.
     # v2.6.8: track what failed, per provider, for the owner's error reply.
     failed: dict[str, str] = {}
-    for provider in ai_provider_order():
-        for model in ai_model_order(provider):
-            if time.time() - _AI_LAST_429.get(model, 0) < _AI_COOLDOWN_SECS:
-                print(f"[chulbuli] AI model skipped (429 cooldown): {model}")
-                failed.setdefault(provider, "sab 429 cooldown")
-                continue
-            try:
-                out = await asyncio.to_thread(_ai_post, provider, model, messages)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[chulbuli] AI thread failed ({provider}/{model}): {exc!r}")
-                failed[provider] = "thread fail"
-                out = None
-            if _ai_reply_ok(out, text, chat_type, roast_back=bool(roast_back)):
-                _AI_LAST_ERROR = ""
-                # v2.6.54: markdown/label/full-stop wali AI safai.
-                return _clean_chat_reply(out[:500])
-            if out:
-                print(f"[chulbuli] AI reply rejected ({provider}/{model}): {(out or '')[:80]!r}")
-                failed[provider] = "reply reject hua (quality gate)"
-            elif out is None:
-                failed[provider] = _AI_LAST_POST_ERROR or "fail"
+    # v2.6.55: ek hi chain — roast-back me gaali-permissive models pehle
+    # (Qwen/GLM), normal chat me purana provider-first order.
+    for provider, model in _ai_chain(roast_back=bool(roast_back)):
+        if time.time() - _AI_LAST_429.get(model, 0) < _AI_COOLDOWN_SECS:
+            print(f"[chulbuli] AI model skipped (429 cooldown): {model}")
+            failed.setdefault(provider, "sab 429 cooldown")
+            continue
+        try:
+            out = await asyncio.to_thread(_ai_post, provider, model, messages)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] AI thread failed ({provider}/{model}): {exc!r}")
+            failed[provider] = "thread fail"
+            out = None
+        if _ai_reply_ok(out, text, chat_type, roast_back=bool(roast_back)):
+            _AI_LAST_ERROR = ""
+            # v2.6.54: markdown/label/full-stop wali AI safai.
+            return _clean_chat_reply(out[:500])
+        if out:
+            print(f"[chulbuli] AI reply rejected ({provider}/{model}): {(out or '')[:80]!r}")
+            failed[provider] = "reply reject hua (quality gate)"
+        elif out is None:
+            failed[provider] = _AI_LAST_POST_ERROR or "fail"
     _AI_LAST_ERROR = " | ".join(
         f"{AI_PROVIDERS[p]['label']}: {e}" for p, e in failed.items()
     ) or "AI fail — wajah pata nahi"
@@ -7707,6 +7814,11 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
                 _AI_LAST_ERROR = f"crash: {type(exc).__name__}"
                 ai = None
             facts = memory_facts(user_id) if user_id is not None else []
+            # v2.6.55 belt-and-braces: gate ke baad bhi koi refusal yahan
+            # tak aa jaye to use fail mano — roast/canned fallback chalega,
+            # English refusal kabhi chat me nahi jayega.
+            if ai and _is_ai_refusal(ai):
+                ai = None
             if ai:
                 reply = ai
             elif abusive:
@@ -7723,7 +7835,9 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
             reply = random.choice(CHAT_DEFAULT)
     except Exception as exc:  # noqa: BLE001 - chat must never go silent
         print(f"[chulbuli] chat_reply_ai failed: {exc!r}")
-        reply = random.choice(CHAT_DEFAULT)
+        # v2.6.55: crash pe bhi gaali ka jawab roast hi — sweet line nahi.
+        reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
+            else random.choice(CHAT_DEFAULT)
     try:
         if chat_id is not None and user_id is not None:
             record_exchange(chat_id, user_id, user_name, text, reply)
@@ -11735,6 +11849,8 @@ async def handle_roleplay_message(message: Message) -> bool:
         reply_to_name=_rn, reply_to_text=_rt,
         member_count=getattr(message.chat, "members_count", None),
         user_username=getattr(message.from_user, "username", "") or "")
+    if reply and _is_ai_refusal(reply):
+        reply = None  # v2.6.55: refusal roleplay me bhi kabhi nahi jayega
     if not reply:
         # v2.6.51: roleplay me bhi gaali ka jawab roast se, canned line se nahi.
         reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
@@ -17126,7 +17242,9 @@ async def group_text_handler(client: Client, message: Message):
                 user_username=getattr(message.from_user, "username", "") or "")
         except Exception as exc:  # noqa: BLE001 - chat must never go silent
             print(f"[chulbuli] chat reply failed: {exc!r}")
-            reply = random.choice(CHAT_DEFAULT)
+            # v2.6.55: crash pe bhi gaali ka jawab roast hi.
+            reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
+                else random.choice(CHAT_DEFAULT)
         await send_chat_reply(client, message, reply or random.choice(CHAT_DEFAULT))
 
 
@@ -17163,7 +17281,9 @@ async def private_text_handler(client: Client, message: Message):
             user_username=getattr(message.from_user, "username", "") or "")
     except Exception as exc:  # noqa: BLE001 - chat must never go silent
         print(f"[chulbuli] chat reply failed: {exc!r}")
-        reply = random.choice(CHAT_DEFAULT)
+        # v2.6.55: crash pe bhi gaali ka jawab roast hi.
+        reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
+            else random.choice(CHAT_DEFAULT)
     await send_chat_reply(client, message, reply or random.choice(CHAT_DEFAULT))
 
 
