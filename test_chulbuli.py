@@ -9542,7 +9542,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2660 version bumped", B.VERSION == "2.6.60", B.VERSION)
+    check("v2661 version bumped", B.VERSION == "2.6.61", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9737,7 +9737,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.60" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.61" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -12071,13 +12071,21 @@ async def main():
         check("v2660 DM context has group baatein",
               "Dost Log" in _blk60 and "baat number 24" in _blk60
               and "CROSS-CONTEXT" in _blk60, _blk60[:200])
-        # group block: familiarity only, DM content kabhi nahi
-        B.record_exchange(_u60, _u60, "Rahul", "ye meri private DM wali baat hai",
+        # v2.6.61: DM exchanges store + group block me DM baatein bhi
+        B.record_exchange(_u60, _u60, "Rahul", "ye meri DM wali baat hai",
                           "samajh gayi")
+        check("v2661 dm exchanges stored per user",
+              len(B.DATA["memory"][str(_u60)].get("dm_exchanges", [])) == 1
+              and B.DATA["memory"][str(_u60)]["dm_exchanges"][0]["u"]
+              == "ye meri DM wali baat hai")
+        for _i61x in range(25):
+            B.record_exchange(_u60, _u60, "Rahul", f"dm baat {_i61x}", "acha")
+        check("v2661 dm exchanges cap 20",
+              len(B.DATA["memory"][str(_u60)]["dm_exchanges"]) == 20)
         _gblk60 = B._cross_context_block(_u60, "group", "Rahul")
-        check("v2660 group context familiarity, no DM content",
-              "FAMILIARITY" in _gblk60
-              and "private DM wali baat" not in _gblk60, _gblk60[:200])
+        check("v2661 group context has DM baatein",
+              "CROSS-CONTEXT" in _gblk60 and "dm baat 24" in _gblk60,
+              _gblk60[:200])
         check("v2660 last_dm_ts recorded",
               B.DATA["memory"][str(_u60)].get("last_dm_ts", 0) > 0)
         # invite threshold: target 10-15, pehle nahi, threshold pe haan
@@ -12090,36 +12098,44 @@ async def main():
             _r61, _inv61 = B._maybe_dm_invite(_u61, "acha ji bol na")
         check("v2660 invite not before threshold", not _inv61)
         _r61, _inv61 = B._maybe_dm_invite(_u61, "acha ji bol na")
-        check("v2660 invite at threshold with line + pending button",
+        check("v2661 invite at threshold, text line only",
               _inv61 and _r61.startswith("acha ji bol na")
               and any(ln in _r61 for ln in B.DM_INVITE_LINES)
-              and _u61 in B._PENDING_DM_INVITE, _r61)
-        _kb60 = B.dm_invite_keyboard()
-        _btn60 = _kb60.inline_keyboard[0][0]
-        check("v2660 invite button deep link start=group",
-              _btn60.url == "https://t.me/ChulbuliGameBot?start=group"
-              and "DM" in _btn60.text, str(_btn60.url))
-        check("v2660 invite lines no roast word",
-              not any(B._has_roast_word(ln) for ln in B.DM_INVITE_LINES))
-        # 24h cooldown: threshold phir aaye to bhi invite nahi
+              and "start=group" not in _r61, _r61)
+        check("v2661 no invite button/deep-link machinery",
+              not hasattr(B, "dm_invite_keyboard")
+              and not hasattr(B, "_PENDING_DM_INVITE"))
+        check("v2661 invite lines 10+ varied, no roast word",
+              len(B.DM_INVITE_LINES) >= 10
+              and not any(B._has_roast_word(ln) for ln in B.DM_INVITE_LINES))
+        # 30-min min gap: turant threshold phir aaye to invite nahi
         B.DATA["memory"][str(_u61)]["group_chat_count"] = _tgt61 - 1
         _r61b, _inv61b = B._maybe_dm_invite(_u61, "aur bata")
-        check("v2660 invite 24h cooldown", not _inv61b)
-        # regular DM user skipped
+        check("v2661 invite 30-min min gap", not _inv61b)
+        # gap beetne ke baad agli threshold cycle pe phir invite
+        B.DATA["memory"][str(_u61)]["last_dm_invite_ts"] = \
+            int(time.time()) - 31 * 60
+        B.DATA["memory"][str(_u61)]["group_chat_count"] = _tgt61 - 1
+        _r61c, _inv61c = B._maybe_dm_invite(_u61, "aur bata")
+        check("v2661 invite repeats after next cycle + gap", _inv61c)
+        # regular DM user ko bhi invite (v2.6.61)
         _u62 = 660003
         B.DATA["memory"].pop(str(_u62), None)
         _m62 = B.get_memory(_u62)
         _m62["last_dm_ts"] = int(time.time()) - 3600
         _m62["group_chat_count"] = B._dm_invite_target(_u62) - 1
         _r62, _inv62 = B._maybe_dm_invite(_u62, "bol na")
-        check("v2660 regular DM user skipped", not _inv62)
-        # owner skipped
+        check("v2661 regular DM user also invited", _inv62)
+        # owner ko bhi invite (v2.6.61)
         _mown = B.get_memory(B.OWNER_ID)
         _saved_own_count = _mown.get("group_chat_count", 0)
-        _mown["group_chat_count"] = 99
+        _saved_own_invite = _mown.get("last_dm_invite_ts", 0)
+        _mown["group_chat_count"] = B._dm_invite_target(B.OWNER_ID) - 1
+        _mown["last_dm_invite_ts"] = 0
         _rown, _invown = B._maybe_dm_invite(B.OWNER_ID, "bol")
         _mown["group_chat_count"] = _saved_own_count
-        check("v2660 owner never invited", not _invown)
+        _mown["last_dm_invite_ts"] = _saved_own_invite
+        check("v2661 owner also invited", _invown)
         # toggle OFF disables
         B.DATA["toggles"]["dm_invite"] = False
         _u63 = 660004
@@ -12146,12 +12162,14 @@ async def main():
         if _obj60 is None:
             _obj60 = json.loads(json.dumps(B.DATA))
         check("v2660 export keeps group_exchanges",
-              len(_obj60["memory"][str(_u60)].get("group_exchanges", [])) == 20)
+              len(_obj60["memory"][str(_u60)].get("group_exchanges", [])) == 20
+              and len(_obj60["memory"][str(_u60)].get("dm_exchanges", [])) == 20)
         _saved_data60 = json.loads(json.dumps(B.DATA))
         try:
             B._import_apply(_obj60)
-            check("v2660 import keeps group_exchanges + dm_invite toggle",
+            check("v2660 import keeps exchanges + dm_invite toggle",
                   len(B.DATA["memory"][str(_u60)].get("group_exchanges", [])) == 20
+                  and len(B.DATA["memory"][str(_u60)].get("dm_exchanges", [])) == 20
                   and B.DATA["toggles"].get("dm_invite") is True)
         finally:
             B.DATA.clear()
@@ -12159,7 +12177,6 @@ async def main():
             B.save_data()
     finally:
         B.DATA["toggles"] = _saved_tg60
-        B._PENDING_DM_INVITE.clear()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
