@@ -3604,9 +3604,18 @@ async def main():
     _r268b = await B.ai_chat_reply("hello", "Tester", chat_id=-100301, user_id=111)
     check("v268 chain fail error", _r268b is None
           and "OpenRouter" in B._AI_LAST_ERROR and "429" in B._AI_LAST_ERROR)
+    # v2.6.56: raw error chat me kabhi nahi — debug toggle OFF (default)
+    # pe owner ko bhi in-character canned reply, ON pe hi asli error.
+    B.DATA["toggles"]["debug_errors"] = False
     _owner_r268 = await B.chat_reply_ai("hello", "Tester", chat_id=-100301, user_id=B.OWNER_ID)
-    check("v268 owner gets real error", _owner_r268.startswith("⚠️ AI error:")
-          and "429" in _owner_r268)
+    check("v2656 owner no raw error debug off",
+          _owner_r268 and "AI error" not in _owner_r268, _owner_r268)
+    B.DATA["toggles"]["debug_errors"] = True
+    _owner_dbg268 = await B.chat_reply_ai("hello", "Tester", chat_id=-100301, user_id=B.OWNER_ID)
+    check("v2656 owner gets real error debug on",
+          _owner_dbg268.startswith("⚠️ AI error:") and "429" in _owner_dbg268,
+          _owner_dbg268)
+    B.DATA["toggles"]["debug_errors"] = False
     _user_r268 = await B.chat_reply_ai("hello", "Tester", chat_id=-100301, user_id=111)
     check("v268 user gets scripted", _user_r268 and "AI error" not in _user_r268)
     check("v268 panel shows last error", "Last AI error" in B.owner_panel_text()
@@ -9529,7 +9538,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2655 version bumped", B.VERSION == "2.6.55", B.VERSION)
+    check("v2656 version bumped", B.VERSION == "2.6.56", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9724,7 +9733,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.55" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.56" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10459,7 +10468,7 @@ async def main():
               and B.chat_reply_text("kaise ho", "Ravi") in B.CHAT_HOW)
         # (h) quality gates: gaali roast passes, junk still rejected
         check("v2651 gate accepts gaali roast",
-              B._ai_reply_ok("abe saale bakchod, teri band bajati hun 😏",
+              B._ai_reply_ok("abe saale bakchod, gaali deke bhi beizzati teri hi hui 😏",
                              "abe chutiya", "group", roast_back=True))
         check("v2651 gate rejects empty/refusal/lecture/explicit roast",
               not B._ai_reply_ok("", "abe chutiya", "group", roast_back=True)
@@ -11147,7 +11156,7 @@ async def main():
           B._ai_reply_ok("Hello! How can I assist you today? 😊", "hi")
           and B._ai_reply_ok("haan haan main robot hu, battery khatam "
                              "hone wali hai charge kar de 😂", "ai ho")
-          and B._ai_reply_ok("abe saale bakchod, teri band bajati hun 😏",
+          and B._ai_reply_ok("abe saale bakchod, gaali deke bhi beizzati teri hi hui 😏",
                              "Madarchod hai tu", "group", roast_back=True)
           and B._ai_reply_ok("arre yaar, kya haal hai", "hi"))
     # (c) gaali detection variants -> roast mode
@@ -11308,6 +11317,198 @@ async def main():
             os.environ.pop("OPENROUTER_API_KEY", None)
         else:
             os.environ["OPENROUTER_API_KEY"] = _saved_key55
+
+    # ---- v2.6.56: personality + failover + character continuity (Sanji
+    # live transcript: boring one-liners, roast announcement, raw AI
+    # error chat me, "har ai ko pta ho kya bat hui hai") ----
+    # (a) persona: lively examples + personality + anti-repetition rules
+    check("v2656 persona lively examples",
+          "chai pee rahi thi" in B.AI_SYSTEM
+          and "bas 'ha'?" in B.AI_SYSTEM
+          and "tameez se baat kar varna roast khayega" in B.AI_SYSTEM
+          and "PERSONALITY" in B.AI_SYSTEM
+          and "tu kaisa hai" in B.AI_SYSTEM
+          and "kuch nhi, leti hui hu" not in B.AI_SYSTEM)
+    check("v2656 character card + continuity fn",
+          "CHARACTER CARD" in B.CHARACTER_CARD
+          and "announcement kabhi nahi" in B.CHARACTER_CARD)
+    # (b) roast announcement gate: announcement-only reject, asli roast pass
+    check("v2656 roast announcement rejected",
+          B._ai_reply_ok("abe gadhe, muh hai ya gutter? chal ab roast sun, "
+                         "teri band bajati hun 😏", "gaali", "private",
+                         roast_back=True) is False
+          and B._ai_reply_ok("chal ab roast karungi, sun le", "gaali",
+                             "private", roast_back=True) is False)
+    check("v2656 real roast passes gate",
+          B._ai_reply_ok("abe saale, gaali dene se pehle apni aukaat dekh, "
+                         "bakchodi me tu mujhse jeetega? 😂", "gaali",
+                         "private", roast_back=True) is True)
+    check("v2656 canned roast no announcement",
+          not any("roast sun" in ln or "band bajati" in ln
+                  for ln in B.CHAT_ROAST_BACK), str(B.CHAT_ROAST_BACK))
+    check("v2656 roast prompt bans announcement",
+          "ANNOUNCEMENT KABHI MAT KARO" in B._roast_back_context("Ravi"))
+    # (c) explicit crude -> savage roast deflect, explicit wapas nahi
+    check("v2656 explicit deflects savage",
+          all(B.is_gaali_text(ln) for ln in B.EXPLICIT_DEFLECTS)
+          and not any(B.is_explicit_text(ln) for ln in B.EXPLICIT_DEFLECTS),
+          str(B.EXPLICIT_DEFLECTS))
+    check("v2656 hindi crude explicit detected",
+          B.is_explicit_text("chut degi?") is True)
+    _saved_ai56 = B.DATA["toggles"].get("ai", True)
+    _saved_dbg56 = B.DATA["toggles"].get("debug_errors", False)
+    _saved_key56 = os.environ.get("OPENROUTER_API_KEY")
+    _saved_groq56 = os.environ.get("GROQ_API_KEY")
+    _saved_mistral56 = os.environ.get("MISTRAL_API_KEY")
+    _real_post56 = B._ai_post
+    B.DATA["toggles"]["ai"] = True
+    B.DATA["toggles"]["debug_errors"] = False
+    try:
+        _r56x = await B.chat_reply_ai("chut degi?", "Ravi", chat_id=9256,
+                                      user_id=9256, chat_type="private")
+        check("v2656 crude line savage deflect",
+              _r56x in B.EXPLICIT_DEFLECTS, _r56x)
+        # (d) chain expanded: muse-ember in, saare live free models in
+        check("v2656 chain expanded muse-ember",
+              "meta/muse-ember-1.1:free" in B.AI_MODELS
+              and "z-ai/glm-5.3:free" in B.AI_MODELS
+              and B.AI_MODELS[-1] == "openrouter/free"
+              and len(B.AI_MODELS) == len(set(B.AI_MODELS)))
+        # (e) total failure -> in-character canned, raw error kabhi nahi
+        os.environ["OPENROUTER_API_KEY"] = "sk-or-test56"
+        os.environ["GROQ_API_KEY"] = "gsk_test56"
+        os.environ["MISTRAL_API_KEY"] = "mstrl_test56"
+        B._AI_LAST_429.clear()
+
+        def _fail56(provider, model, messages):
+            B._AI_LAST_POST_ERROR = "429 (free limit)"
+            return None
+
+        B._ai_post = _fail56
+        _r56o = await B.chat_reply_ai("hello", "Sanji", chat_id=9257,
+                                      user_id=B.OWNER_ID,
+                                      chat_type="private")
+        _r56u = await B.chat_reply_ai("hello", "Ravi", chat_id=9258,
+                                      user_id=9258, chat_type="private")
+        check("v2656 total failure canned no raw error",
+              "AI error" not in _r56o and "AI error" not in _r56u
+              and bool(_r56o) and bool(_r56u), str((_r56o, _r56u)))
+        # error turn history me nahi gaya
+        _hist56 = B.DATA.get("history", {}).get("9257", [])
+        check("v2656 error turn not in history",
+              not any((t.get("t") or "").startswith("⚠️ AI error")
+                      for t in _hist56), str(_hist56))
+        # (f) continuity: har provider ko ek jaisa messages payload
+        B.DATA["history"]["9259"] = [
+            {"u": "Ravi", "uid": 9259, "t": "hello", "c": 0, "ts": 1},
+            {"u": "Chulbuli", "uid": 0, "t": "hieee hero, kya haal hai",
+             "c": 1, "ts": 2},
+            {"u": "Ravi", "uid": 9259, "t": "kya kar rahi hai", "c": 0,
+             "ts": 3},
+            {"u": "Chulbuli", "uid": 0, "t": "chai pee rahi thi, tu bata",
+             "c": 1, "ts": 4},
+        ]
+        _seen56 = []
+
+        def _cap56(provider, model, messages):
+            _seen56.append((provider, [dict(m) for m in messages]))
+            return None
+
+        B._ai_post = _cap56
+        B._AI_LAST_429.clear()
+        await B.ai_chat_reply("ha", "Ravi", chat_id=9259, user_id=9259,
+                              chat_type="private")
+        _provs56 = {p for p, _ in _seen56}
+        _payloads56 = {json.dumps(m, sort_keys=True) for _, m in _seen56}
+        _sys56 = _seen56[0][1][0]["content"] if _seen56 else ""
+        check("v2656 identical payload every provider",
+              len(_provs56) >= 3 and len(_payloads56) == 1,
+              str((_provs56, len(_payloads56))))
+        check("v2656 payload character card + last replies",
+              "CHARACTER CARD" in _sys56
+              and "MERI AAKHRI LINES" in _sys56
+              and "chai pee rahi thi, tu bata" in _sys56
+              and "repeat mat karo" in _sys56, _sys56[-400:])
+        # (g) _ai_post: 404 cooldown + mistral transient retry + status
+        import urllib.request as _ur56
+        import urllib.error as _ue56
+        _real_uo56 = _ur56.urlopen
+        B._ai_post = _real_post56
+        B._AI_LAST_429.clear()
+
+        def _raise404(req, timeout=None):
+            raise _ue56.HTTPError(req.full_url, 404, "Not Found", None,
+                                  io.BytesIO(b'{"error":{"message":'
+                                             b'"model not found"}}'))
+
+        _ur56.urlopen = _raise404
+        try:
+            _r404 = B._ai_post("openrouter", "meta/muse-ember-1.1:free",
+                               [{"role": "user", "content": "hi"}])
+        finally:
+            _ur56.urlopen = _real_uo56
+        check("v2656 404 cooldown + status parsed",
+              _r404 is None
+              and "meta/muse-ember-1.1:free" in B._AI_LAST_429
+              and "404" in B._AI_LAST_POST_ERROR, B._AI_LAST_POST_ERROR)
+        _calls_m56 = []
+
+        class _Resp56:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"choices": [{"message": {
+                    "content": "abe saale, roast kha le 😂"}}]}).encode()
+
+        def _mistral_flaky(req, timeout=None):
+            _calls_m56.append(1)
+            if len(_calls_m56) == 1:
+                raise _ue56.HTTPError(req.full_url, 503, "Unavailable",
+                                      None, io.BytesIO(b"{}"))
+            return _Resp56()
+
+        _ur56.urlopen = _mistral_flaky
+        try:
+            _rm56 = B._ai_post("mistral", "mistral-small-latest",
+                               [{"role": "user", "content": "hi"}])
+        finally:
+            _ur56.urlopen = _real_uo56
+        check("v2656 mistral transient retry succeeds",
+              _rm56 == "abe saale, roast kha le 😂"
+              and len(_calls_m56) == 2, str((_rm56, len(_calls_m56))))
+        # mistral 400: generic "error" nahi, asli status + wajah
+        def _raise400(req, timeout=None):
+            raise _ue56.HTTPError(
+                req.full_url, 400, "Bad Request", None,
+                io.BytesIO(b'{"error":{"message":"bad model"}}'))
+
+        _ur56.urlopen = _raise400
+        try:
+            _r400 = B._ai_post("mistral", "mistral-small-latest",
+                               [{"role": "user", "content": "hi"}])
+        finally:
+            _ur56.urlopen = _real_uo56
+        check("v2656 mistral error status not generic",
+              _r400 is None and B._AI_LAST_POST_ERROR.startswith("400")
+              and "bad model" in B._AI_LAST_POST_ERROR,
+              B._AI_LAST_POST_ERROR)
+        B._AI_LAST_429.clear()
+    finally:
+        B._ai_post = _real_post56
+        B.DATA["toggles"]["ai"] = _saved_ai56
+        B.DATA["toggles"]["debug_errors"] = _saved_dbg56
+        for _k56, _v56 in (("OPENROUTER_API_KEY", _saved_key56),
+                           ("GROQ_API_KEY", _saved_groq56),
+                           ("MISTRAL_API_KEY", _saved_mistral56)):
+            if _v56 is None:
+                os.environ.pop(_k56, None)
+            else:
+                os.environ[_k56] = _v56
+
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
