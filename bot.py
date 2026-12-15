@@ -226,7 +226,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.59"
+VERSION = "2.6.60"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -345,7 +345,7 @@ DEFAULT_USER = {
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": True, "voice_reply": False, "debug_errors": False},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": True, "voice_reply": False, "debug_errors": False, "dm_invite": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -371,6 +371,8 @@ def load_data() -> dict:
         data["toggles"].setdefault("voice_reply", False)
         # v2.6.56: raw AI error chat me kabhi nahi — sirf debug ON ho to.
         data["toggles"].setdefault("debug_errors", False)
+        # v2.6.60: group me 10-15 baaton ke baad DM invite (Sanji).
+        data["toggles"].setdefault("dm_invite", True)
         # v2.6.53: Sanji ne kaha "abhi ke liye voice wala rahne do" —
         # v2.6.52 ne voice_reply=True data.json me save kar diya hoga,
         # isliye ek-baari migration: pehli baar force OFF, uske baad
@@ -642,7 +644,8 @@ def extract_facts(uid: int, text: str) -> list:
     return added
 
 
-def record_exchange(chat_id: int, user_id: int, user_name: str, user_text: str, bot_text: str) -> None:
+def record_exchange(chat_id: int, user_id: int, user_name: str, user_text: str, bot_text: str,
+                    chat_title: str | None = None) -> None:
     """Save one user<->Chulbuli exchange to history + bump memory counters."""
     hist = DATA.setdefault("history", {}).setdefault(str(chat_id), [])
     now = int(time.time())
@@ -658,9 +661,159 @@ def record_exchange(chat_id: int, user_id: int, user_name: str, user_text: str, 
     while len(hist) > MEMORY_HISTORY_MAX:
         hist.pop(0)
     mem = get_memory(user_id)
-    mem["last_seen"] = int(time.time())
+    mem["last_seen"] = now
     mem["msgs"] = mem.get("msgs", 0) + 1
+    # v2.6.60 (Sanji): har person ki memory group<->DM dono jagah —
+    # group me kya baat hui thi, DM me aaye to wahi yaad rahe.
+    if chat_id is not None and chat_id < 0:
+        mem["last_group_id"] = chat_id
+        mem["last_group_title"] = (chat_title or "").strip()
+        mem["last_group_ts"] = now
+        if (user_text or "").strip() and not is_explicit_text(user_text) \
+                and not (bot_text or "").strip().startswith("⚠️ AI error"):
+            gx = mem.setdefault("group_exchanges", [])
+            gx.append({"g": (chat_title or "").strip(), "gid": chat_id,
+                       "u": (user_text or "")[:MEMORY_HISTORY_TEXT_MAX],
+                       "b": (bot_text or "")[:MEMORY_HISTORY_TEXT_MAX],
+                       "ts": now})
+            while len(gx) > GROUP_EXCHANGES_MAX:
+                gx.pop(0)
+    elif chat_id is not None and chat_id > 0:
+        mem["last_dm_ts"] = now
     save_data()
+
+
+# ---------------------------------------------------------------------------
+# v2.6.60 — DM invite + per-user cross-context memory (Sanji: "pahle
+# normal bate kare 10-15, fir kahe dm me bat karte hai aa jao, jisse
+# hamare pass jyada members ho; har person ki data/memory ho — group me
+# kya bola tha, ab dm me yahi hai, sab yaad rakhe").
+# Memory fields (DATA["memory"][uid], export/import me saath jate hain):
+#   group_exchanges: [{g, gid, u, b, ts}] last 20 group exchanges
+#   last_group_title/id/ts, last_dm_ts
+#   group_chat_count (invite ke baad reset), last_dm_invite_ts
+# ---------------------------------------------------------------------------
+GROUP_EXCHANGES_MAX = 20
+DM_INVITE_COOLDOWN_SECS = 24 * 3600     # ek user ko 24h me max 1 invite
+DM_REGULAR_WINDOW_SECS = 7 * 24 * 3600  # 7 din me DM kiya = regular, invite nahi
+DM_INVITE_LINES = [
+    "yahan sab dekh rahe hain 😏 DM me aaja, wahan aaram se baat karte hain",
+    "group me sab sun rahe hain yaar, DM me aa na, wahan khul ke baat hogi 🙂",
+    "itni baatein ho gayi yahan, ab DM me aaja, wahan sirf hum dono honge 😌",
+    "sun, DM me aaja — wahan bina sabke saamne wali baat karte hain 💬",
+    "yahan shor bahut hai 😂 DM me aa, aaram se baith ke baat karte hain",
+    "ek kaam kar, DM me aaja — wahan teri saari baatein sunungi, pakka 🙂",
+    "group wali baat to ho gayi, ab DM me aa ja, wahan aur maza aayega 😏",
+    "arre DM me bhi to aaya kar, wahan baat karne ka alag hi scene hai 💕",
+    "chal ab DM me milte hain, yahan sab taad rahe hain 😄",
+]
+# Invite line ke saath button lagane ke liye pending flag (uid -> ts).
+# send_chat_reply ise consume karke last bubble pe button lagata hai.
+_PENDING_DM_INVITE: dict[int, int] = {}
+
+
+def dm_invite_on() -> bool:
+    return bool(DATA.get("toggles", {}).get("dm_invite", True))
+
+
+def _dm_invite_target(uid: int) -> int:
+    """10-15 ke beech per-user fixed target — har user ke liye alag,
+    taaki invite natural lage, ghadi dekh ke nahi."""
+    return 10 + (abs(int(uid)) % 6)
+
+
+def dm_invite_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton(
+        "💬 DM me baat karo",
+        url="https://t.me/ChulbuliGameBot?start=group")]])
+
+
+def _maybe_dm_invite(uid: int, reply: str, *, abusive: bool = False,
+                     explicit: bool = False) -> tuple[str, bool]:
+    """Group exchange count karo; 10-15 baaton ke baad reply ke saath
+    natural DM invite jodo. Returns (reply, invited). Anti-spam: 24h
+    me ek invite, regular DM wale ko invite nahi, owner ko kabhi nahi,
+    gaali/explicit ke beech invite nahi (count bhi nahi badhta)."""
+    if uid is None or uid == OWNER_ID or not dm_invite_on():
+        return reply, False
+    if abusive or explicit or not (reply or "").strip():
+        return reply, False
+    mem = get_memory(uid)
+    now = int(time.time())
+    mem["group_chat_count"] = int(mem.get("group_chat_count", 0) or 0) + 1
+    if mem["group_chat_count"] < _dm_invite_target(uid):
+        return reply, False
+    # Threshold aa gaya — ab shartein check karo; na mile to count
+    # reset, taaki agli baar phir 10-15 baaton ke baad hi mauka aaye.
+    mem["group_chat_count"] = 0
+    if now - int(mem.get("last_dm_invite_ts", 0) or 0) < DM_INVITE_COOLDOWN_SECS:
+        return reply, False
+    if now - int(mem.get("last_dm_ts", 0) or 0) < DM_REGULAR_WINDOW_SECS \
+            and int(mem.get("last_dm_ts", 0) or 0) > 0:
+        return reply, False  # ye to DM me aata hi hai, invite bekaar
+    mem["last_dm_invite_ts"] = now
+    _PENDING_DM_INVITE[uid] = now
+    log_event("DM invite group me bheja")
+    return reply.rstrip() + "\n" + random.choice(DM_INVITE_LINES), True
+
+
+def _cross_context_block(uid: int | None, chat_type: str | None,
+                         user_name: str = "") -> str:
+    """Group<->DM continuity prompt block (v2.6.60). DM me: group ki
+    baatein yaad dilao. Group me: sirf familiarity — DM ki private
+    baat group me kabhi quote nahi hoti."""
+    if uid is None:
+        return ""
+    mem = (DATA.get("memory", {}) or {}).get(str(uid)) or {}
+    who = user_name or "ye user"
+    if chat_type == "private":
+        gx = [e for e in (mem.get("group_exchanges") or [])
+              if isinstance(e, dict) and (e.get("u") or e.get("b"))]
+        if not gx:
+            return ""
+        title = (mem.get("last_group_title") or "").strip()
+        where = f"group '{title}'" if title else "group"
+        lines = []
+        for e in gx[-8:]:
+            u = " ".join((e.get("u") or "").split())[:160]
+            b = " ".join((e.get("b") or "").split())[:160]
+            if u:
+                lines.append(f"{who}: {u}")
+            if b:
+                lines.append(f"Chulbuli: {b}")
+        if not lines:
+            return ""
+        return (f"CROSS-CONTEXT MEMORY — {who} wahi hai jo {where} me tumse "
+                "baat karta tha, ab DM me aaya hai. Wahan ye baatein hui "
+                "thi (purani se nayi):\n" + "\n".join(lines) +
+                "\nInhi baaton ko yaad rakh ke baat aage badhao — aise "
+                "mat bolo jaise pehli baar mile ho. Group wali baat ka "
+                "reference naturally do, list mat banao.")
+    if chat_type == "group":
+        last_dm = int(mem.get("last_dm_ts", 0) or 0)
+        if last_dm and time.time() - last_dm < DM_REGULAR_WINDOW_SECS:
+            return (f"FAMILIARITY — {who} se tumhari DM me bhi baat hoti "
+                    "hai, ye tumhara jaan-pehchan wala hai, usi apnepan "
+                    "se bolo. Lekin DM me hui koi private baat group me "
+                    "kabhi mat kholo ya quote karo.")
+    return ""
+
+
+def _group_arrival_greeting(uid: int | None, name: str = "") -> str:
+    """DM me group se aaye user ka greeting — group wali baat yaad
+    karke (v2.6.60). Group memory na ho to generic warm line."""
+    mem = (DATA.get("memory", {}) or {}).get(str(uid)) or {} if uid else {}
+    gx = [e for e in (mem.get("group_exchanges") or []) if isinstance(e, dict)]
+    title = (mem.get("last_group_title") or "").strip()
+    who = name or "hero"
+    if gx and title:
+        return (f"aa gaya tu {who} 😏 '{title}' group me baat adhuri reh "
+                "gayi thi, yahan aaram se baat karte hain — bol, kya scene hai")
+    if gx:
+        return (f"aa gaya tu {who} 😏 group wali baat yahan continue "
+                "karte hain — bol, kya scene hai")
+    return f"hiee {who} 💕 aa gaya DM me, bol kya scene hai"
+
 
 
 def display_name(user_obj) -> str:
@@ -1580,6 +1733,17 @@ async def cmd_start_help(client: Client, message: Message):
                 f"hiee {display_name(message.from_user)} 💕 group join request "
                 "se aaye ho na? admins approve kar denge, tab tak mujh se bat "
                 "kar lo — games, music, masti sab hai yahan 🙂\n\n"
+                + START_TEXT.format(name=display_name(message.from_user)),
+                reply_markup=main_menu_keyboard(message.from_user.id))
+            return
+        if payload == "group":
+            # v2.6.60: group ke DM-invite button se aaya user — group
+            # wali baat yaad karke greeting, phir normal welcome.
+            await safe_reply(
+                message,
+                _group_arrival_greeting(message.from_user.id,
+                                        display_name(message.from_user))
+                + "\n\n"
                 + START_TEXT.format(name=display_name(message.from_user)),
                 reply_markup=main_menu_keyboard(message.from_user.id))
             return
@@ -8049,6 +8213,11 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
         head_parts.append(ctx)
     head_parts.append(_smart_context(user_name, user_id, chat_type,
                                      user_username))
+    # v2.6.60: group<->DM memory — DM me group ki baatein yaad,
+    # group me sirf familiarity (private baat kabhi quote nahi).
+    _cross = _cross_context_block(user_id, chat_type, user_name)
+    if _cross:
+        head_parts.append(_cross)
     current_ctx = _current_message_context(user_name, reply_to_name, reply_to_text)
     tail_parts: list[str] = []
     if facts:
@@ -8171,7 +8340,8 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
                 user_name = mem_name
         ongoing = _conversation_ongoing(chat_id, user_id)
         abusive = is_gaali_text(text)
-        if is_explicit_text(text):
+        explicit = is_explicit_text(text)
+        if explicit:
             # v2.6.41 boundary — explicit 18+ content: deflect playfully
             # in character, never engage, in groups AND in DM.
             reply = random.choice(EXPLICIT_DEFLECTS)
@@ -8214,6 +8384,12 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
         reply = (reply or "").strip()
         if not reply:
             reply = random.choice(CHAT_DEFAULT)
+        # v2.6.60 (Sanji): group me 10-15 normal baaton ke baad reply
+        # ke saath DM invite + button (send_chat_reply button lagata
+        # hai _PENDING_DM_INVITE dekh ke).
+        if chat_type == "group" and user_id is not None:
+            reply, _invited = _maybe_dm_invite(
+                user_id, reply, abusive=abusive, explicit=explicit)
     except Exception as exc:  # noqa: BLE001 - chat must never go silent
         print(f"[chulbuli] chat_reply_ai failed: {exc!r}")
         log_event(f"chat_reply_ai error: {type(exc).__name__}")
@@ -8222,7 +8398,8 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
             else random.choice(CHAT_DEFAULT)
     try:
         if chat_id is not None and user_id is not None:
-            record_exchange(chat_id, user_id, user_name, text, reply)
+            record_exchange(chat_id, user_id, user_name, text, reply,
+                            chat_title=chat_title)
         elif user_id is not None:
             save_data()
     except Exception:  # noqa: BLE001
@@ -8601,7 +8778,8 @@ def _record_bubble_history(chat_id: int | None, whole: str, bubbles: list) -> No
 
 
 async def _deliver_chat_reply_bubbles(client, message: Message, text: str, *,
-                                      pause: bool, quote: bool):
+                                      pause: bool, quote: bool,
+                                      reply_markup=None):
     """Conversational reply deliver karo — kabhi voice note, warna text
     (kabhi kabhi do bubbles me, v2.6.54). Returns ([(sent, part), ...],
     voiced). pause = pehle bubble se pehle typing + natural delay (voice
@@ -8610,6 +8788,10 @@ async def _deliver_chat_reply_bubbles(client, message: Message, text: str, *,
     if _should_voice_reply(text, message.chat.id < 0):
         sent = await _send_voice_reply(client, message, text)
         if sent is not None:
+            if reply_markup is not None:
+                # v2.6.60: voice ke saath button nahi lagta — chhota
+                # text follow-up button ke saath.
+                await safe_reply(message, "💬", reply_markup=reply_markup)
             return [(sent, text)], True
     bubbles = _split_bubbles(text)
     sent_parts = []
@@ -8624,6 +8806,8 @@ async def _deliver_chat_reply_bubbles(client, message: Message, text: str, *,
             await asyncio.sleep(random.uniform(BUBBLE_DELAY_MIN,
                                                BUBBLE_DELAY_MAX))
             kwargs = {}
+        if reply_markup is not None and i == len(bubbles) - 1:
+            kwargs["reply_markup"] = reply_markup
         sent_parts.append((await safe_reply(message, part, **kwargs), part))
     return sent_parts, False
 
@@ -8642,8 +8826,15 @@ async def send_chat_reply(client, message: Message, text: str):
     emoji reaction on their message. v2.6.52: kabhi-kabhi voice note me
     (DM ~25%, group ~10%, chhoti replies). ONLY chat replies go through
     here — commands, games, buttons and moderation stay instant text."""
+    # v2.6.60: DM invite wali reply pe deep-link button.
+    _markup = None
+    _uid = getattr(message.from_user, "id", None)
+    if message.chat.id < 0 and _uid in _PENDING_DM_INVITE:
+        _PENDING_DM_INVITE.pop(_uid, None)
+        _markup = dm_invite_keyboard()
     sent_parts, voiced = await _deliver_chat_reply_bubbles(
-        client, message, text, pause=True, quote=True)
+        client, message, text, pause=True, quote=True,
+        reply_markup=_markup)
     # v2.6.54: do bubbles gaye to history me bhi dono alag turns.
     _record_bubble_history(message.chat.id, text,
                            [part for _, part in sent_parts])
@@ -14004,6 +14195,7 @@ def _import_apply(obj: dict) -> dict:
     fresh["toggles"].setdefault("music", True)
     fresh["toggles"].setdefault("join_request_dm", True)
     fresh["toggles"].setdefault("debug_errors", False)
+    fresh["toggles"].setdefault("dm_invite", True)
     fresh.setdefault("ai_provider", "gemini")
     fresh.setdefault("ai_keys", {})
     fresh.setdefault("scheduled_broadcasts", [])
@@ -16624,6 +16816,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
                 [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
+                [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
@@ -16644,6 +16837,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
                 [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
+                [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
@@ -17724,6 +17918,12 @@ async def private_text_handler(client: Client, message: Message):
         return
     if not chat_on():
         return
+    # v2.6.60: group se pehli baar DM aaya user — greeting me group
+    # wali baat yaad karo, phir uske message ka jawab.
+    _mem60 = (DATA.get("memory", {}) or {}).get(str(message.from_user.id)) or {}
+    _first_dm60 = (not DATA.get("history", {}).get(str(message.chat.id))
+                   and bool(_mem60.get("group_exchanges"))
+                   and not int(_mem60.get("last_dm_ts", 0) or 0))
     # v2.3.0 — chat reply like a real person: typing, pause, quote, react
     # v2.5.8: show typing WHILE the AI thinks (see the group handler).
     await _send_typing(client, message.chat.id)
@@ -17740,6 +17940,10 @@ async def private_text_handler(client: Client, message: Message):
         # v2.6.55: crash pe bhi gaali ka jawab roast hi.
         reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
             else random.choice(CHAT_DEFAULT)
+    if _first_dm60 and reply:
+        reply = (_group_arrival_greeting(message.from_user.id,
+                                         display_name(message.from_user))
+                 + "\n" + reply)
     await send_chat_reply(client, message, reply or random.choice(CHAT_DEFAULT))
 
 
