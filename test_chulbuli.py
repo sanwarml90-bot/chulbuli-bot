@@ -9522,7 +9522,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2652 version bumped", B.VERSION == "2.6.52", B.VERSION)
+    check("v2653 version bumped", B.VERSION == "2.6.53", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9717,7 +9717,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.52" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.53" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10669,6 +10669,34 @@ async def main():
     _real_edge_v = B._edge_tts
     if B._edge_tts is None:
         B._edge_tts = object()  # gating tests: library present maan lo
+    # v2.6.53: voice default OFF + ek-baari migration (Sanji: "abhi ke
+    # liye voice wala rahne do") — panel se dobara ON ho sakta hai.
+    _blank_v = B._blank_data()
+    check("voice default OFF in blank data",
+          _blank_v["toggles"]["voice_reply"] is False
+          and _blank_v.get("voice_default_off_v2653") is True)
+    _mig_file = "/tmp/test_chulbuli_mig_v2653.json"
+    _old_data_file = B.DATA_FILE
+    try:
+        with open(_mig_file, "w", encoding="utf-8") as _fh:
+            json.dump({"users": {}, "chats": {},
+                       "toggles": {"voice_reply": True}}, _fh)
+        B.DATA_FILE = _mig_file
+        _mig = B.load_data()
+        check("voice migration forces saved ON to OFF once",
+              _mig["toggles"]["voice_reply"] is False
+              and _mig.get("voice_default_off_v2653") is True)
+        # Panel se ON karne ke baad (flag set) reload pe ON hi rahe
+        _mig["toggles"]["voice_reply"] = True
+        with open(_mig_file, "w", encoding="utf-8") as _fh:
+            json.dump(_mig, _fh)
+        _mig2 = B.load_data()
+        check("voice migration does not fight later panel ON",
+              _mig2["toggles"]["voice_reply"] is True)
+    finally:
+        B.DATA_FILE = _old_data_file
+        if os.path.exists(_mig_file):
+            os.remove(_mig_file)
     B.DATA.setdefault("toggles", {})["voice_reply"] = True
     check("voice gating DM 25% / group 10%",
           B._should_voice_reply("arre suno na", False, roll=0.24) is True
@@ -10869,6 +10897,13 @@ async def main():
     await B.owner_callbacks(client, _tq_v2)
     check("voice toggle flip OFF via panel",
           B.DATA["toggles"].get("voice_reply") is False)
+    _tq_v3 = FakeCallbackQuery("own:tg_voice_reply", uid=7966027018,
+                               message=FakeMessage("", uid=7966027018,
+                                                   chat_id=7966027018,
+                                                   ctype="private"))
+    await B.owner_callbacks(client, _tq_v3)
+    check("voice toggle flip back ON via panel (v2.6.53 re-enable)",
+          B.DATA["toggles"].get("voice_reply") is True)
     B._tts_voice_file = _orig_tts_file
     B._audio_duration = _orig_dur
     B._edge_tts = _real_edge_v

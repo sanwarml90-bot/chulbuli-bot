@@ -225,7 +225,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.52"
+VERSION = "2.6.53"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -298,13 +298,13 @@ DEFAULT_USER = {
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": True, "voice_reply": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": True, "voice_reply": False},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
             "ai_model": "auto", "ai_system": "",
             "force_join": {"channel": 0, "username": "", "title": "", "invite": ""},
-            "default_mode": "flirty"}
+            "default_mode": "flirty", "voice_default_off_v2653": True}
 
 
 def load_data() -> dict:
@@ -319,7 +319,14 @@ def load_data() -> dict:
         data["toggles"].setdefault("music", True)
         data["toggles"].setdefault("join_request_dm", True)
         data["toggles"].setdefault("auto_challenge", True)
-        data["toggles"].setdefault("voice_reply", True)
+        data["toggles"].setdefault("voice_reply", False)
+        # v2.6.53: Sanji ne kaha "abhi ke liye voice wala rahne do" —
+        # v2.6.52 ne voice_reply=True data.json me save kar diya hoga,
+        # isliye ek-baari migration: pehli baar force OFF, uske baad
+        # Owner Panel toggle normal chalega (dobara force nahi hoga).
+        if not data.get("voice_default_off_v2653"):
+            data["toggles"]["voice_reply"] = False
+            data["voice_default_off_v2653"] = True
         data.setdefault("banned_users", [])
         data.setdefault("sudos", [])
         data.setdefault("gift_codes", {})
@@ -7760,7 +7767,8 @@ def _reply_context(message) -> tuple[str, str, int | None]:
 # hai taaki har baar ek jaisi robotic na lage. Sirf conversational replies
 # (DM ~25%, group ~10%, chhoti replies) voice banti hain — commands, games,
 # moderation, broadcast, welcome, challenge teases hamesha text. Owner
-# Panel toggle "🎤 Voice Reply" (default ON). Koi bhi TTS/convert/send
+# Panel toggle "🎤 Voice Reply" (v2.6.53 se default OFF — Sanji:
+# "abhi ke liye voice wala rahne do"; panel se kabhi bhi ON kar sakta hai). Koi bhi TTS/convert/send
 # failure = text reply, reply kabhi kho nahi sakta.
 # ---------------------------------------------------------------------------
 VOICE_TTS_VOICE = "mr-IN-AarohiNeural"
@@ -7804,7 +7812,7 @@ def _speech_text(text: str) -> str:
 
 def _voice_reply_enabled() -> bool:
     return _edge_tts is not None and bool(
-        DATA.get("toggles", {}).get("voice_reply", True))
+        DATA.get("toggles", {}).get("voice_reply", False))
 
 
 def _should_voice_reply(text: str, is_group: bool,
@@ -15842,7 +15850,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
-                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', True) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
+                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
@@ -15861,7 +15869,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
-                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', True) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
+                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
