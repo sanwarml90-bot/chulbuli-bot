@@ -277,6 +277,17 @@ class FakeApp:
         m.text = text
         return m
 
+    voice_fail_ids = set()  # v2.6.52: ids where send_voice must raise
+
+    async def send_voice(self, chat_id, voice, **kwargs):
+        if chat_id in FakeApp.voice_fail_ids:
+            raise RuntimeError("voice send failed (test)")
+        FakeApp.calls.append(("send_voice", chat_id, voice, kwargs))
+        m = FakeMessage.__new__(FakeMessage)
+        FakeMessage._id += 1
+        m.id = FakeMessage._id
+        return m
+
     async def send_audio(self, chat_id, audio, **kwargs):
         FakeApp.calls.append(("send_audio", chat_id, audio, kwargs))
         m = FakeMessage.__new__(FakeMessage)
@@ -492,6 +503,7 @@ async def main():
         raise RuntimeError("Bot API down (test)")
     # Hermetic run: fresh data, and keep saves out of the repo's data.json
     B.DATA = B._blank_data()
+    B.DATA["toggles"]["voice_reply"] = False  # v2.6.52 hermetic (see voice tests)
     B.DATA_FILE = "/tmp/test_chulbuli_data.json"
     if os.path.exists(B.DATA_FILE):
         os.remove(B.DATA_FILE)
@@ -9510,7 +9522,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2651 version bumped", B.VERSION == "2.6.51", B.VERSION)
+    check("v2652 version bumped", B.VERSION == "2.6.52", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9705,7 +9717,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.51" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.52" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10649,6 +10661,218 @@ async def main():
           and "challenge_pending" in _ch3)
     B.GAMES.pop(-910003, None)
     _ch3.pop("challenge_pending", None)
+
+
+    # ---- v2.6.52: voice-note replies (Edge TTS Aarohi, mocked TTS) ----
+    import re as _re_v
+    import unittest.mock as _mock_v
+    _real_edge_v = B._edge_tts
+    if B._edge_tts is None:
+        B._edge_tts = object()  # gating tests: library present maan lo
+    B.DATA.setdefault("toggles", {})["voice_reply"] = True
+    check("voice gating DM 25% / group 10%",
+          B._should_voice_reply("arre suno na", False, roll=0.24) is True
+          and B._should_voice_reply("arre suno na", False, roll=0.26) is False
+          and B._should_voice_reply("arre suno na", True, roll=0.09) is True
+          and B._should_voice_reply("arre suno na", True, roll=0.11) is False)
+    check("voice gating long/link/error replies stay text",
+          B._should_voice_reply("x" * 300, False, roll=0.0) is False
+          and B._should_voice_reply("ye dekho https://example.com/x", False, roll=0.0) is False
+          and B._should_voice_reply("⚠️ AI error: kuch", False, roll=0.0) is False
+          and B._should_voice_reply("hi", False, roll=0.0) is False)
+    B.DATA["toggles"]["voice_reply"] = False
+    check("voice toggle OFF = always text",
+          B._should_voice_reply("arre suno na", False, roll=0.0) is False
+          and B._voice_reply_enabled() is False)
+    B.DATA["toggles"]["voice_reply"] = True
+    check("speech text: emoji/markdown/link strip + abbr + ending",
+          B._speech_text("**arre** suno na 😂💕 pls msg karna https://x.com/a")
+          == "arre suno na please message karna."
+          and B._speech_text("kya haal hai??") == "kya haal hai?"
+          and B._speech_text("soooo cute!!!") == "soo cute!",
+          B._speech_text("**arre** suno na 😂💕 pls msg karna https://x.com/a"))
+    _pros = [B._voice_prosody() for _ in range(200)]
+    check("voice prosody small random variation",
+          all(_re_v.fullmatch(r"[+-]\d+%", r) and -5 <= int(r[:-1]) <= 8
+              and _re_v.fullmatch(r"[+-]\d+Hz", p) and -2 <= int(p[:-2]) <= 4
+              for r, p in _pros)
+          and len({r for r, _ in _pros}) > 3)
+    # TTS file ban-na: fake Communicate (tone mp3) + asli ffmpeg opus convert
+    _tone_mp3 = "/tmp/test_voice_tone.mp3"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "sine=frequency=440:duration=1",
+                    "-codec:a", "libmp3lame", _tone_mp3], check=True)
+    _tts_calls_v = []
+
+    class _FakeCommunicate:
+        def __init__(self, text, voice, rate=None, pitch=None):
+            _tts_calls_v.append((text, voice, rate, pitch))
+
+        async def save(self, path):
+            shutil.copyfile(_tone_mp3, path)
+
+    class _FakeEdge:
+        Communicate = _FakeCommunicate
+
+    B._edge_tts = _FakeEdge
+    _ogg_v = await B._tts_voice_file("arre suno na 😂")
+    check("tts file: Aarohi voice + ogg/opus output",
+          _ogg_v is not None and os.path.exists(_ogg_v)
+          and os.path.getsize(_ogg_v) > 1000
+          and open(_ogg_v, "rb").read(4) == b"OggS"
+          and _tts_calls_v and _tts_calls_v[0][1] == "mr-IN-AarohiNeural"
+          and "😂" not in _tts_calls_v[0][0],
+          f"ogg={_ogg_v} calls={_tts_calls_v}")
+    if _ogg_v:
+        os.remove(_ogg_v)
+        os.rmdir(os.path.dirname(_ogg_v))
+    B._edge_tts = None
+    check("tts library missing = no voice, text fallback safe",
+          await B._tts_voice_file("arre suno na") is None
+          and B._should_voice_reply("arre suno na", False, roll=0.0) is False)
+    B._edge_tts = _real_edge_v if _real_edge_v is not None else object()
+    # Deliver path: mocked TTS file + duration, asli send_voice fake
+    _orig_tts_file = B._tts_voice_file
+    _orig_dur = B._audio_duration
+
+    async def _fake_tts_file(text):
+        _d = tempfile.mkdtemp(prefix="test-voice-")
+        _p = os.path.join(_d, "voice.ogg")
+        with open(_p, "wb") as _fh:
+            _fh.write(b"OggS" + b"0" * 2000)
+        return _p
+
+    async def _fake_dur(path):
+        return 3
+
+    B._tts_voice_file = _fake_tts_file
+    B._audio_duration = _fake_dur
+    FakeApp.calls.clear()
+    FakeMessage.outbox.clear()
+    _dm_v = FakeMessage("hi", uid=9204, name="Ravi", chat_id=9204, ctype="private")
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        _sent_v, _voiced_v = await B._deliver_chat_reply(
+            FakeApp(), _dm_v, "arre suno na, kahan the tum",
+            pause=False, quote=True)
+    _voice_calls = [c for c in FakeApp.calls if c[0] == "send_voice"]
+    check("voice DM deliver: voice note + record action, no text",
+          _voiced_v is True and len(_voice_calls) == 1
+          and _voice_calls[0][1] == 9204
+          and _voice_calls[0][3].get("reply_to_message_id") == _dm_v.id
+          and _voice_calls[0][3].get("duration") == 3
+          and any(c[0] == "chat_action" and "RECORD" in c[2]
+                  for c in FakeApp.calls)
+          and not FakeMessage.outbox,
+          f"calls={FakeApp.calls} outbox={FakeMessage.outbox}")
+    # Group voice: buffer me text + voice mark (context continue)
+    FakeApp.calls.clear()
+    FakeMessage.outbox.clear()
+    _grp_v = FakeMessage("chulbuli suno", uid=9205, name="Prince", chat_id=-920003)
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        await B.send_chat_reply(FakeApp(), _grp_v, "haan bolo, sun rahi hun")
+    _buf_v = B._chat_data(-920003).get("msg_buffer", [])
+    check("voice group deliver: buffer text + voice mark",
+          any(c[0] == "send_voice" for c in FakeApp.calls)
+          and _buf_v and _buf_v[-1].get("t") == "haan bolo, sun rahi hun"
+          and _buf_v[-1].get("voice") is True
+          and _buf_v[-1].get("bot") is True,
+          f"calls={FakeApp.calls} buf={_buf_v[-1:] if _buf_v else []}")
+    # TTS fail -> text; send fail -> text; toggle off -> text; long -> text
+    async def _tts_none(text):
+        return None
+
+    B._tts_voice_file = _tts_none
+    FakeMessage.outbox.clear()
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        _s2, _v2 = await B._deliver_chat_reply(
+            FakeApp(), FakeMessage("hi", uid=9204, chat_id=9204, ctype="private"),
+            "arre suno na", pause=False, quote=True)
+    check("voice TTS failure falls back to text",
+          _v2 is False and any("arre suno na" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    B._tts_voice_file = _fake_tts_file
+    FakeApp.voice_fail_ids.add(9204)
+    FakeMessage.outbox.clear()
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        _s3, _v3 = await B._deliver_chat_reply(
+            FakeApp(), FakeMessage("hi", uid=9204, chat_id=9204, ctype="private"),
+            "arre suno na", pause=False, quote=True)
+    FakeApp.voice_fail_ids.discard(9204)
+    check("voice send failure falls back to text",
+          _v3 is False and any("arre suno na" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    B.DATA["toggles"]["voice_reply"] = False
+    FakeApp.calls.clear()
+    FakeMessage.outbox.clear()
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        _s4, _v4 = await B._deliver_chat_reply(
+            FakeApp(), FakeMessage("hi", uid=9204, chat_id=9204, ctype="private"),
+            "arre suno na", pause=False, quote=True)
+    check("voice toggle OFF deliver = text, no TTS call",
+          _v4 is False and not any(c[0] == "send_voice" for c in FakeApp.calls)
+          and any("arre suno na" in t for _, t in FakeMessage.outbox))
+    B.DATA["toggles"]["voice_reply"] = True
+    # Command output kabhi voice nahi
+    FakeApp.calls.clear()
+    FakeMessage.outbox.clear()
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        await B.cmd_bal(client, FakeMessage("/bal", uid=9203, chat_id=9203,
+                                            ctype="private"))
+    check("command reply never voice",
+          not any(c[0] == "send_voice" for c in FakeApp.calls)
+          and bool(FakeMessage.outbox), str(FakeMessage.outbox))
+    # Challenge tease kabhi voice nahi
+    _ch_v = B._chat_data(-920002)
+    _ch_v["challenge_pending"] = {"id": "bakra", "msg_id": 777,
+                                  "ts": int(time.time()),
+                                  "expires": int(time.time()) + 900}
+    FakeApp.calls.clear()
+    FakeMessage.outbox.clear()
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        _trig_v = await B._challenge_maybe_trigger(
+            client, FakeMessage("hello", uid=9202, name="Ravi", chat_id=-920002),
+            "hello")
+    check("challenge tease never voice",
+          _trig_v is True
+          and not any(c[0] == "send_voice" for c in FakeApp.calls)
+          and bool(FakeMessage.outbox), str(FakeMessage.outbox))
+    # Roleplay reply voice ho sakti hai
+    B._ROLEPLAY[920001] = {"scenario": "coffee", "starter": 9201,
+                           "turns": 0, "last": int(time.time())}
+    FakeApp.calls.clear()
+    FakeMessage.outbox.clear()
+    with _mock_v.patch.object(B.random, "random", lambda: 0.0):
+        _rp_v = await B.handle_roleplay_message(
+            FakeMessage("coffee kaisi hai", uid=9201, name="Ravi",
+                        chat_id=920001, ctype="private"))
+    B._ROLEPLAY.pop(920001, None)
+    check("roleplay reply can be voice note",
+          _rp_v is True
+          and any(c[0] == "send_voice" and c[1] == 920001
+                  for c in FakeApp.calls),
+          f"calls={FakeApp.calls} outbox={FakeMessage.outbox}")
+    # Owner Panel toggle button + flip
+    _tq_v = FakeCallbackQuery("own:toggles", uid=7966027018,
+                              message=FakeMessage("", uid=7966027018,
+                                                  chat_id=7966027018,
+                                                  ctype="private"))
+    FakeMessage.edits.clear()
+    await B.owner_callbacks(client, _tq_v)
+    _tg_v = [e for e in FakeMessage.edits if "Feature Toggles" in e[1]]
+    _cbs_v = _cbs_of(_tg_v[-1][2].get("reply_markup")) if _tg_v else []
+    check("voice toggle shows in toggles screen",
+          "own:tg_voice_reply" in _cbs_v, str(_cbs_v))
+    _tq_v2 = FakeCallbackQuery("own:tg_voice_reply", uid=7966027018,
+                               message=FakeMessage("", uid=7966027018,
+                                                   chat_id=7966027018,
+                                                   ctype="private"))
+    await B.owner_callbacks(client, _tq_v2)
+    check("voice toggle flip OFF via panel",
+          B.DATA["toggles"].get("voice_reply") is False)
+    B._tts_voice_file = _orig_tts_file
+    B._audio_duration = _orig_dur
+    B._edge_tts = _real_edge_v
+    B.DATA["toggles"]["voice_reply"] = False  # hermetic wapas
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

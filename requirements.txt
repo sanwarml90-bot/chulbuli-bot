@@ -20,3 +20,9 @@ pytgcalls==2.1.0; python_version < "3.10"
 # nixpacks.toml (phase fetch-ytdlp). The bot stays on Python 3.9 for
 # voice; the binary embeds its own Python 3.12+, which is what finally
 # makes the EJS solver real on Railway.
+# v2.6.52: voice-note replies — Microsoft Edge TTS hi-IN-SwaraNeural
+# (natural Hindi female voice). 7.4.2 requires Python >=3.9 (bot runs
+# 3.9 on Railway); pip resolves cp39 wheels for aiohttp & friends
+# (verified with pip download --python-version 39). Import is guarded
+# in bot.py — bina iske voice reply off, bot text pe chalta rahega.
+edge-tts==7.4.2

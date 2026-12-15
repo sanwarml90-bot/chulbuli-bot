@@ -216,8 +216,16 @@ try:
 except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] music: imageio-ffmpeg import failed: {exc!r}")
     _imageio_ffmpeg = None
+try:
+    # v2.6.52: voice-note replies (Microsoft Edge TTS, mr-IN-AarohiNeural).
+    # Optional/guarded like the music stack — bina iske bot text pe chalta
+    # rahega, voice reply kabhi reply ko nahi rokega.
+    import edge_tts as _edge_tts
+except Exception as exc:  # noqa: BLE001
+    print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
+    _edge_tts = None
 
-VERSION = "2.6.51"
+VERSION = "2.6.52"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -290,7 +298,7 @@ DEFAULT_USER = {
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": True, "voice_reply": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -310,6 +318,8 @@ def load_data() -> dict:
         data["toggles"].setdefault("ai", True)
         data["toggles"].setdefault("music", True)
         data["toggles"].setdefault("join_request_dm", True)
+        data["toggles"].setdefault("auto_challenge", True)
+        data["toggles"].setdefault("voice_reply", True)
         data.setdefault("banned_users", [])
         data.setdefault("sudos", [])
         data.setdefault("gift_codes", {})
@@ -7351,7 +7361,8 @@ def _smart_context(user_name: str, user_id: int | None, chat_type: str | None,
             "/autoplay; economy — /bal /daily /give /deposit /withdraw "
             "/toprich /rank; pyaar-masti — /hug /kiss /slap /couple /love "
             "/streak /crush /crushhint /propose /marry /ship /secretmsg "
-            "/roleplay /mode /dailymsg; group admins ke liye mod commands "
+            "/roleplay /mode /dailymsg; kabhi-kabhi voice note me bhi jawab "
+            "deti ho; group admins ke liye mod commands "
             "(/warn /mute /ban /kick /pin /purge /del /lock /slowmode "
             "/zombies /atag /utag /staff /joining). Poori list /help me hai. "
             "Jo command yahan nahi hai, wo invent mat karo.")
@@ -7677,7 +7688,8 @@ def _schedule_save_data(delay: float = 2.0) -> None:
 def record_recent(chat_id: int, user_id: int, user_name: str, text: str,
                   message_id: int | None = None, is_bot: bool = False,
                   reply_to_name: str = "", reply_to_text: str = "",
-                  reply_to_id: int | None = None) -> None:
+                  reply_to_id: int | None = None,
+                  voice: bool = False) -> None:
     """Remember a group message (v2.3.0 recent store; v2.6.51 persisted
     per-chat transcript). Two stores, one entry shape:
     DATA["recent"][chat] (last 20 — proactive picker + stats) and
@@ -7690,6 +7702,10 @@ def record_recent(chat_id: int, user_id: int, user_name: str, text: str,
     entry = {"u": user_id, "n": user_name or "koi",
              "t": (text or "")[:300], "ts": int(time.time()),
              "m": message_id or 0, "bot": bool(is_bot)}
+    if voice:
+        # v2.6.52: voice-note reply — transcript me text hi rehta hai
+        # (context continue rahe), bas mark ho jata hai ki boli thi.
+        entry["voice"] = True
     if reply_to_name:
         entry["r"] = reply_to_name
         entry["rt"] = (reply_to_text or "")[:160]
@@ -7735,14 +7751,205 @@ def _reply_context(message) -> tuple[str, str, int | None]:
     return name, quoted, sender_id
 
 
+# ---------------------------------------------------------------------------
+# v2.6.52 — voice-note replies (Sanji: "voice real girl ki trah honi
+# chahiye na ki ai jesi"). Microsoft Edge TTS mr-IN-AarohiNeural — young
+# natural female voice (Swara/Neerja/Uzma samples Sanji ko pasand nahi
+# aaye, "koi real jesi konsi hai wo use kro na" — Aarohi final). Har voice
+# note me rate/pitch thoda sa random badalta
+# hai taaki har baar ek jaisi robotic na lage. Sirf conversational replies
+# (DM ~25%, group ~10%, chhoti replies) voice banti hain — commands, games,
+# moderation, broadcast, welcome, challenge teases hamesha text. Owner
+# Panel toggle "🎤 Voice Reply" (default ON). Koi bhi TTS/convert/send
+# failure = text reply, reply kabhi kho nahi sakta.
+# ---------------------------------------------------------------------------
+VOICE_TTS_VOICE = "mr-IN-AarohiNeural"
+VOICE_DM_CHANCE = 0.25
+VOICE_GROUP_CHANCE = 0.10
+VOICE_MAX_CHARS = 220
+VOICE_MIN_CHARS = 3
+
+_EMOJI_RE = re.compile(
+    "[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D"
+    "\u2190-\u21FF\u2B00-\u2BFF\u2300-\u23FF]+")
+_URL_RE = re.compile(r"https?://\S+|www\.\S+|t\.me/\S+", re.IGNORECASE)
+# Chat abbreviations jo bole jaane par ajeeb lagte hain — poora shabd bolo.
+_SPEECH_ABBR = {
+    "pls": "please", "plz": "please", "msg": "message", "msgs": "messages",
+    "btw": "by the way", "omg": "oh my god", "lol": "haha",
+    "thnx": "thanks", "pic": "photo", "pics": "photos", "u": "you",
+    "gm": "good morning", "gn": "good night",
+}
+
+
+def _speech_text(text: str) -> str:
+    """Chat reply ko bolne layak banao: emoji/markdown/link hatao,
+    abbreviations kholo, zor wale punctuation ko natural karo. Roman
+    Hinglish jaisa hai waisa rehta hai — Aarohi use naturally bolti hai."""
+    t = _URL_RE.sub(" ", text or "")
+    t = _EMOJI_RE.sub(" ", t)
+    t = re.sub(r"[*_`#~>]+", "", t)
+    t = t.replace("\n", ". ")
+    t = re.sub(r"\b(" + "|".join(_SPEECH_ABBR) + r")\b",
+               lambda m: _SPEECH_ABBR[m.group(1).lower()], t,
+               flags=re.IGNORECASE)
+    t = re.sub(r"(.)\1{2,}", r"\1\1", t)          # soooo -> soo
+    t = re.sub(r"!{2,}", "!", t)
+    t = re.sub(r"\?{2,}", "?", t)
+    t = re.sub(r"\s+", " ", t).strip(" .")
+    if t and t[-1] not in ".!?…":
+        t += "."
+    return t
+
+
+def _voice_reply_enabled() -> bool:
+    return _edge_tts is not None and bool(
+        DATA.get("toggles", {}).get("voice_reply", True))
+
+
+def _should_voice_reply(text: str, is_group: bool,
+                        roll: float | None = None) -> bool:
+    """Voice note bane ya text? Toggle + chhoti reply + chance (DM 25%,
+    group 10%). Link wali ya owner-error wali reply kabhi voice nahi."""
+    if not _voice_reply_enabled():
+        return False
+    t = (text or "").strip()
+    if not (VOICE_MIN_CHARS <= len(t) <= VOICE_MAX_CHARS):
+        return False
+    low = t.lower()
+    if "http" in low or "t.me/" in low or t.startswith("⚠️"):
+        return False
+    if len(_speech_text(t)) < VOICE_MIN_CHARS:
+        return False
+    chance = VOICE_GROUP_CHANCE if is_group else VOICE_DM_CHANCE
+    return (random.random() if roll is None else roll) < chance
+
+
+def _voice_prosody() -> tuple[str, str]:
+    """Har voice note ki halki si alag speed/pitch — real girl har baar
+    bilkul ek jaisi nahi bolti."""
+    return (f"{random.randint(-5, 8):+d}%",
+            f"{random.randint(-2, 4):+d}Hz")
+
+
+async def _tts_voice_file(text: str) -> str | None:
+    """Reply text -> ogg/opus voice file ka path, ya None (koi bhi
+    failure). Caller file bhej ke delete karta hai."""
+    speech = _speech_text(text)
+    if _edge_tts is None or len(speech) < VOICE_MIN_CHARS:
+        return None
+    ffmpeg = music_ffmpeg_setup()
+    if not ffmpeg:
+        return None
+    folder = tempfile.mkdtemp(prefix="chulbuli-voice-")
+    mp3 = os.path.join(folder, "voice.mp3")
+    ogg = os.path.join(folder, "voice.ogg")
+    try:
+        rate, pitch = _voice_prosody()
+        communicate = _edge_tts.Communicate(
+            speech, VOICE_TTS_VOICE, rate=rate, pitch=pitch)
+        await asyncio.wait_for(communicate.save(mp3), timeout=25)
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg, "-y", "-v", "error", "-i", mp3, "-vn",
+            "-c:a", "libopus", "-b:a", "32k", "-ar", "48000", "-ac", "1",
+            ogg, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL)
+        await asyncio.wait_for(proc.wait(), timeout=20)
+        if proc.returncode != 0 or not os.path.exists(ogg) \
+                or os.path.getsize(ogg) < 1000:
+            raise RuntimeError("ffmpeg opus convert failed")
+        try:
+            os.remove(mp3)
+        except OSError:
+            pass
+        return ogg
+    except Exception as exc:  # noqa: BLE001 - voice fail = text reply
+        print(f"[chulbuli] voice reply TTS failed: {exc!r}")
+        for path in (mp3, ogg):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+        return None
+
+
+async def _audio_duration(path: str) -> int:
+    """Voice note ki duration (seconds) ffmpeg se; fail ho to 0 —
+    Telegram khud bhi nikaal leta hai, ye sirf waveform ke liye hai."""
+    ffmpeg = music_ffmpeg_setup()
+    if not ffmpeg:
+        return 0
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg, "-i", path, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE)
+        _, err = await asyncio.wait_for(proc.communicate(), timeout=10)
+        m = re.search(rb"Duration: (\d+):(\d+):(\d+)",
+                      err or b"")
+        if m:
+            return int(m.group(1)) * 3600 + int(m.group(2)) * 60 \
+                + int(m.group(3))
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+async def _send_voice_reply(client, message: Message, text: str):
+    """Voice note bhejo (quote karke). Success pe sent message, koi bhi
+    failure pe None — caller text bhej dega, reply kabhi nahi khoyega."""
+    try:
+        await client.send_chat_action(message.chat.id,
+                                      ChatAction.RECORD_AUDIO)
+    except Exception:  # noqa: BLE001
+        pass
+    path = await _tts_voice_file(text)
+    if not path:
+        return None
+    try:
+        duration = await _audio_duration(path)
+        return await client.send_voice(
+            message.chat.id, path, duration=duration,
+            reply_to_message_id=message.id)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] voice reply send failed: {exc!r}")
+        return None
+    finally:
+        try:
+            os.remove(path)
+            os.rmdir(os.path.dirname(path))
+        except OSError:
+            pass
+
+
+async def _deliver_chat_reply(client, message: Message, text: str, *,
+                              pause: bool, quote: bool):
+    """Conversational reply deliver karo — kabhi voice note, warna text.
+    Returns (sent, voiced). pause = typing indicator + natural delay
+    (sirf text path pe; voice path pe recording indicator + TTS ka time
+    hi natural pause hai)."""
+    if _should_voice_reply(text, message.chat.id < 0):
+        sent = await _send_voice_reply(client, message, text)
+        if sent is not None:
+            return sent, True
+    if pause:
+        await _send_typing(client, message.chat.id)
+        await asyncio.sleep(typing_delay(text))
+    kwargs = {"reply_to_message_id": message.id} if quote else {}
+    return await safe_reply(message, text, **kwargs), False
+
+
 async def send_chat_reply(client, message: Message, text: str):
     """Send a conversational reply like a real person: typing indicator, a
     short pause, then the message as a QUOTE of theirs, plus (sometimes) an
-    emoji reaction on their message. ONLY chat replies go through here —
-    commands, games, buttons and moderation stay instant."""
-    await _send_typing(client, message.chat.id)
-    await asyncio.sleep(typing_delay(text))
-    sent = await safe_reply(message, text, reply_to_message_id=message.id)
+    emoji reaction on their message. v2.6.52: kabhi-kabhi voice note me
+    (DM ~25%, group ~10%, chhoti replies). ONLY chat replies go through
+    here — commands, games, buttons and moderation stay instant text."""
+    sent, voiced = await _deliver_chat_reply(
+        client, message, text, pause=True, quote=True)
     if message.chat.id < 0:
         # Groups: remember the bot spoke (proactive anti-spam + continuity)
         _chat_data(message.chat.id)["last_bot_spoke"] = int(time.time())
@@ -7750,7 +7957,8 @@ async def send_chat_reply(client, message: Message, text: str):
                       getattr(sent, "id", None), is_bot=True,
                       reply_to_name=display_name(message.from_user),
                       reply_to_text=message.text or "",
-                      reply_to_id=getattr(message.from_user, "id", None))
+                      reply_to_id=getattr(message.from_user, "id", None),
+                      voice=voiced)
     await _maybe_react(client, message.chat.id, message.id)
     return sent
 
@@ -11330,7 +11538,8 @@ async def handle_roleplay_message(message: Message) -> bool:
                           reply_to_id=message.from_user.id)
     except Exception:  # noqa: BLE001 - history must never break a reply
         pass
-    await safe_reply(message, reply)
+    # v2.6.52: roleplay reply bhi kabhi voice note me (wahi chance/toggle).
+    await _deliver_chat_reply(app, message, reply, pause=False, quote=False)
     return True
 
 
@@ -15633,6 +15842,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
+                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', True) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
@@ -15651,6 +15861,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
+                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', True) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
