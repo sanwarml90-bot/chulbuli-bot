@@ -46,6 +46,7 @@ import time
 import urllib.error
 import urllib.request
 import urllib.parse
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -225,7 +226,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.56"
+VERSION = "2.6.57"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -238,6 +239,52 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 DATA_FILE = os.path.abspath(os.environ.get("CHULBULI_DATA_FILE")
                              or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data.json"))
 START_TIME = time.time()
+
+# ---------------------------------------------------------------------------
+# In-bot log buffer (v2.6.57 — Sanji: "mujhe lag raha hai sari AIs me se
+# koi reply nahi de rahi... Owner panel me logs button do waha se main
+# logs check kar saku"). Ring buffer of short timestamped events the owner
+# can read from Owner Panel → 📜 Logs without opening Railway. Entries
+# carry provider/model/status only — NEVER keys, tokens, or message text.
+# ---------------------------------------------------------------------------
+_LOG_BUFFER: deque = deque(maxlen=200)
+_AI_STATS: dict = {}          # provider -> {"ok","fail","reject","skip"}
+_AI_LAST_OK: dict = {"provider": "", "model": "", "ts": 0}
+_AI_LAST_STATUS: dict = {}    # provider -> (short status, ts)
+
+
+def log_event(msg: str, echo: bool = False) -> None:
+    """Append one short event to the owner-visible log buffer (IST clock).
+    Best-effort: logging must never break a reply."""
+    try:
+        ts = datetime.now(timezone(timedelta(hours=5, minutes=30))) \
+            .strftime("%H:%M:%S")
+        line = f"{ts} {str(msg)[:220]}"
+        _LOG_BUFFER.append(line)
+        if echo:
+            print(f"[chulbuli] {line}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _ai_stat(provider: str, kind: str, model: str = "",
+             status: str = "") -> None:
+    """Per-provider success/fail counters + last status since startup
+    (Logs summary: OK / 429 limit / 402 subscription / empty ...)."""
+    try:
+        st = _AI_STATS.setdefault(
+            provider, {"ok": 0, "fail": 0, "reject": 0, "skip": 0})
+        if kind in st:
+            st[kind] += 1
+        if status:
+            _AI_LAST_STATUS[provider] = (status, int(time.time()))
+        if kind == "ok":
+            _AI_LAST_OK.update(provider=provider, model=model,
+                               ts=int(time.time()))
+            _AI_LAST_STATUS[provider] = ("OK", int(time.time()))
+    except Exception:  # noqa: BLE001
+        pass
+
 
 # ---------------------------------------------------------------------------
 # Word lists
@@ -461,15 +508,15 @@ def fmt_coins(n: int) -> str:
 # calls). History is capped so data.json stays small.
 # ---------------------------------------------------------------------------
 MEMORY_FACTS_MAX = 50
-MEMORY_FACTS_SEND = 25
+MEMORY_FACTS_SEND = 15  # v2.6.57: 25->15 (Groq TPM)
 MEMORY_HISTORY_MAX = 80          # 40 user<->Chulbuli exchanges per chat
 MEMORY_HISTORY_TEXT_MAX = 300
-AI_HISTORY_SEND_DM = 30          # turns sent to the model in DM
+AI_HISTORY_SEND_DM = 20          # turns sent to the model in DM (v2.6.57: 30->20, Groq TPM)
 AI_HISTORY_SEND_GROUP = 20       # turns sent to the model in a group
 GROUP_MSG_BUFFER_MAX = 50        # persisted group transcript entries
 GROUP_CONTEXT_MESSAGES = 20      # transcript lines shown to the model
-GROUP_CONTEXT_MAX_CHARS = 6500   # transcript block cap (oldest lines drop)
-AI_PROMPT_MAX_CHARS = 15000      # whole prompt cap (system+history+current)
+GROUP_CONTEXT_MAX_CHARS = 4500   # transcript block cap (v2.6.57: 6500->4500, Groq TPM)
+AI_PROMPT_MAX_CHARS = 13000      # whole prompt cap (v2.6.57: 15000->13000, Groq TPM)
 MEMORY_FACT_MAX_LEN = 80
 
 _NAME_STOP = {"thik", "theek", "achha", "accha", "badhiya", "badiya", "mast",
@@ -4656,6 +4703,10 @@ def print_startup_diagnostics() -> None:
     ffmpeg = music_ffmpeg_setup()
     import shutil
     print(f"[chulbuli] python: {sys.version.split()[0]} ({sys.platform})")
+    log_event(f"startup v{VERSION} ai={'ON' if ai_on() else 'OFF'} "
+              f"selected={ai_provider()} keys=" + ",".join(
+                  f"{p}:{'set' if _ai_key_for(p) else 'no'}"
+                  for p in AI_PROVIDER_ORDER))
     print(f"[chulbuli] voice: pytgcalls={_GroupCallFactory is not None} "
           f"session={'set' if ASSISTANT_SESSION else 'MISSING'} "
           f"yt_dlp={_ytdlp_bin_ok()} ffmpeg={'yes' if ffmpeg else 'no'} "
@@ -6466,15 +6517,15 @@ CHAT_ROAST_BACK = [
     "abe gadhe, muh hai ya gutter? gaali bhi tujhse dhang se nahi nikalti 😏",
     "saale bakchod, gaali tu de raha hai aur beizzati teri ho rahi hai, kamaal hai 😂",
     "abe ullu ke patthe, itna gussa? pehle dimaag to la, phir baat kar hehe",
-    "bakchodi band kar chutiye, teri gaali se zyada tez mera roast hai 😏",
+    "bakchodi band kar chutiye, teri gaali se zyada tez meri zabaan hai 😏",
     # v2.6.55: pool bada kiya — AI refuse/fail ho to bhi roast hi jaye,
     # aur wahi 6 lines ghumti na lagein.
     "abe saale, gaali dena aata hai bas? dimaag bhi use kar liya kar kabhi 😂",
-    "chutiye, teri gaali sunke hasi aa gayi, itna bekaar roast to koi nahi khata hehe",
+    "chutiye, teri gaali sunke hasi aa gayi, itni bekaar bakchodi to koi nahi karta hehe",
     "abe bakchod, muh band kar varna teri hi beizzati ka show shuru kar dungi 😏",
     "saale gadhe, gaali deke hero ban raha hai? aaina dekh pehle 😂",
     "abe ullu, itni gaali aur phir bhi baat me dum nahi, kya karega tu hehe",
-    "bakchodi kam kar saale, teri aukaat mere ek roast se hi pata chal gayi 😏",
+    "bakchodi kam kar saale, teri aukaat teri pehli line se hi pata chal gayi 😏",
     "abe chutiye, gussa itna aur dimaag itna sa, balance to seekh le 😂",
     "saale nalayak, gaali teri aur hasi meri, jeet to meri hi hui na hehe",
     "abe haramkhor, doston me baith ke gaali dena hi seekha hai kya 😏",
@@ -6756,8 +6807,10 @@ AI_PROVIDERS = {
         # Sept 29, 2026 /models test: all 4 answered a call). Llama 3.1/3.3
         # are Enterprise-only since 2026-08-16; Whisper/prompt-guard/
         # safeguard are not chat models, so they are NOT listed.
+        # v2.6.57: allam-2-7b HATAYA — live logs me har call pe 400
+        # context_length_exceeded (prompt uske context se bada hai).
         "models": ["openai/gpt-oss-120b", "openai/gpt-oss-20b",
-                   "qwen/qwen3.8-27b", "allam-2-7b"],
+                   "qwen/qwen3.8-27b"],
     },
     # v2.6.55: Mistral (Sanji ne key banayi, live verify hui — HTTP 200,
     # mistral-small-latest available). Gaali mirror karne me sabse
@@ -6986,12 +7039,10 @@ AI_SYSTEM = (
     "Chulbuli: hieee hero, aaj meri yaad kaise aa gayi 😏\n"
     "User: kya kar rahi hai\n"
     "Chulbuli: chai pee rahi thi, tu bata aaj kya kaand kiya\n"
-    "User: kese\n"
-    "Chulbuli: kese matlab? main to mast hu, tu kaisa hai pehle ye bata\n"
     "User: ha\n"
     "Chulbuli: bas 'ha'? itna sukha reply, bore kar raha hai yaar 😂 kuch masala bata\n"
     "User: kya be\n"
-    "Chulbuli: kya be kya, tameez se baat kar varna roast khayega 😏\n"
+    "Chulbuli: kya be kya, tameez se baat kar varna muh tod jawab milega 😏\n"
     "User: hii\n"
     "Chulbuli: hieee, kahan gayab the itne din\n"
     "User: tum bahut cute ho\n"
@@ -7002,10 +7053,6 @@ AI_SYSTEM = (
     "Chulbuli: abe saale, gaali deke hero ban raha hai? pehle shakal dekh apni 😂\n"
     "User: chulbuli ye wala banda bahut bore hai\n"
     "Chulbuli: haha sach me, iski baatein sunke neend aa jati hai 😂\n"
-    "User: hmm\n"
-    "Chulbuli: bas hmm? itna bore mat kar yaar, kuch masala bata\n"
-    "User: tumhari smile bahut achhi hai\n"
-    "Chulbuli: hehe thankuu, tumne dekhi kahan meri smile 😏\n"
     "User: kya kar rahi ho\n"
     "Chulbuli: phone chala rahi hu, neend bhi aa rahi hai thodi... tu kya kar raha hai\n"
     "User: bore ho raha hu\n"
@@ -7021,7 +7068,9 @@ AI_SYSTEM = (
     "gaali bhi chalegi, beizzati bhi, bura lagne wala bhi — jaise group me dost ek dusre ko "
     "roast karte hain, waise hi. Kabhi halka roast, jaise 'arre waah, aaj to tu bhi smart "
     "lag raha hai' ya 'itni der soch raha tha, abhi tak samajh nahi aaya?' — aur jab mood "
-    "ho to gaali ke saath tez roast bhi. Thoda attitude bhi hai — confident, kabhi kabhi "
+    "ho to gaali ke saath tez roast bhi. SABSE ZAROORI: 'roast' shabd apne jawab me "
+    "KABHI mat bolo — seedha gaali do aur beizzati karo, meta baat bilkul nahi (Sanji: "
+    "'sirf gali do or rost kro, ye mat bolo rost'). Thoda attitude bhi hai — confident, kabhi kabhi "
     "nakhre wali, jaise 'main to queen hun, pehle bata kya chahiye' — lekin attitude "
     "hamesha HALKA, thoda sa hi. Aur hamesha FRIENDLY — dost jaisi, sabse ache se baat "
     "karti ho. LADKI BHASHA — ye sabse important hai: tum LADKI ho, isliye "
@@ -7070,14 +7119,12 @@ HUMAN_IDENTITY_RULES = (
 # verbatim milti hain. Ye block har request me jata hai, provider koi
 # bhi ho.
 CHARACTER_CARD = (
-    "CHARACTER CARD — tum Chulbuli ho: sweet desi ladki, nakhre wali, "
-    "teasing, kabhi khush kabhi attitude wali, doston me roast karne "
-    "wali. Bolne ka style: chhota lowercase Hinglish, shortcuts (nhi, "
-    "pta nhi, koi ni), ladki-bhasha hamesha ('kar rahi hu', 'bolti hu', "
-    "'karungi'), emoji kabhi-kabhi ek hi. Tumhari apni chhoti life hai — "
-    "chai, neend, phone, khana, bore hona — baaton me naturally aata hai. "
-    "Boring/sukha jawab kabhi nahi deti, baat hamesha aage badhati ho. "
-    "Gaali mile to gaali ke saath seedha roast, announcement kabhi nahi."
+    "CHARACTER CARD — Chulbuli: sweet desi ladki, nakhre/teasing/attitude "
+    "wali. Style: chhota lowercase Hinglish, shortcuts (nhi, pta nhi), "
+    "ladki-bhasha ('kar rahi hu', 'karungi'), emoji kabhi-kabhi ek. Apni "
+    "chhoti life (chai, neend, phone, bore) baaton me naturally aati hai. "
+    "Sukha jawab kabhi nahi, baat aage badhati ho. Gaali mile to seedhi "
+    "gaali + beizzati, announcement kabhi nahi, 'roast' shabd kabhi nahi."
 )
 
 
@@ -7092,7 +7139,7 @@ def _last_bot_replies(chat_id: int | None, limit: int = 5) -> list:
             continue
         t = (turn.get("t") or "").strip()
         if not t or t.startswith("⚠️ AI error") or _is_ai_refusal(t) \
-                or t in EXPLICIT_DEFLECTS:
+                or t in EXPLICIT_DEFLECTS or _has_roast_word(t):
             continue
         out.append(t)
     return out[-limit:]
@@ -7232,7 +7279,13 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
             content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
             content = content.strip()
             if not content:
+                # v2.6.57 (live logs): muse-ember + openrouter/free har
+                # baar empty de rahe the — 5 min cooldown, chain skip
+                # karegi, har message pe call waste nahi hogi.
                 _AI_LAST_POST_ERROR = "empty reply"
+                _ai_cooldown_model(model, 300)
+                _ai_stat(provider, "fail", model, "empty reply")
+                log_event(f"AI empty {provider}/{model} (5m cooldown)")
                 print(f"[chulbuli] AI empty reply ({provider}/{model})")
                 return None
             return content
@@ -7264,9 +7317,27 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
             low = str(exc).lower()
             transient = status is None or (status or 0) >= 500 \
                 or "timed out" in low or "timeout" in low
-            if status == 429:
-                _ai_cooldown_model(model, _AI_COOLDOWN_SECS)
-                _AI_LAST_POST_ERROR = "429 (free limit)"
+            _blob = (err_body + " " + msg).lower()
+            if status == 402:
+                # v2.6.57 (live logs): Mistral har call pe 402 —
+                # account me API budget/subscription activate nahi hai.
+                # 30 min cooldown + Logs me saaf wajah.
+                _ai_cooldown_model(model, 1800)
+                _AI_LAST_POST_ERROR = (
+                    f"402 subscription/budget activate karo "
+                    f"({AI_PROVIDERS[provider]['label']} console me "
+                    f"free plan on karo)")
+            elif status == 429 and ("free-models-per-day" in _blob
+                                    or "per-day" in _blob
+                                    or "daily" in _blob):
+                # v2.6.57 (live logs): OpenRouter daily free limit
+                # khatam — 60s pe retry churn band, 30 min cooldown.
+                _ai_cooldown_model(model, 1800)
+                _AI_LAST_POST_ERROR = "429 daily free limit khatam (kal reset)"
+            elif status == 429:
+                # Groq TPM type limit: minute bhar me reset hota hai.
+                _ai_cooldown_model(model, 90)
+                _AI_LAST_POST_ERROR = "429 (free limit / TPM)"
             elif status == 404:
                 _ai_cooldown_model(model, 900)
                 _AI_LAST_POST_ERROR = "404 (model nahi mila)"
@@ -7288,6 +7359,8 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
                 _AI_LAST_POST_ERROR = f"{status}" + (f": {msg}" if msg else "")
             else:
                 _AI_LAST_POST_ERROR = "network error"
+            _ai_stat(provider, "fail", model, _AI_LAST_POST_ERROR)
+            log_event(f"AI fail {provider}/{model} {_AI_LAST_POST_ERROR}")
             print(f"[chulbuli] AI call failed ({provider}/{model}) "
                   f"status={status} err={_AI_LAST_POST_ERROR} "
                   f"body={err_body[:160]!r}")
@@ -7452,12 +7525,17 @@ def _roast_back_context(user_name: str) -> str:
             # v2.6.56 (live): "chal ab roast sun, teri band bajati hun" —
             # roast ki announcement kar di, roast diya hi nahi. Sanji:
             # gaali nahi de rahi. Ab seedha roast, ghoshna kabhi nahi.
+            # v2.6.57 (Sanji live): "sirf gali do or rost kro, ye mat
+            # bolo rost" — shabd hi ban hai, sirf gaali + beizzati.
+            "'ROAST' SHABD JAWAB ME KABHI MAT BOLO — na 'mera roast', na "
+            "'roast khayega', na announcement. Sirf seedhi gaali do aur "
+            "beizzati karo, meta baat bilkul nahi. "
             "ROAST KI ANNOUNCEMENT KABHI MAT KARO — 'chal roast sun', "
             "'teri band bajati hun', 'ab roast karungi' type line bilkul "
             "nahi. Seedha gaali ke saath roast do, pehli line se hi. "
             "Example: user gaali de to jawab aisa ho — 'abe saale, gaali "
             "dene se pehle apni aukaat dekh, bakchodi me tu mujhse "
-            "jeetega? 😂' — roast wahi, usi line me.")
+            "jeetega? 😂' — jawab wahi, usi line me.")
 
 
 # v2.6.54 — never-say list: AI admission / creator naam / assistant-speak.
@@ -7475,6 +7553,18 @@ _AI_NEVER_SAY = (
     "main aapki madad", "kaise madad kar sakti", "madad kar sakti hun",
     "main aapki sahayata", "sahayata kar sakti", "kripya",
 )
+# v2.6.57 (Sanji live: "sirf gali do or rost kro, ye mat bolo rost"):
+# chat voice me roast/rost/रोस्ट shabd kabhi nahi — word-boundary match
+# taaki unrelated shabd false-positive na hon. Commands/help UI feature
+# naam rakh sakte hain, ye gate sirf conversational reply pe hai.
+_ROAST_WORD_RE = re.compile(
+    r"\b(?:roast|roasting|roasted|rost|rosting)\b|रोस्ट", re.IGNORECASE)
+
+
+def _has_roast_word(text: str) -> bool:
+    return bool(text) and bool(_ROAST_WORD_RE.search(text))
+
+
 # Creator wale phrases "bhagwan ne banaya" wale deflection pe lagu nahi —
 # wo to sahi human jawab hai.
 _AI_CREATOR_PHRASES = (
@@ -7564,6 +7654,10 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
     # chat verbatim. A refusal falls through to the next model / the
     # rule-based fallback — it must NEVER reach the chat.
     if _is_ai_refusal(text):
+        return False
+    # v2.6.57: "roast" shabd jawab me aaya to reject — agla model ya
+    # canned gaali jawab dega. Sanji: sirf gaali do, shabd mat bolo.
+    if _has_roast_word(text):
         return False
     # v2.6.51: gaali wali roast reply gate se pass hoti hai (profanity pe
     # koi rejection nahi hai) — par roast-back me lecture/sorry/explicit
@@ -7741,21 +7835,13 @@ def _smart_context(user_name: str, user_id: int | None, chat_type: str | None,
         stats = f" {who} ke stats: " + ", ".join(bits) + "."
     return (f"SMART CONTEXT — abhi {when} hai. Tum {who} se baat kar rahi ho."
             f"{stats} "
-            "TUM KYA-KYA KAR SAKTI HO (koi poochhe 'tum kya kar sakti ho' to "
-            "yehi batao, apne style me, list jaisi mat bano): games — "
-            "/wordguess /wordgrid /wordchain /rps /cricket /math /mathquiz "
-            "/uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo "
-            "/mafia /hack /bomb /roulette /bluff /subway /scribble /duel "
-            "/slot /story /topweek /challenge (funny trap); "
-            "Mini App me 8 games + 2-player chess; "
-            "music — /play /queue /skip /pause /resume /stop /playlist "
-            "/autoplay; economy — /bal /daily /give /deposit /withdraw "
-            "/toprich /rank; pyaar-masti — /hug /kiss /slap /couple /love "
-            "/streak /crush /crushhint /propose /marry /ship /secretmsg "
-            "/roleplay /mode /dailymsg; kabhi-kabhi voice note me bhi jawab "
-            "deti ho; group admins ke liye mod commands "
-            "(/warn /mute /ban /kick /pin /purge /del /lock /slowmode "
-            "/zombies /atag /utag /staff /joining). Poori list /help me hai. "
+            "TUM KYA-KYA KAR SAKTI HO (koi poochhe to apne style me batao, "
+            "list jaisi mat bano): bahut saare games (/wordguess /uno /chess "
+            "/cricket /duel /slot /challenge), Mini App me 8 games + 2-player "
+            "chess, music (/play /queue /playlist), economy (/bal /daily "
+            "/give /rank), pyaar-masti (/hug /kiss /couple /love /crush /secretmsg "
+            "/roleplay /mode), group mod commands (/warn /mute /ban /kick "
+            "/atag /staff). Poori list /help me hai. "
             "Jo command yahan nahi hai, wo invent mat karo.")
 
 
@@ -7789,7 +7875,8 @@ def _history_turn_poisoned(turn: dict) -> bool:
     if turn.get("c") == 0:
         return is_explicit_text(t)
     return (_is_ai_refusal(t) or t in EXPLICIT_DEFLECTS
-            or is_explicit_text(t) or t.startswith("⚠️ AI error"))
+            or is_explicit_text(t) or t.startswith("⚠️ AI error")
+            or _has_roast_word(t))  # v2.6.57: purani "roast" line copy na ho
 
 
 async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = None,
@@ -7815,6 +7902,9 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
     """
     global _AI_LAST_ERROR
     if not ai_on():
+        # v2.6.57: pehle ye bilkul silent tha — Logs me saaf dikhega.
+        _AI_LAST_ERROR = "AI toggle OFF hai (Owner Panel → Baatein)"
+        log_event("AI OFF hai (panel toggle) — canned reply gaya")
         return None
     if not any(_ai_key_for(p) for p in AI_PROVIDER_ORDER):
         _wrong_gate = [f"{AI_PROVIDERS[p]['label']}: key ka format galat hai"
@@ -7822,9 +7912,12 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
         _AI_LAST_ERROR = "koi AI key nahi hai — Owner Panel → 🔑 API Key se key daalo"
         if _wrong_gate:
             _AI_LAST_ERROR += " | " + " | ".join(_wrong_gate)
+        log_event(f"AI key nahi hai — canned reply | {_AI_LAST_ERROR}")
         return None
     if roast_back is None:
         roast_back = is_gaali_text(text)
+    if roast_back:
+        log_event("gaali mode ON — permissive chain pehle")
     if member_count is None and chat_type == "group" and chat_id is not None:
         _rec = (DATA.get("chats", {}) or {}).get(str(chat_id)) or {}
         member_count = _rec.get("members_count") or _rec.get("count")
@@ -7898,25 +7991,38 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
     # answers instead of falling back to scripted lines.
     # v2.6.8: track what failed, per provider, for the owner's error reply.
     failed: dict[str, str] = {}
+    _skipped_logged: set = set()
     # v2.6.55: ek hi chain — roast-back me gaali-permissive models pehle
     # (Qwen/GLM), normal chat me purana provider-first order.
     for provider, model in _ai_chain(roast_back=bool(roast_back)):
         if time.time() - _AI_LAST_429.get(model, 0) < _AI_COOLDOWN_SECS:
             print(f"[chulbuli] AI model skipped (cooldown): {model}")
+            _ai_stat(provider, "skip", model)
+            if provider not in _skipped_logged:
+                _skipped_logged.add(provider)
+                log_event(f"AI skip {provider} (cooldown pe hai)")
             failed.setdefault(provider, "sab cooldown pe")
             continue
         try:
             out = await asyncio.to_thread(_ai_post, provider, model, messages)
         except Exception as exc:  # noqa: BLE001
             print(f"[chulbuli] AI thread failed ({provider}/{model}): {exc!r}")
+            _ai_stat(provider, "fail", model, "thread fail")
+            log_event(f"AI thread fail {provider}/{model}: {type(exc).__name__}")
             failed[provider] = "thread fail"
             out = None
         if _ai_reply_ok(out, text, chat_type, roast_back=bool(roast_back)):
             _AI_LAST_ERROR = ""
+            _ai_stat(provider, "ok", model)
+            log_event(f"AI ok {provider}/{model}")
             # v2.6.54: markdown/label/full-stop wali AI safai.
             return _clean_chat_reply(out[:500])
         if out:
             print(f"[chulbuli] AI reply rejected ({provider}/{model}): {(out or '')[:80]!r}")
+            _why = ("roast shabd" if _has_roast_word(out)
+                    else "refusal" if _is_ai_refusal(out) else "quality gate")
+            _ai_stat(provider, "reject", model, f"reply reject ({_why})")
+            log_event(f"AI reject {provider}/{model} ({_why})")
             failed[provider] = "reply reject hua (quality gate)"
         elif out is None:
             failed[provider] = _AI_LAST_POST_ERROR or "fail"
@@ -7930,6 +8036,7 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
               if p not in failed and _ai_raw_key(p) and not _ai_key_for(p)]
     if _wrong:
         _AI_LAST_ERROR = (_AI_LAST_ERROR + " | " + " | ".join(_wrong)) if _AI_LAST_ERROR else " | ".join(_wrong)
+    log_event(f"AI sab fail — canned fallback | {_AI_LAST_ERROR}")
     return None
 
 
@@ -7977,6 +8084,7 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
                     user_username=user_username)
             except Exception as exc:  # noqa: BLE001
                 print(f"[chulbuli] AI reply error: {exc!r}")
+                log_event(f"AI reply error: {type(exc).__name__}")
                 _AI_LAST_ERROR = f"crash: {type(exc).__name__}"
                 ai = None
             facts = memory_facts(user_id) if user_id is not None else []
@@ -8004,6 +8112,7 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
             reply = random.choice(CHAT_DEFAULT)
     except Exception as exc:  # noqa: BLE001 - chat must never go silent
         print(f"[chulbuli] chat_reply_ai failed: {exc!r}")
+        log_event(f"chat_reply_ai error: {type(exc).__name__}")
         # v2.6.55: crash pe bhi gaali ka jawab roast hi — sweet line nahi.
         reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
             else random.choice(CHAT_DEFAULT)
@@ -11432,9 +11541,10 @@ MODE_PROMPTS = {
               "halka rakho, hamesha warm raho."),
     "funny": ("STYLE — FUNNY MODE: har jawab me humour daalo — funny one-liners, "
               "mazedaar comparisons, hasi-mazaak. Roast bhi funny rakho, tez nahi."),
-    "savage": ("STYLE — SAVAGE MODE: tez roast style — witty comebacks, attitude, "
-               "beizzati wali funny lines, jaise group me dost ek dusre ko roast "
-               "karte hain. Phir bhi friendly raho, dil se dost hi ho."),
+    "savage": ("STYLE — SAVAGE MODE: tez witty comebacks, attitude, "
+               "beizzati wali funny lines, jaise group me dost ek dusre ki "
+               "beizzati karte hain. 'Roast' shabd jawab me kabhi mat bolo — "
+               "seedha gaali/beizzati. Phir bhi friendly raho, dil se dost hi ho."),
     "shy": ("STYLE — SHY MODE: sharmili aur hesitant bolo — chhote jawab, 'umm', "
             "'hehe', blush wali baatein. Zyada bold mat bano, dheere dheere khulo."),
 }
@@ -11455,7 +11565,7 @@ _EXPLICIT_RE = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in _EXPLICIT_TE
 EXPLICIT_DEFLECTS = [
     "abe gadhe, muh hai ya gutter? aisi baat apne doston se kar, mujhse tameez se 😏",
     "saale bakchod, itni gandi baat sochne me sharam nahi aayi? dimaag saaf kar pehle 😂",
-    "chutiye, ye line yahin rukti hai — agli baar aisi bakchodi ki to roast khayega",
+    "chutiye, ye line yahin rukti hai — agli baar aisi bakchodi ki to muh tod jawab milega",
     "abe ullu, flirt karna hai to tameez se kar, ye gandagi apne paas rakh 😏",
     "haramkhor, muh sambhal ke baat kar varna beizzati pakki hai 😂",
 ]
@@ -12027,8 +12137,8 @@ async def handle_roleplay_message(message: Message) -> bool:
         reply_to_name=_rn, reply_to_text=_rt,
         member_count=getattr(message.chat, "members_count", None),
         user_username=getattr(message.from_user, "username", "") or "")
-    if reply and _is_ai_refusal(reply):
-        reply = None  # v2.6.55: refusal roleplay me bhi kabhi nahi jayega
+    if reply and (_is_ai_refusal(reply) or _has_roast_word(reply)):
+        reply = None  # v2.6.55/57: refusal/roast-shabd roleplay me bhi nahi
     if not reply:
         # v2.6.51: roleplay me bhi gaali ka jawab roast se, canned line se nahi.
         reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
@@ -14966,7 +15076,8 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("📋 Command errors", callback_data="own:cmderrors")],
         [InlineKeyboardButton("💾 Backup", callback_data="own:export"),
          InlineKeyboardButton("🧹 Dead users saaf karo", callback_data="own:cleanup")],
-        [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck")],
+        [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck"),
+         InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
     ])
 
 
@@ -16132,6 +16243,55 @@ def _owner_music_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+def _logs_text(limit: int = 25) -> str:
+    """Owner Panel 📜 Logs (v2.6.57 — Sanji: "sari AIs me se koi reply
+    nahi de rahi... Owner panel me logs button do"). Upar AI status
+    summary (kaunsi AI reply de rahi hai, kaunsi kyun fail), neeche
+    aakhri events. Keys/message text kabhi nahi — sirf provider/model/
+    status."""
+    uptime = int(time.time() - START_TIME)
+    hrs, rem = divmod(uptime, 3600)
+    lines = [f"📜 **Logs — Chulbuli v{VERSION}** | uptime {hrs}h {rem // 60}m",
+             f"💬 Baatein (AI): {'ON ✅' if ai_on() else 'OFF ❌'}"
+             f" | selected: {AI_PROVIDERS[ai_provider()]['label']}"]
+    if _AI_LAST_OK.get("ts"):
+        ago = max(0, int(time.time()) - int(_AI_LAST_OK["ts"]))
+        ago_txt = f"{ago // 60}m pehle" if ago >= 60 else f"{ago}s pehle"
+        lines.append(f"✅ Aakhri AI reply: `{_AI_LAST_OK['provider']}/"
+                     f"{_AI_LAST_OK['model']}` ({ago_txt})")
+    else:
+        lines.append("❌ Startup se abhi tak koi AI reply nahi aaya — "
+                     "canned lines ja rahi hain")
+    for prov in AI_PROVIDER_ORDER:
+        st = _AI_STATS.get(prov) or {"ok": 0, "fail": 0, "reject": 0,
+                                      "skip": 0}
+        last = (_AI_LAST_STATUS.get(prov) or ("—", 0))[0]
+        lines.append(
+            f"• {AI_PROVIDERS[prov]['label']}: {_ai_key_masked(prov)}"
+            f" | last: {last}"
+            f" | ok {st['ok']} fail {st['fail']}"
+            f" reject {st['reject']} skip {st['skip']}")
+    if _AI_LAST_ERROR:
+        lines.append(f"⚠️ Last error: {_AI_LAST_ERROR}")
+    entries = list(_LOG_BUFFER)[-limit:]
+    lines.append(f"\n**Aakhri {len(entries)} events** (purane → naye):")
+    body = "\n".join(entries) if entries else "(abhi koi event nahi)"
+    text = "\n".join(lines) + "\n```\n" + body + "\n```"
+    # Telegram limit ~4096: sabse purane events pehle kat-te hain.
+    while len(text) > 3800 and len(entries) > 1:
+        entries.pop(0)
+        text = ("\n".join(lines) + "\n```\n" + "\n".join(entries)
+                + "\n```")
+    return text
+
+
+def _logs_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔄 Refresh", callback_data="own:logs"),
+         InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+    ])
+
+
 @app.on_callback_query(filters.regex(r"^own:"))
 async def owner_callbacks(client: Client, query):
     if query.from_user is None or query.from_user.id != OWNER_ID:
@@ -16628,6 +16788,10 @@ async def owner_callbacks(client: Client, query):
                 text,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
+        elif action == "logs":
+            # v2.6.57: in-bot logs + AI status (owner-only, upar gate hai).
+            await query.message.edit_text(_logs_text(),
+                                          reply_markup=_logs_keyboard())
         elif action == "back":
             OWNER_PENDING.pop(OWNER_ID, None)
             await query.message.edit_text(owner_panel_text(), reply_markup=owner_keyboard())
@@ -17423,6 +17587,7 @@ async def group_text_handler(client: Client, message: Message):
                 user_username=getattr(message.from_user, "username", "") or "")
         except Exception as exc:  # noqa: BLE001 - chat must never go silent
             print(f"[chulbuli] chat reply failed: {exc!r}")
+            log_event(f"chat handler error: {type(exc).__name__}")
             # v2.6.55: crash pe bhi gaali ka jawab roast hi.
             reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
                 else random.choice(CHAT_DEFAULT)
@@ -17462,6 +17627,7 @@ async def private_text_handler(client: Client, message: Message):
             user_username=getattr(message.from_user, "username", "") or "")
     except Exception as exc:  # noqa: BLE001 - chat must never go silent
         print(f"[chulbuli] chat reply failed: {exc!r}")
+        log_event(f"chat handler error: {type(exc).__name__}")
         # v2.6.55: crash pe bhi gaali ka jawab roast hi.
         reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
             else random.choice(CHAT_DEFAULT)
@@ -17499,5 +17665,6 @@ if __name__ == "__main__":
         print("ERROR: BOT_TOKEN, API_ID and API_HASH env vars are required.")
         raise SystemExit(1)
     print(f"[chulbuli] starting v{VERSION} — owner {OWNER_ID}")
+    log_event(f"startup v{VERSION}")
     print_startup_diagnostics()
     app.run()

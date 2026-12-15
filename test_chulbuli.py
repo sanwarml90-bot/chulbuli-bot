@@ -3527,7 +3527,7 @@ async def main():
     # kiya to models sirf groq ka dikhaye ... sabhi models dikhaye har
     # provider ka ... Free wale") ----
     check("v265 groq all free models", B.AI_PROVIDERS["groq"]["models"]
-          == ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "allam-2-7b"])
+          == ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
     _gem265 = B.AI_PROVIDERS["gemini"]["models"]
     check("v265 gemini all free models", _gem265[0] == "gemini-3.8-flash"
           and "gemini-4-hydrogen" in _gem265
@@ -9538,7 +9538,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2656 version bumped", B.VERSION == "2.6.56", B.VERSION)
+    check("v2657 version bumped", B.VERSION == "2.6.57", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9733,7 +9733,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.56" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.57" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10397,8 +10397,8 @@ async def main():
               and "crush: Priya" in _sys51dm
               and "ye abhi group me chal rahi baat-cheet" not in _sys51dm,
               _sys51dm[500:1500])
-        check("v2651 dm history window 30",
-              len(_cap51["messages"][1:-1]) == 30,
+        check("v2657 dm history window 20",
+              len(_cap51["messages"][1:-1]) == 20,
               str(len(_cap51["messages"][1:-1])))
         # history storage: uid/ts + 300-char truncation
         B.record_exchange(111, 111, "Ravi", "y" * 400, "z" * 400)
@@ -11325,7 +11325,7 @@ async def main():
     check("v2656 persona lively examples",
           "chai pee rahi thi" in B.AI_SYSTEM
           and "bas 'ha'?" in B.AI_SYSTEM
-          and "tameez se baat kar varna roast khayega" in B.AI_SYSTEM
+          and "tameez se baat kar varna muh tod jawab milega" in B.AI_SYSTEM
           and "PERSONALITY" in B.AI_SYSTEM
           and "tu kaisa hai" in B.AI_SYSTEM
           and "kuch nhi, leti hui hu" not in B.AI_SYSTEM)
@@ -11462,7 +11462,7 @@ async def main():
 
             def read(self):
                 return json.dumps({"choices": [{"message": {
-                    "content": "abe saale, roast kha le 😂"}}]}).encode()
+                    "content": "abe saale, muh tod jawab le 😂"}}]}).encode()
 
         def _mistral_flaky(req, timeout=None):
             _calls_m56.append(1)
@@ -11478,7 +11478,7 @@ async def main():
         finally:
             _ur56.urlopen = _real_uo56
         check("v2656 mistral transient retry succeeds",
-              _rm56 == "abe saale, roast kha le 😂"
+              _rm56 == "abe saale, muh tod jawab le 😂"
               and len(_calls_m56) == 2, str((_rm56, len(_calls_m56))))
         # mistral 400: generic "error" nahi, asli status + wajah
         def _raise400(req, timeout=None):
@@ -11509,6 +11509,262 @@ async def main():
             else:
                 os.environ[_k56] = _v56
 
+
+
+    # ---- v2.6.57: "roast" shabd ban + Owner Panel Logs + AI diagnosis
+    # (Sanji live: "sirf gali do or rost kro, ye mat bolo rost" +
+    # "sari AIs me se koi reply nahi de rahi, Owner panel me logs
+    # button do"). Railway logs: Mistral 402, OpenRouter daily 429,
+    # Groq TPM, allam 400, muse-ember/openrouter-free empty. ----
+    # (a) gate: roast/rost/रोस्ट reject, saaf gaali pass, unrelated pass
+    check("v2657 roast word gate rejects",
+          B._ai_reply_ok("abe saale, agli baar roast khayega 😏", "gaali",
+                         "private", roast_back=True) is False
+          and B._ai_reply_ok("teri gaali se tez mera Roast hai", "gaali",
+                             "private", roast_back=True) is False
+          and B._ai_reply_ok("abe chutiye, rost kar dungi teri", "gaali",
+                             "private", roast_back=True) is False
+          and B._ai_reply_ok("abe saale, रोस्ट खाएगा तू", "gaali",
+                             "private", roast_back=True) is False
+          and B._ai_reply_ok("haha roast battle khelein kya", "hello",
+                             "private") is False)
+    check("v2657 clean gaali passes gate",
+          B._ai_reply_ok("abe saale, gaali deke hero ban raha hai? "
+                         "pehle shakal dekh apni 😂", "gaali",
+                         "private", roast_back=True) is True
+          and B._has_roast_word("broasted chicken khaya") is False)
+    # (b) canned chat pools me roast shabd nahi
+    _pools57 = (B.CHAT_GREET + B.CHAT_HOW + B.CHAT_DEFAULT + B.CHAT_LOVE
+                + B.CHAT_ANGRY + B.CHAT_ROAST_BACK + B.CHAT_REAL
+                + B.CHAT_CREATOR + B.CHAT_CONTINUE + B.EXPLICIT_DEFLECTS
+                + B.AUTOENGAGE_FUN + B.AUTOENGAGE_GAME
+                + B.AUTOENGAGE_FLIRTY
+                + [c.get("text", "") for c in B.CHALLENGES]
+                + [c.get("tease", "") for c in B.CHALLENGES])
+    check("v2657 canned pools roast-word free",
+          not any(B._has_roast_word(ln) for ln in _pools57),
+          str([ln for ln in _pools57 if B._has_roast_word(ln)]))
+    check("v2657 prompt bans roast word",
+          "'roast' shabd apne jawab me" in B.AI_SYSTEM
+          and "'ROAST' SHABD JAWAB ME KABHI MAT BOLO"
+          in B._roast_back_context("Ravi")
+          and "'roast' shabd kabhi nahi" in B.CHARACTER_CARD)
+    # (c) allam gaya, prompt trims
+    check("v2657 allam removed + prompt trims",
+          "allam-2-7b" not in B.AI_PROVIDERS["groq"]["models"]
+          and B.AI_HISTORY_SEND_DM == 20
+          and B.MEMORY_FACTS_SEND == 15
+          and B.AI_PROMPT_MAX_CHARS == 13000)
+    # (d) logs buffer + summary + panel button, owner-only
+    _saved_buf57 = list(B._LOG_BUFFER)
+    _saved_stats57 = {k: dict(v) for k, v in B._AI_STATS.items()}
+    _saved_ok57 = dict(B._AI_LAST_OK)
+    _saved_status57 = dict(B._AI_LAST_STATUS)
+    _saved_prov57 = B.DATA.get("ai_provider", "openrouter")
+    _saved_keys57 = dict(B.DATA.get("ai_keys") or {})
+    _saved_env57 = {k: os.environ.get(k) for k in
+                    ("OPENROUTER_API_KEY", "GROQ_API_KEY",
+                     "MISTRAL_API_KEY", "GEMINI_API_KEY")}
+    _real_post57 = B._ai_post
+    try:
+        B._LOG_BUFFER.clear()
+        B._AI_STATS.clear()
+        B._AI_LAST_STATUS.clear()
+        B._AI_LAST_OK.update(provider="", model="", ts=0)
+        B.log_event("test event ek")
+        check("v2657 log buffer captures",
+              any("test event ek" in e for e in B._LOG_BUFFER)
+              and B._LOG_BUFFER.maxlen == 200)
+        _lt57 = B._logs_text()
+        check("v2657 logs summary no-ai-yet",
+              "koi AI reply nahi aaya" in _lt57
+              and "OpenRouter" in _lt57 and "Mistral" in _lt57
+              and "test event ek" in _lt57
+              and f"v{B.VERSION}" in _lt57, _lt57[:400])
+        check("v2657 panel has logs button",
+              "own:logs" in [b.callback_data
+                             for row in B.owner_keyboard().inline_keyboard
+                             for b in row])
+        _own57 = FakeMessage("/owner", uid=B.OWNER_ID, name="Sanji",
+                             chat_id=B.OWNER_ID)
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(
+            client, FakeCallbackQuery("own:logs", uid=B.OWNER_ID,
+                                      name="Sanji", message=_own57))
+        check("v2657 logs screen renders + refresh/back",
+              FakeMessage.edits and "📜" in FakeMessage.edits[-1][1]
+              and "own:logs" in [b.callback_data for row in
+                                 FakeMessage.edits[-1][2]["reply_markup"]
+                                 .inline_keyboard for b in row]
+              and "own:back" in [b.callback_data for row in
+                                 FakeMessage.edits[-1][2]["reply_markup"]
+                                 .inline_keyboard for b in row],
+              str(FakeMessage.edits[-1][1][:200]) if FakeMessage.edits else "")
+        FakeMessage.edits.clear()
+        _q57 = FakeCallbackQuery("own:logs", uid=424242, name="Outsider",
+                                 message=_own57)
+        await B.owner_callbacks(client, _q57)
+        check("v2657 logs owner-only",
+              not FakeMessage.edits and _q57.answers
+              and "owner" in (_q57.answers[-1][0] or "").lower())
+        # (e) AI success/fail/fallback buffer me + stats
+        B.DATA["toggles"]["ai"] = True
+        B.DATA["ai_keys"] = {}
+        B.DATA["ai_provider"] = "openrouter"
+        os.environ["OPENROUTER_API_KEY"] = "sk-or-test57"
+        os.environ["GROQ_API_KEY"] = "gsk_test57"
+        os.environ.pop("MISTRAL_API_KEY", None)
+        os.environ.pop("GEMINI_API_KEY", None)
+        B._AI_LAST_429.clear()
+        B._LOG_BUFFER.clear()
+
+        def _ok57(provider, model, messages):
+            return "hieee hero, kya haal hai"
+
+        B._ai_post = _ok57
+        _r57 = await B.ai_chat_reply("hello", "Ravi", chat_id=9257,
+                                     user_id=9257, chat_type="private")
+        check("v2657 ai ok logged + stat",
+              _r57 == "hieee hero, kya haal hai"
+              and any("AI ok openrouter/" in e for e in B._LOG_BUFFER)
+              and B._AI_STATS["openrouter"]["ok"] == 1
+              and B._AI_LAST_OK["provider"] == "openrouter"
+              and "Aakhri AI reply" in B._logs_text(),
+              str(list(B._LOG_BUFFER)))
+        # selected provider fail -> dusra provider jawab de (fallthrough)
+        B.DATA["ai_provider"] = "groq"
+        B._LOG_BUFFER.clear()
+
+        def _groq_fail57(provider, model, messages):
+            if provider == "groq":
+                B._AI_LAST_POST_ERROR = "429 (free limit / TPM)"
+                return None
+            return "openrouter se jawab aa gaya"
+
+        B._ai_post = _groq_fail57
+        _r57b = await B.ai_chat_reply("aur batao", "Ravi", chat_id=9258,
+                                      user_id=9258, chat_type="private")
+        check("v2657 selected provider fail falls through",
+              _r57b == "openrouter se jawab aa gaya"
+              and any("AI ok openrouter/" in e for e in B._LOG_BUFFER),
+              str((_r57b, list(B._LOG_BUFFER))))
+        # sab fail -> canned fallback log
+        B._LOG_BUFFER.clear()
+
+        def _allfail57(provider, model, messages):
+            B._AI_LAST_POST_ERROR = "429 daily free limit khatam (kal reset)"
+            return None
+
+        B._ai_post = _allfail57
+        _r57c = await B.ai_chat_reply("hello", "Ravi", chat_id=9259,
+                                      user_id=9259, chat_type="private")
+        check("v2657 total fail fallback logged",
+              _r57c is None
+              and any("AI sab fail — canned fallback" in e
+                      for e in B._LOG_BUFFER),
+              str(list(B._LOG_BUFFER)))
+        # gaali mode trigger log (message text buffer me nahi)
+        B._LOG_BUFFER.clear()
+        _r57d = await B.ai_chat_reply("abe chutiye chup kar", "Ravi",
+                                      chat_id=9260, user_id=9260,
+                                      chat_type="private")
+        check("v2657 gaali mode logged no msg text",
+              any("gaali mode ON" in e for e in B._LOG_BUFFER)
+              and not any("chup kar" in e for e in B._LOG_BUFFER),
+              str(list(B._LOG_BUFFER)))
+        # (f) _ai_post asli cooldowns: 402 / daily-429 / empty
+        B._ai_post = _real_post57
+        import urllib.error as _ue57
+        _real_uo57 = urllib.request.urlopen
+        B.DATA["ai_provider"] = "mistral"
+        os.environ["MISTRAL_API_KEY"] = "mstrl_test57"
+        B._AI_LAST_429.clear()
+        B._LOG_BUFFER.clear()
+
+        def _raise402(req, timeout=None):
+            raise _ue57.HTTPError(
+                req.full_url, 402, "Payment Required", None,
+                io.BytesIO(b'{"error":{"message":"You need a '
+                           b'subscription to access this API",'
+                           b'"code":"billing_no_api_budget_configured"}}'))
+
+        urllib.request.urlopen = _raise402
+        try:
+            _r402 = B._ai_post("mistral", "mistral-small-latest",
+                               [{"role": "user", "content": "hi"}])
+        finally:
+            urllib.request.urlopen = _real_uo57
+        check("v2657 mistral 402 long cooldown + clear error",
+              _r402 is None
+              and "402 subscription/budget activate karo"
+              in B._AI_LAST_POST_ERROR
+              and "Mistral console" in B._AI_LAST_POST_ERROR
+              and B._AI_LAST_429["mistral-small-latest"]
+              > time.time() + 1500
+              and B._AI_LAST_STATUS["mistral"][0]
+              == B._AI_LAST_POST_ERROR
+              and any("AI fail mistral/" in e for e in B._LOG_BUFFER),
+              B._AI_LAST_POST_ERROR)
+        B._AI_LAST_429.clear()
+
+        def _raise_daily(req, timeout=None):
+            raise _ue57.HTTPError(
+                req.full_url, 429, "Too Many", None,
+                io.BytesIO(b'{"error":{"message":"Rate limit exceeded: '
+                           b'free-models-per-day"}}'))
+
+        urllib.request.urlopen = _raise_daily
+        try:
+            _rd57 = B._ai_post("openrouter", "google/gemma-4-31b-it:free",
+                               [{"role": "user", "content": "hi"}])
+        finally:
+            urllib.request.urlopen = _real_uo57
+        check("v2657 openrouter daily 429 long cooldown",
+              _rd57 is None
+              and "daily free limit" in B._AI_LAST_POST_ERROR
+              and B._AI_LAST_429["google/gemma-4-31b-it:free"]
+              > time.time() + 1500, B._AI_LAST_POST_ERROR)
+        B._AI_LAST_429.clear()
+
+        class _EmptyResp57:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"choices": [{"message": {
+                    "content": ""}}]}).encode()
+
+        urllib.request.urlopen = lambda req, timeout=None: _EmptyResp57()
+        try:
+            _re57 = B._ai_post("openrouter", "meta/muse-ember-1.1:free",
+                               [{"role": "user", "content": "hi"}])
+        finally:
+            urllib.request.urlopen = _real_uo57
+        check("v2657 empty reply cooldown",
+              _re57 is None and B._AI_LAST_POST_ERROR == "empty reply"
+              and B._AI_LAST_429["meta/muse-ember-1.1:free"]
+              > time.time() + 200
+              and B._AI_LAST_STATUS["openrouter"][0] == "empty reply")
+        B._AI_LAST_429.clear()
+    finally:
+        B._ai_post = _real_post57
+        B._LOG_BUFFER.clear()
+        B._LOG_BUFFER.extend(_saved_buf57)
+        B._AI_STATS.clear()
+        B._AI_STATS.update(_saved_stats57)
+        B._AI_LAST_OK.update(_saved_ok57)
+        B._AI_LAST_STATUS.clear()
+        B._AI_LAST_STATUS.update(_saved_status57)
+        B.DATA["ai_provider"] = _saved_prov57
+        B.DATA["ai_keys"] = _saved_keys57
+        for _k57, _v57 in _saved_env57.items():
+            if _v57 is None:
+                os.environ.pop(_k57, None)
+            else:
+                os.environ[_k57] = _v57
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
