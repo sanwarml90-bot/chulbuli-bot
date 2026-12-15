@@ -9548,7 +9548,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2662 version bumped", B.VERSION == "2.6.62", B.VERSION)
+    check("v2662 version bumped", B.VERSION == "2.6.63", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9743,7 +9743,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.62" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.63" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -11584,7 +11584,7 @@ async def main():
         B.log_event("test event ek")
         check("v2657 log buffer captures",
               any("test event ek" in e for e in B._LOG_BUFFER)
-              and B._LOG_BUFFER.maxlen == 200)
+              and B._LOG_BUFFER.maxlen == 500)
         _lt57 = B._logs_text()
         check("v2657 logs summary no-ai-yet",
               "koi AI reply nahi aaya" in _lt57
@@ -12359,6 +12359,136 @@ async def main():
         B.DATA["chats"] = _saved_chats62
         B.DATA["deleted_group_ids"] = _saved_del62
         B._GROUPS_CACHE["rows"] = None
+        B.save_data()
+
+
+    # ---- v2.6.63: Logs upgrade — sab logs (Railway jaisa) + Recent Chats ----
+    _saved_buf63 = list(B._LOG_BUFFER)
+    _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
+    _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
+    try:
+        check("v2663 version bumped", B.VERSION == "2.6.63", B.VERSION)
+        # capture: print + stderr + logging + structured, duplicate nahi
+        B._LOG_BUFFER.clear()
+        print("[chulbuli] v2663 print capture line")
+        print("[chulbuli] v2663 stderr capture line", file=sys.stderr)
+        import logging as _logging63
+        _logging63.getLogger("v2663test").warning("v2663 logging line")
+        B.log_event("v2663 structured event", echo=True)
+        _buf63 = list(B._LOG_BUFFER)
+        check("v2663 print/stderr/logging sab capture",
+              any("v2663 print capture line" in e for e in _buf63)
+              and any("v2663 stderr capture line" in e for e in _buf63)
+              and any("v2663 logging line" in e for e in _buf63)
+              and sum("v2663 structured event" in e for e in _buf63) == 1,
+              str(_buf63))
+        # secret scrubbing
+        B._LOG_BUFFER.clear()
+        print("keys sk-or-abcdefgh12345678 gsk_abcdefgh12345678 "
+              "AQ.AbCdEfGh12345678 AIzaSyAbCdEfGh12345678 "
+              "mstrl_abcdefgh1234 "
+              "tok 123456789:AAabcdefghijklmnopqrstuvwxyz12345 "
+              "api_key=supersecretvalue123")
+        _buf63 = "\n".join(B._LOG_BUFFER)
+        check("v2663 secrets scrubbed",
+              "sk-or-" not in _buf63 and "gsk_" not in _buf63
+              and "AQ.AbCd" not in _buf63 and "AIzaSy" not in _buf63
+              and "mstrl_" not in _buf63
+              and "AAabcdefghijklmnopqrstuvwxyz" not in _buf63
+              and "supersecretvalue123" not in _buf63
+              and "***" in _buf63, _buf63)
+        check("v2663 scrub function direct",
+              B._scrub_secrets("x sk-or-abcdefgh12345678 y")
+              == "x *** y")
+        # buffer cap 500
+        B._LOG_BUFFER.clear()
+        for _i63 in range(560):
+            B.log_event(f"cap line {_i63}")
+        check("v2663 buffer cap 500",
+              B._LOG_BUFFER.maxlen == 500 and len(B._LOG_BUFFER) == 500
+              and "cap line 559" in B._LOG_BUFFER[-1]
+              and not any("cap line 0 " in e or e.endswith("cap line 0")
+                          for e in B._LOG_BUFFER))
+        # pagination: page0 naye, page1 purane, bounds clamp
+        _p0_63 = B._logs_text(0)
+        _p1_63 = B._logs_text(1)
+        _p99_63 = B._logs_text(99)
+        check("v2663 pagination older/newer + bounds",
+              "cap line 559" in _p0_63 and "cap line 559" not in _p1_63
+              and "Page 1/20" in _p0_63 and "Page 2/20" in _p1_63
+              and "Page 20/20" in _p99_63
+              and len(_p0_63) < 4096 and len(_p1_63) < 4096)
+        _kb0_63 = _cbs_of(B._logs_keyboard(0))
+        _kb1_63 = _cbs_of(B._logs_keyboard(1))
+        check("v2663 logs keyboard tabs + nav",
+              "own:logs:chats" in _kb0_63 and "own:logs:1" in _kb0_63
+              and "own:logs:0" in _kb1_63 and "own:logs:2" in _kb1_63
+              and "own:back" in _kb0_63)
+        # recent chats: merge/sort/limit/explicit exclude
+        _now63 = int(time.time())
+        B.DATA["memory"] = {}
+        B.DATA["users"] = {}
+        for _i63 in range(25):
+            _uid63 = str(630000 + _i63)
+            B.DATA["users"][_uid63] = {"name": f"User{_i63}"}
+            B.DATA["memory"][_uid63] = {
+                "dm_exchanges": [{"u": f"dm baat {_i63}",
+                                  "b": f"dm jawab {_i63}",
+                                  "ts": _now63 - (25 - _i63) * 60}],
+                "group_exchanges": [{"g": "Moonlight", "gid": -1001,
+                                     "u": f"group baat {_i63}",
+                                     "b": "group jawab",
+                                     "ts": _now63 - (25 - _i63) * 120}]}
+        # sabse naya user group se, ek explicit-only user bahar
+        B.DATA["users"]["639999"] = {"name": "ExplicitWala"}
+        B.DATA["memory"]["639999"] = {
+            "dm_exchanges": [{"u": "chut degi kya", "b": "abe gadhe",
+                              "ts": _now63 + 999}]}
+        _rows63 = B._recent_chats()
+        check("v2663 recent chats merge sort limit 20",
+              len(_rows63) == 20
+              and _rows63[0]["name"] == "User24"
+              and _rows63[0]["where"] == "DM"
+              and all(_rows63[i]["ts"] >= _rows63[i + 1]["ts"]
+                      for i in range(len(_rows63) - 1)),
+              str(_rows63[:2]))
+        check("v2663 recent chats explicit excluded",
+              all(r["name"] != "ExplicitWala" for r in _rows63)
+              and "ExplicitWala" not in B._recent_chats_text()
+              and "chut degi" not in B._recent_chats_text())
+        _rct63 = B._recent_chats_text()
+        check("v2663 recent chats text format + length",
+              "Recent Chats" in _rct63 and "User24" in _rct63
+              and "dm baat 24" in _rct63 and len(_rct63) < 4096)
+        # panel flow: chats tab + logs page via callback, owner-only
+        _own63_msg = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                                 chat_id=B.OWNER_ID, ctype="private")
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:logs:chats", uid=B.OWNER_ID, name="Sanji",
+            message=_own63_msg))
+        check("v2663 recent chats tab renders via panel",
+              "Recent Chats" in FakeMessage.edits[-1][1]
+              and "own:logs" in _cbs_of(
+                  FakeMessage.edits[-1][2]["reply_markup"]))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:logs:1", uid=B.OWNER_ID, name="Sanji",
+            message=_own63_msg))
+        check("v2663 logs page1 renders via panel",
+              "Page 2/20" in FakeMessage.edits[-1][1])
+        FakeMessage.edits.clear()
+        _q63 = FakeCallbackQuery("own:logs:chats", uid=424242,
+                                 name="Outsider", message=_own63_msg)
+        await B.owner_callbacks(client, _q63)
+        check("v2663 logs chats owner-only",
+              not FakeMessage.edits and _q63.answers
+              and "owner" in (_q63.answers[-1][0] or "").lower())
+    finally:
+        B._LOG_BUFFER.clear()
+        B._LOG_BUFFER.extend(_saved_buf63)
+        B.DATA["memory"] = _saved_mem63
+        B.DATA["users"] = _saved_users63
         B.save_data()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")

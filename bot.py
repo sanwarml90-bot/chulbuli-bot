@@ -36,12 +36,14 @@ import asyncio
 import functools
 import hashlib
 import json
+import logging
 import math
 import os
 import random
 import re
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -49,6 +51,178 @@ import urllib.parse
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+
+# ---------------------------------------------------------------------------
+# In-bot log buffer (v2.6.57 Owner Panel 📜 Logs; v2.6.63 — Sanji:
+# "logs wale me sabhi logs dikhne chahiye, jo jo railway par dikhta
+# hai wo sab"). stdout/stderr tee + Python logging handler: har line
+# jo Railway deploy logs me jati hai wahi yahan bhi aati hai (startup
+# banner, ai keys, AI fail/cooldown, peer cache, tracebacks...).
+# Secrets store hone se pehle scrub hote hain — panel me kabhi nahi.
+# ---------------------------------------------------------------------------
+_LOG_BUFFER: deque = deque(maxlen=500)
+_LOG_LOCK = threading.Lock()
+_LOG_SUPPRESS = threading.local()
+_LOG_LAST = {"text": "", "ts": 0.0}
+_AI_STATS: dict = {}          # provider -> {"ok","fail","reject","skip"}
+_AI_LAST_OK: dict = {"provider": "", "model": "", "ts": 0}
+_AI_LAST_STATUS: dict = {}    # provider -> (short status, ts)
+
+_SECRET_PATTERNS = [
+    re.compile(r"sk-or-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"gsk_[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"AQ\.[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"AIza[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"mstrl_[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"\b\d{8,}:AA[A-Za-z0-9_\-]{20,}"),          # bot token
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]{8,}"),
+    re.compile(r"(?i)\b(api[_-]?key|token|session|secret|password)"
+               r"(\s*[:=]\s*)\S+"),
+    re.compile(r"\b[0-9a-fA-F]{32,}\b"),                     # long hex
+    re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"),            # base64 blob
+]
+
+
+def _scrub_secrets(text: str) -> str:
+    """API key/token/session jaisi cheez panel logs me kabhi na dikhe."""
+    out = str(text or "")
+    for pat in _SECRET_PATTERNS:
+        out = pat.sub(lambda m: (m.group(1) + m.group(2) + "***")
+                      if m.lastindex and m.lastindex >= 2 else "***", out)
+    return out
+
+
+def _log_append(raw_line: str) -> None:
+    """Ek line buffer me (IST time + scrub + truncate). Consecutive
+    duplicate (tee + logging handler dono se aayi) 0.5s ke andar skip."""
+    try:
+        line = " ".join(str(raw_line or "").split())
+        if not line:
+            return
+        line = _scrub_secrets(line)[:300]
+        now = time.time()
+        with _LOG_LOCK:
+            if line == _LOG_LAST["text"] and now - _LOG_LAST["ts"] < 0.5:
+                return
+            _LOG_LAST.update(text=line, ts=now)
+            ts = datetime.now(timezone(timedelta(hours=5, minutes=30))) \
+                .strftime("%H:%M:%S")
+            _LOG_BUFFER.append(f"{ts} {line}")
+    except Exception:  # noqa: BLE001 — logging kabhi reply na roke
+        pass
+
+
+def log_event(msg: str, echo: bool = False) -> None:
+    """Structured event buffer me; echo=True pe Railway log me bhi
+    (tee duplicate na kare isliye suppress flag)."""
+    _log_append(str(msg)[:220])
+    if echo:
+        try:
+            _LOG_SUPPRESS.on = True
+            print(f"[chulbuli] {msg}")
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            _LOG_SUPPRESS.on = False
+
+
+def _ai_stat(provider: str, kind: str, model: str = "",
+             status: str = "") -> None:
+    """Per-provider success/fail counters + last status since startup
+    (Logs summary: OK / 429 limit / 402 subscription / empty ...)."""
+    try:
+        st = _AI_STATS.setdefault(
+            provider, {"ok": 0, "fail": 0, "reject": 0, "skip": 0})
+        if kind in st:
+            st[kind] += 1
+        if status:
+            _AI_LAST_STATUS[provider] = (status, int(time.time()))
+        if kind == "ok":
+            _AI_LAST_OK.update(provider=provider, model=model,
+                               ts=int(time.time()))
+            _AI_LAST_STATUS[provider] = ("OK", int(time.time()))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class _LogTee:
+    """stdout/stderr tee: original stream pe likho (Railway logs
+    pehle jaise) + har complete line buffer me."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._partial = ""
+
+    def write(self, data):
+        try:
+            written = self._stream.write(data)
+        except Exception:  # noqa: BLE001
+            written = len(data or "")
+        try:
+            if data and not getattr(_LOG_SUPPRESS, "on", False):
+                self._partial += str(data)
+                while "\n" in self._partial:
+                    line, self._partial = self._partial.split("\n", 1)
+                    _log_append(line)
+                if len(self._partial) > 2000:  # bina newline lambi line
+                    _log_append(self._partial)
+                    self._partial = ""
+        except Exception:  # noqa: BLE001
+            pass
+        return written
+
+    def flush(self):
+        try:
+            return self._stream.flush()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+class _BufferLogHandler(logging.Handler):
+    """Python logging records (pyrogram wagera) buffer me."""
+
+    def emit(self, record):
+        try:
+            msg = record.getMessage()
+            if record.exc_info and record.exc_info[1] is not None:
+                msg += f" | {type(record.exc_info[1]).__name__}: " \
+                       f"{record.exc_info[1]}"
+            _log_append(f"[{record.levelname}] {record.name}: {msg}")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+_LOG_CAPTURE_INSTALLED = False
+
+
+def _install_log_capture() -> None:
+    """Tee + logging handler ek hi baar install (import time pe, taaki
+    startup banner/import errors bhi pakde jayein)."""
+    global _LOG_CAPTURE_INSTALLED
+    if _LOG_CAPTURE_INSTALLED:
+        return
+    _LOG_CAPTURE_INSTALLED = True
+    try:
+        if not isinstance(sys.stdout, _LogTee):
+            sys.stdout = _LogTee(sys.stdout)
+        if not isinstance(sys.stderr, _LogTee):
+            sys.stderr = _LogTee(sys.stderr)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        handler = _BufferLogHandler()
+        handler.setLevel(logging.INFO)
+        root = logging.getLogger()
+        if not any(isinstance(h, _BufferLogHandler) for h in root.handlers):
+            root.addHandler(handler)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_install_log_capture()
 
 from pyrogram import Client, StopPropagation, filters, raw, utils
 from pyrogram.enums import ChatAction, ChatMemberStatus, ChatMembersFilter, ChatType
@@ -226,7 +400,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.62"
+VERSION = "2.6.63"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -239,52 +413,6 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 DATA_FILE = os.path.abspath(os.environ.get("CHULBULI_DATA_FILE")
                              or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data.json"))
 START_TIME = time.time()
-
-# ---------------------------------------------------------------------------
-# In-bot log buffer (v2.6.57 — Sanji: "mujhe lag raha hai sari AIs me se
-# koi reply nahi de rahi... Owner panel me logs button do waha se main
-# logs check kar saku"). Ring buffer of short timestamped events the owner
-# can read from Owner Panel → 📜 Logs without opening Railway. Entries
-# carry provider/model/status only — NEVER keys, tokens, or message text.
-# ---------------------------------------------------------------------------
-_LOG_BUFFER: deque = deque(maxlen=200)
-_AI_STATS: dict = {}          # provider -> {"ok","fail","reject","skip"}
-_AI_LAST_OK: dict = {"provider": "", "model": "", "ts": 0}
-_AI_LAST_STATUS: dict = {}    # provider -> (short status, ts)
-
-
-def log_event(msg: str, echo: bool = False) -> None:
-    """Append one short event to the owner-visible log buffer (IST clock).
-    Best-effort: logging must never break a reply."""
-    try:
-        ts = datetime.now(timezone(timedelta(hours=5, minutes=30))) \
-            .strftime("%H:%M:%S")
-        line = f"{ts} {str(msg)[:220]}"
-        _LOG_BUFFER.append(line)
-        if echo:
-            print(f"[chulbuli] {line}")
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def _ai_stat(provider: str, kind: str, model: str = "",
-             status: str = "") -> None:
-    """Per-provider success/fail counters + last status since startup
-    (Logs summary: OK / 429 limit / 402 subscription / empty ...)."""
-    try:
-        st = _AI_STATS.setdefault(
-            provider, {"ok": 0, "fail": 0, "reject": 0, "skip": 0})
-        if kind in st:
-            st[kind] += 1
-        if status:
-            _AI_LAST_STATUS[provider] = (status, int(time.time()))
-        if kind == "ok":
-            _AI_LAST_OK.update(provider=provider, model=model,
-                               ts=int(time.time()))
-            _AI_LAST_STATUS[provider] = ("OK", int(time.time()))
-    except Exception:  # noqa: BLE001
-        pass
-
 
 # ---------------------------------------------------------------------------
 # Word lists
@@ -16723,12 +16851,18 @@ def _owner_music_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-def _logs_text(limit: int = 25) -> str:
-    """Owner Panel 📜 Logs (v2.6.57 — Sanji: "sari AIs me se koi reply
-    nahi de rahi... Owner panel me logs button do"). Upar AI status
-    summary (kaunsi AI reply de rahi hai, kaunsi kyun fail), neeche
-    aakhri events. Keys/message text kabhi nahi — sirf provider/model/
-    status."""
+LOGS_PAGE_SIZE = 25
+
+
+def _logs_page_count() -> int:
+    return max(1, -(-len(_LOG_BUFFER) // LOGS_PAGE_SIZE))
+
+
+def _logs_text(page: int = 0) -> str:
+    """Owner Panel 📜 Logs (v2.6.57; v2.6.63 — Sanji: "sabhi logs
+    dikhne chahiye, jo jo railway par dikhta hai wo sab"). Upar AI
+    status summary, neeche raw log lines paginated (page 0 = sabse
+    naye 25, Purane button se peeche). Secrets scrubbed pehle se."""
     uptime = int(time.time() - START_TIME)
     hrs, rem = divmod(uptime, 3600)
     lines = [f"📜 **Logs — Chulbuli v{VERSION}** | uptime {hrs}h {rem // 60}m",
@@ -16752,23 +16886,109 @@ def _logs_text(limit: int = 25) -> str:
             f" | ok {st['ok']} fail {st['fail']}"
             f" reject {st['reject']} skip {st['skip']}")
     if _AI_LAST_ERROR:
-        lines.append(f"⚠️ Last error: {_AI_LAST_ERROR}")
-    entries = list(_LOG_BUFFER)[-limit:]
-    lines.append(f"\n**Aakhri {len(entries)} events** (purane → naye):")
-    body = "\n".join(entries) if entries else "(abhi koi event nahi)"
+        lines.append(f"⚠️ Last error: {_scrub_secrets(_AI_LAST_ERROR)[:160]}")
+    entries = list(_LOG_BUFFER)
+    pages = _logs_page_count()
+    page = max(0, min(int(page or 0), pages - 1))
+    end = len(entries) - page * LOGS_PAGE_SIZE
+    start = max(0, end - LOGS_PAGE_SIZE)
+    page_entries = [e[:110] for e in entries[start:end]]
+    lines.append(f"\n**Log lines** — Page {page + 1}/{pages} "
+                 f"(kul {len(entries)} lines, purane → naye):")
+    body = "\n".join(page_entries) if page_entries else "(abhi koi log nahi)"
     text = "\n".join(lines) + "\n```\n" + body + "\n```"
-    # Telegram limit ~4096: sabse purane events pehle kat-te hain.
-    while len(text) > 3800 and len(entries) > 1:
-        entries.pop(0)
-        text = ("\n".join(lines) + "\n```\n" + "\n".join(entries)
+    while len(text) > 3800 and len(page_entries) > 1:
+        page_entries.pop(0)
+        text = ("\n".join(lines) + "\n```\n" + "\n".join(page_entries)
                 + "\n```")
     return text
 
 
-def _logs_keyboard() -> InlineKeyboardMarkup:
+def _logs_keyboard(page: int = 0) -> InlineKeyboardMarkup:
+    pages = _logs_page_count()
+    page = max(0, min(int(page or 0), pages - 1))
+    nav = []
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton(
+            "⬅️ Purane", callback_data=f"own:logs:{page + 1}"))
+    nav.append(InlineKeyboardButton(
+        "🔄 Refresh", callback_data=f"own:logs:{page}"))
+    if page > 0:
+        nav.append(InlineKeyboardButton(
+            "➡️ Naye", callback_data=f"own:logs:{page - 1}"))
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔄 Refresh", callback_data="own:logs"),
-         InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+        [InlineKeyboardButton("📜 Logs", callback_data="own:logs"),
+         InlineKeyboardButton("💬 Recent Chats",
+                              callback_data="own:logs:chats")],
+        nav,
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+    ])
+
+
+def _recent_chats(limit: int = 20) -> list[dict]:
+    """Last 10-20 users ki chat (v2.6.63): per-user memory stores
+    (dm_exchanges + group_exchanges) merge, har user ki sabse nayi
+    exchange, latest pehle. Explicit user lines kabhi nahi."""
+    best: dict[str, dict] = {}
+    memory = DATA.get("memory", {}) or {}
+    users = DATA.get("users", {}) or {}
+    for uid, mem in memory.items():
+        if not isinstance(mem, dict):
+            continue
+        name = ((users.get(str(uid)) or {}).get("name")
+                or mem.get("name") or f"user{uid}")
+        for kind, key in (("DM", "dm_exchanges"),
+                          ("group", "group_exchanges")):
+            for e in (mem.get(key) or []):
+                if not isinstance(e, dict):
+                    continue
+                u = (e.get("u") or "").strip()
+                if not u or is_explicit_text(u):
+                    continue
+                ts = int(e.get("ts", 0) or 0)
+                cur = best.get(str(uid))
+                if cur is None or ts >= cur["ts"]:
+                    best[str(uid)] = {
+                        "uid": str(uid), "name": str(name),
+                        "where": ("DM" if kind == "DM"
+                                  else (e.get("g") or "group")),
+                        "u": u, "b": (e.get("b") or "").strip(),
+                        "ts": ts}
+    return sorted(best.values(), key=lambda r: r["ts"],
+                  reverse=True)[:limit]
+
+
+def _recent_chats_text(limit: int = 20) -> str:
+    rows = _recent_chats(limit)
+    lines = [f"💬 **Recent Chats — aakhri {len(rows)} users** "
+             "(naye pehle)\n"]
+    if not rows:
+        lines.append("(abhi koi chat record nahi hai)")
+    for i, r in enumerate(rows, 1):
+        when = datetime.fromtimestamp(
+            r["ts"], timezone(timedelta(hours=5, minutes=30))) \
+            .strftime("%d %b %H:%M") if r["ts"] else "?"
+        u = _scrub_secrets(" ".join(r["u"].split()))[:90]
+        b = _scrub_secrets(" ".join(r["b"].split()))[:90]
+        lines.append(f"{i}. **{r['name']}** — {r['where']} — {when}")
+        lines.append(f"👤 {u}")
+        if b:
+            lines.append(f"💕 {b}")
+    text = "\n".join(lines)
+    while len(text) > 3800 and len(lines) > 4:
+        lines.pop()
+        text = "\n".join(lines)
+    return text
+
+
+def _recent_chats_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📜 Logs", callback_data="own:logs"),
+         InlineKeyboardButton("💬 Recent Chats",
+                              callback_data="own:logs:chats")],
+        [InlineKeyboardButton("🔄 Refresh",
+                              callback_data="own:logs:chats")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
     ])
 
 
@@ -17293,10 +17513,22 @@ async def owner_callbacks(client: Client, query):
                                show_alert=True)
             await query.message.edit_text(_bet_luck_text(),
                                           reply_markup=_bet_luck_keyboard())
-        elif action == "logs":
-            # v2.6.57: in-bot logs + AI status (owner-only, upar gate hai).
-            await query.message.edit_text(_logs_text(),
-                                          reply_markup=_logs_keyboard())
+        elif action == "logs" or action.startswith("logs:"):
+            # v2.6.57 in-bot logs + AI status; v2.6.63 pagination +
+            # Recent Chats tab (owner-only, upar gate hai).
+            arg = action.split(":", 1)[1] if ":" in action else ""
+            if arg == "chats":
+                await query.message.edit_text(
+                    _recent_chats_text(),
+                    reply_markup=_recent_chats_keyboard())
+            else:
+                try:
+                    _lpage = int(arg) if arg else 0
+                except ValueError:
+                    _lpage = 0
+                await query.message.edit_text(
+                    _logs_text(_lpage),
+                    reply_markup=_logs_keyboard(_lpage))
         elif action == "back":
             OWNER_PENDING.pop(OWNER_ID, None)
             await query.message.edit_text(owner_panel_text(), reply_markup=owner_keyboard())
