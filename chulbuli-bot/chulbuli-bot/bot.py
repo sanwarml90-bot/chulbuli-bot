@@ -226,7 +226,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.57"
+VERSION = "2.6.58"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -350,8 +350,10 @@ def _blank_data() -> dict:
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
             "ai_model": "auto", "ai_system": "",
+            "ai_provider": "gemini", "ai_keys": {},
             "force_join": {"channel": 0, "username": "", "title": "", "invite": ""},
-            "default_mode": "flirty", "voice_default_off_v2653": True}
+            "default_mode": "flirty", "voice_default_off_v2653": True,
+            "gemini_first_v2658": True}
 
 
 def load_data() -> dict:
@@ -385,7 +387,15 @@ def load_data() -> dict:
         data.setdefault("recent", {})
         data.setdefault("ai_model", "auto")
         data.setdefault("ai_system", "")
-        data.setdefault("ai_provider", "openrouter")
+        data.setdefault("ai_provider", "gemini")
+        # v2.6.58: Gemini normal chain me sabse pehle (free quota sabse
+        # generous; OpenRouter daily limit khatam ho jati hai, Groq TPM
+        # pe atakta hai). Ek-baari migration: selected provider Gemini
+        # kar do, uske baad Owner Panel se badalna Sanji ke haath me.
+        if not data.get("gemini_first_v2658"):
+            data["ai_provider"] = "gemini"
+            data["ai_model"] = "auto"
+            data["gemini_first_v2658"] = True
         data.setdefault("ai_keys", {})
         data.setdefault("scheduled_broadcasts", [])
         data.setdefault("chess_matches", {})
@@ -4707,6 +4717,10 @@ def print_startup_diagnostics() -> None:
               f"selected={ai_provider()} keys=" + ",".join(
                   f"{p}:{'set' if _ai_key_for(p) else 'no'}"
                   for p in AI_PROVIDER_ORDER))
+    print("[chulbuli] ai keys: " + " ".join(
+        f"{p}={'set' if _ai_key_for(p) else 'no'}"
+        for p in AI_PROVIDER_ORDER)
+        + f" selected={ai_provider()}")
     print(f"[chulbuli] voice: pytgcalls={_GroupCallFactory is not None} "
           f"session={'set' if ASSISTANT_SESSION else 'MISSING'} "
           f"yt_dlp={_ytdlp_bin_ok()} ffmpeg={'yes' if ffmpeg else 'no'} "
@@ -6783,8 +6797,9 @@ async def join_request_dm(client: Client, request):
 # replies with an error message to users.
 # ---------------------------------------------------------------------------
 # v2.6.4 — AI providers (Sanji: "provider change karo, provider ke hisab
-# se model aa jaye"). All three speak the OpenAI chat-completions shape,
-# so one _ai_post serves them all. OpenRouter is the default (current
+# se model aa jaye"). OpenRouter/Groq/Mistral OpenAI chat shape
+# bolte hain; Gemini native generateContent (v2.6.58) — ek hi
+# _ai_post sabko serve karta hai. OpenRouter is the default (current
 # behaviour); Groq + Gemini are free-tier fallbacks — when OpenRouter's
 # free limit is hit (69x 429s on 2026-11-13, ALL models at once), the
 # chain falls through to a provider that has a key instead of answering
@@ -6822,23 +6837,34 @@ AI_PROVIDERS = {
         "key_env": "MISTRAL_API_KEY",
         "models": ["mistral-small-latest", "mistral-medium-latest"],
     },
+    # v2.6.58: Gemini NATIVE API (generateContent + x-goog-api-key
+    # header). 2026-05-28 ke baad AI Studio ki nayi keys AQ.-prefix
+    # auth keys hain; purani AIza wali thi. OpenAI-compat endpoint pe
+    # Bearer auth se AQ. key 400 de sakti hai — native path dono key
+    # types pe chalta hai, isliye ek hi path, prefix pe branch nahi.
     "gemini": {
         "label": "Gemini",
-        "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "url": ("https://generativelanguage.googleapis.com/v1beta/"
+                "models/{model}:generateContent"),
         "key_env": "GEMINI_API_KEY",
-        # Free chat models, verified 2026-11-13 (Google pricing page,
-        # Nov 11-13, 2026). 2.5-flash + 2.0-flash are GONE from the free
-        # lists (2.5-flash is deprecated, routes to 3.5-flash-lite from
-        # Dec 1, 2026; 2.0-flash is not listed free any more), and
-        # 2.5-pro is deprecated + closed to new projects — all removed.
-        # 2.5-flash-lite stays last: still served, legacy fallback only.
-        "models": ["gemini-3.8-flash", "gemini-4-hydrogen",
-                   "gemini-3.6-flash", "gemini-3-flash-preview",
+        # v2.6.58 (Sanji: "model me kam credits khane wala ya free wala
+        # use karna"): CHEAPEST-FIRST order — flash-lite sabse kam
+        # quota khata hai, wahi pehle; phir 2.5-flash fallback; baaki
+        # free flash/lite models uske baad (har model ka quota alag,
+        # ek khatam ho to dusra). Pro/expensive model chain me kabhi
+        # nahi. (2.5-flash Dec 2026 se 3.5-flash-lite pe route hota
+        # hai per purani verification — id chalegi, 404 aaye to
+        # cooldown+fallthrough hai hi.)
+        "models": ["gemini-2.5-flash-lite", "gemini-2.5-flash",
                    "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-                   "gemini-2.5-flash-lite"],
+                   "gemini-3.6-flash", "gemini-3-flash-preview",
+                   "gemini-3.8-flash", "gemini-4-hydrogen"],
     },
 }
-AI_PROVIDER_ORDER = ["openrouter", "groq", "mistral", "gemini"]
+# v2.6.58: normal chain me Gemini sabse pehle (free quota generous,
+# reliable); roast chain me Gemini aakhir me (gaali reject karta hai —
+# dekho _ai_chain). Selected provider panel se badla ho to wahi pehle.
+AI_PROVIDER_ORDER = ["gemini", "openrouter", "groq", "mistral"]
 
 
 # v2.6.9 — key formats are fixed per provider. A key pasted under the
@@ -6849,8 +6875,20 @@ AI_PROVIDER_ORDER = ["openrouter", "groq", "mistral", "gemini"]
 # hoti hain, kuch bina prefix ke) — isliye mistral pe format check nahi,
 # warna sahi key bhi "galat format" bol ke ignore ho jati. Galat key
 # hogi to API 401 dega aur chain agle provider pe gir jayegi.
-_AI_KEY_PREFIXES = {"openrouter": "sk-or-", "groq": "gsk_",
-                    "mistral": "", "gemini": "AIza"}
+# v2.6.58: Gemini ki dono key types valid hain — purani AIza... aur
+# nayi AQ.... auth key. Sirf AIza check hota to nayi key chup-chaap
+# ignore ho jati (Sanji ne AQ. key banayi hai).
+_AI_KEY_PREFIXES = {"openrouter": ("sk-or-",), "groq": ("gsk_",),
+                    "mistral": (), "gemini": ("AIza", "AQ.")}
+
+
+def _ai_key_format_ok(provider: str, key: str) -> bool:
+    """Key ka format is provider jaisa hai? Mistral pe koi check nahi
+    (fixed prefix nahi hota); baaki providers pe prefix match zaroori."""
+    prefixes = _AI_KEY_PREFIXES.get(provider, ())
+    if not prefixes:
+        return bool(key)
+    return bool(key) and key.startswith(prefixes)
 
 
 def _ai_raw_key(provider: str) -> str:
@@ -6872,21 +6910,20 @@ def _ai_key_for(provider: str) -> str:
     cfg = AI_PROVIDERS.get(provider)
     if not cfg:
         return ""
-    prefix = _AI_KEY_PREFIXES.get(provider, "")
     keys = DATA.get("ai_keys") or {}
     panel = (keys.get(provider) or "").strip()
-    if panel and (not prefix or panel.startswith(prefix)):
+    if panel and _ai_key_format_ok(provider, panel):
         return panel
     env = os.environ.get(cfg["key_env"], "").strip()
-    if env and (not prefix or env.startswith(prefix)):
+    if env and _ai_key_format_ok(provider, env):
         return env
     return ""
 
 
 def ai_provider() -> str:
     """Selected provider (Owner Panel), default openrouter."""
-    p = DATA.get("ai_provider") or "openrouter"
-    return p if p in AI_PROVIDERS else "openrouter"
+    p = DATA.get("ai_provider") or "gemini"
+    return p if p in AI_PROVIDERS else "gemini"
 
 
 def ai_provider_order() -> list:
@@ -7190,7 +7227,8 @@ def ai_model_order(provider: str | None = None) -> list:
 # sabse pehle (sabse permissive), phir Groq ka Qwen, phir OpenRouter ka
 # GLM-5.3:free — baaki poori chain uske baad waisi ki waisi
 # (fallthrough/cooldown/gate sab same). Normal chat ka order
-# openrouter -> groq -> mistral -> gemini rehta hai.
+# gemini -> openrouter -> groq -> mistral hai (v2.6.58), par roast
+# me Gemini sabse aakhir me jata hai (gaali reject karta hai).
 _ROAST_PERMISSIVE = (
     ("mistral", "mistral-small-latest"),
     ("groq", "qwen/qwen3.8-27b"),
@@ -7210,7 +7248,12 @@ def _ai_chain(roast_back: bool = False) -> list:
         return chain
     front = [(p, m) for p, m in _ROAST_PERMISSIVE
              if p in providers and m in AI_PROVIDERS[p]["models"]]
-    return front + [pm for pm in chain if pm not in front]
+    rest = [pm for pm in chain if pm not in front]
+    # v2.6.58: Gemini normal chain me pehle hai par gaali reject karta
+    # hai — roast mode me uske models sabse aakhir me, pehle permissive
+    # + baaki providers try honge.
+    return (front + [pm for pm in rest if pm[0] != "gemini"]
+            + [pm for pm in rest if pm[0] == "gemini"])
 
 
 def ai_system_prompt() -> str:
@@ -7226,6 +7269,47 @@ def _ai_cooldown_model(model: str, secs: float) -> None:
     har chat mare hue model pe call waste na kare, seedha agle pe jaye.
     _AI_LAST_429 dict hi cooldown store hai (naam purana, kaam naya)."""
     _AI_LAST_429[model] = time.time() + secs - _AI_COOLDOWN_SECS
+
+
+def _gemini_body(messages: list) -> dict:
+    """OpenAI-shape messages -> Gemini native generateContent body
+    (v2.6.58). System prompt systemInstruction me, history roles
+    user/model, consecutive same-role turns merge (Gemini ko alternating
+    roles pasand hain). Wahi payload jo baaki providers ko jata hai —
+    character/history provider switch pe bhi ek jaisa."""
+    system_parts = []
+    contents = []
+    for m in messages or []:
+        role = m.get("role")
+        text = m.get("content") or ""
+        if role == "system":
+            if text:
+                system_parts.append(text)
+            continue
+        grole = "model" if role == "assistant" else "user"
+        if contents and contents[-1]["role"] == grole:
+            contents[-1]["parts"][0]["text"] += "\n" + text
+        else:
+            contents.append({"role": grole, "parts": [{"text": text}]})
+    if not contents:
+        contents = [{"role": "user", "parts": [{"text": "hi"}]}]
+    body = {"contents": contents,
+            "generationConfig": {"maxOutputTokens": 500,  # quota bacha ke
+                                 "temperature": 0.7}}
+    if system_parts:
+        body["systemInstruction"] = {
+            "parts": [{"text": "\n\n".join(system_parts)}]}
+    return body
+
+
+def _gemini_text(data: dict) -> str:
+    """Gemini native response se reply text. Safety-block / khaali
+    candidate -> "" (empty-reply cooldown path, chain aage badhegi)."""
+    cands = data.get("candidates") or []
+    if not cands:
+        return ""
+    parts = ((cands[0].get("content") or {}).get("parts")) or []
+    return "".join(pt.get("text") or "" for pt in parts).strip()
 
 
 def _ai_post(provider: str, model: str, messages: list) -> str | None:
@@ -7250,34 +7334,45 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
     if not key:
         _AI_LAST_POST_ERROR = "no key"
         return None
-    body = json.dumps({
-        "model": model,
-        "messages": messages,
-        "max_tokens": 250,
-        "temperature": 0.7,
-    }).encode("utf-8")
-    headers = {
-        "Authorization": "Bearer " + key,
-        "Content-Type": "application/json",
-        # v2.6.11: Groq sits behind Cloudflare, which 403s (error code
-        # 1010) requests carrying urllib's default "Python-urllib/3.x"
-        # signature BEFORE the key is even read — every Groq call looked
-        # like an auth failure. Identify the client honestly instead.
-        "User-Agent": f"Chulbuli/{VERSION}",
-    }
+    if provider == "gemini":
+        # v2.6.58 native path: AQ. auth key bhi chalti hai, AIza bhi.
+        url = cfg["url"].format(model=model)
+        body = json.dumps(_gemini_body(messages)).encode("utf-8")
+        headers = {"x-goog-api-key": key,
+                   "Content-Type": "application/json"}
+    else:
+        url = cfg["url"]
+        body = json.dumps({
+            "model": model,
+            "messages": messages,
+            "max_tokens": 250,
+            "temperature": 0.7,
+        }).encode("utf-8")
+        headers = {
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/json",
+        }
+    # v2.6.11: Groq sits behind Cloudflare, which 403s (error code
+    # 1010) requests carrying urllib's default "Python-urllib/3.x"
+    # signature BEFORE the key is even read — every Groq call looked
+    # like an auth failure. Identify the client honestly instead.
+    headers["User-Agent"] = f"Chulbuli/{VERSION}"
     if provider == "openrouter":
         headers["HTTP-Referer"] = "https://t.me/ChulbuliGameBot"
         headers["X-Title"] = "Chulbuli"
     attempts = 2 if provider == "mistral" else 1
     for attempt in range(attempts):
         req = urllib.request.Request(
-            cfg["url"], data=body, method="POST", headers=headers,
+            url, data=body, method="POST", headers=headers,
         )
         try:
             with urllib.request.urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
-            content = content.strip()
+            if provider == "gemini":
+                content = _gemini_text(data)
+            else:
+                content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+                content = content.strip()
             if not content:
                 # v2.6.57 (live logs): muse-ember + openrouter/free har
                 # baar empty de rahe the — 5 min cooldown, chain skip
@@ -7329,6 +7424,7 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
                     f"free plan on karo)")
             elif status == 429 and ("free-models-per-day" in _blob
                                     or "per-day" in _blob
+                                    or "per day" in _blob
                                     or "daily" in _blob):
                 # v2.6.57 (live logs): OpenRouter daily free limit
                 # khatam — 60s pe retry churn band, 30 min cooldown.
@@ -13900,7 +13996,7 @@ def _import_apply(obj: dict) -> dict:
     fresh["toggles"].setdefault("music", True)
     fresh["toggles"].setdefault("join_request_dm", True)
     fresh["toggles"].setdefault("debug_errors", False)
-    fresh.setdefault("ai_provider", "openrouter")
+    fresh.setdefault("ai_provider", "gemini")
     fresh.setdefault("ai_keys", {})
     fresh.setdefault("scheduled_broadcasts", [])
     fresh.setdefault("chess_matches", {})
@@ -16841,7 +16937,12 @@ async def handle_owner_pending(message: Message) -> bool:
             await message.delete()
         except Exception:  # noqa: BLE001
             pass
-        await safe_reply(message, f"🔑 {AI_PROVIDERS[provider]['label']} ki key save ho gayi (****{text[-4:]}) 🙂")
+        if _ai_key_format_ok(provider, text):
+            await safe_reply(message, f"🔑 {AI_PROVIDERS[provider]['label']} ki key save ho gayi (****{text[-4:]}) 🙂")
+        else:
+            # v2.6.58: galat format wali key save to ho gayi par chain
+            # use ignore karegi — owner ko abhi bata do, chup-chaap nahi.
+            await safe_reply(message, f"⚠️ Key save ho gayi (****{text[-4:]}) par ye {AI_PROVIDERS[provider]['label']} ki key jaisi nahi lag rahi — format check karke sahi key bhejo, warna AI isse nahi chalegi 🙂")
         return True
     if pending == "fjchan":
         OWNER_PENDING.pop(OWNER_ID, None)

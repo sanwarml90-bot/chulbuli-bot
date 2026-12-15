@@ -3379,6 +3379,8 @@ async def main():
           and "own:music" in _own_datas(B.owner_keyboard()))
     # model order helper
     _saved_model = B.DATA.get("ai_model", "auto")
+    _saved_prov_panel = B.DATA.get("ai_provider")
+    B.DATA["ai_provider"] = "openrouter"  # v2.6.58: default ab gemini hai
     B.DATA["ai_model"] = "auto"
     check("panel model order auto", B.ai_model_order() == B.AI_MODELS)
     B.DATA["ai_model"] = B.AI_MODELS[1]
@@ -3406,6 +3408,7 @@ async def main():
     check("panel model pick sets",
           B.DATA.get("ai_model") == B.AI_MODELS[1], str(B.DATA.get("ai_model")))
     await B.owner_callbacks(client, FakeCallbackQuery("own:pick:auto", uid=B.OWNER_ID, name="Sanji", message=_own_msg))
+    B.DATA["ai_provider"] = _saved_prov_panel
     check("panel model pick auto", B.DATA.get("ai_model") == "auto")
     # system prompt screen + edit + reset
     FakeMessage.edits.clear()
@@ -3529,21 +3532,22 @@ async def main():
     check("v265 groq all free models", B.AI_PROVIDERS["groq"]["models"]
           == ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
     _gem265 = B.AI_PROVIDERS["gemini"]["models"]
-    check("v265 gemini all free models", _gem265[0] == "gemini-3.8-flash"
+    check("v265 gemini all free models", _gem265[0] == "gemini-2.5-flash-lite"
+          and _gem265[1] == "gemini-2.5-flash"
           and "gemini-4-hydrogen" in _gem265
           and "gemini-3.6-flash" in _gem265 and "gemini-3-flash-preview" in _gem265
           and "gemini-3.5-flash-lite" in _gem265 and "gemini-3.1-flash-lite" in _gem265
-          and len(_gem265) == 7)
+          and len(_gem265) == 8)
     check("v265 gemini dead models removed", "gemini-2.0-flash" not in _gem265
-          and "gemini-2.5-flash" not in _gem265
-          and "gemini-2.5-pro" not in _gem265)
+          and "gemini-2.5-pro" not in _gem265
+          and not any("pro" in m for m in _gem265))
     check("v265 groq no enterprise llama",
           all("llama" not in m for m in B.AI_PROVIDERS["groq"]["models"]))
     B.DATA["ai_provider"] = "gemini"
     FakeMessage.edits.clear()
     await B.owner_callbacks(client, FakeCallbackQuery("own:model", uid=B.OWNER_ID, name="Sanji", message=_own_msg))
     check("v265 gemini screen only gemini",
-          FakeMessage.edits and "gemini-3.8-flash" in FakeMessage.edits[-1][1]
+          FakeMessage.edits and "gemini-2.5-flash-lite" in FakeMessage.edits[-1][1]
           and "gpt-oss" not in FakeMessage.edits[-1][1]
           and "gemma-4-31b" not in FakeMessage.edits[-1][1])
     B.DATA["ai_provider"] = _saved_prov
@@ -9538,7 +9542,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2657 version bumped", B.VERSION == "2.6.57", B.VERSION)
+    check("v2658 version bumped", B.VERSION == "2.6.58", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9733,7 +9737,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.57" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.58" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -11240,8 +11244,8 @@ async def main():
                                      ("openrouter", "z-ai/glm-5.3:free")]
                   and _chain_n55[0] == ("openrouter",
                                         "google/gemma-4-31b-it:free")
-                  and B.AI_PROVIDER_ORDER == ["openrouter", "groq",
-                                              "mistral", "gemini"]
+                  and B.AI_PROVIDER_ORDER == ["gemini", "openrouter",
+                                              "groq", "mistral"]
                   and sorted(_chain_r55) == sorted(_chain_n55)
                   and len(_chain_r55) == len(set(_chain_r55)),
                   str((_chain_r55[:3], _chain_n55[:3])))
@@ -11765,6 +11769,193 @@ async def main():
                 os.environ.pop(_k57, None)
             else:
                 os.environ[_k57] = _v57
+
+    # ---- v2.6.58: Gemini AQ. auth-key support (Sanji ne nayi AQ. key
+    # banayi; 2026-05-28 ke baad AI Studio keys AQ.-prefix hain, purani
+    # AIza thi). Native generateContent + x-goog-api-key, normal chain
+    # me Gemini pehle, roast me sabse aakhir me. Mock HTTP, asli key
+    # kabhi nahi. ----
+    _saved_prov58 = B.DATA.get("ai_provider")
+    _saved_model58 = B.DATA.get("ai_model")
+    _saved_keys58 = dict(B.DATA.get("ai_keys") or {})
+    _saved_env58 = {k: os.environ.get(k) for k in
+                    ("OPENROUTER_API_KEY", "GROQ_API_KEY",
+                     "MISTRAL_API_KEY", "GEMINI_API_KEY")}
+    try:
+        # (a) key format: AQ. + AIza dono accepted, galat format rejected
+        B.DATA["ai_keys"] = {}
+        os.environ["GEMINI_API_KEY"] = "AQ.testauthkey58"
+        check("v2658 AQ. env key accepted",
+              B._ai_key_for("gemini") == "AQ.testauthkey58"
+              and "set" in B._ai_key_masked("gemini")
+              and "AQ.testauthkey58" not in B._ai_key_masked("gemini"))
+        os.environ["GEMINI_API_KEY"] = "AIzaTestOldKey58"
+        check("v2658 AIza env key accepted",
+              B._ai_key_for("gemini") == "AIzaTestOldKey58")
+        os.environ["GEMINI_API_KEY"] = "sk-or-wrongprovider58"
+        check("v2658 wrong-format gemini key ignored",
+              B._ai_key_for("gemini") == ""
+              and B._ai_key_format_ok("gemini", "AQ.x") is True
+              and B._ai_key_format_ok("gemini", "AIzaX") is True
+              and B._ai_key_format_ok("gemini", "gsk_x") is False
+              and B._ai_key_format_ok("openrouter", "sk-or-x") is True
+              and B._ai_key_format_ok("mistral", "anything58") is True)
+        B.DATA["ai_keys"] = {"gemini": "AQ.panelkey58"}
+        os.environ.pop("GEMINI_API_KEY", None)
+        check("v2658 AQ. panel key accepted",
+              B._ai_key_for("gemini") == "AQ.panelkey58"
+              and "panel" in B._ai_key_masked("gemini"))
+        # (b) native request shape: URL, header, systemInstruction, roles
+        _cap58 = {}
+        def _cap_gemini58(req, timeout=None):
+            _cap58["url"] = req.full_url
+            _cap58["headers"] = {k.lower(): v for k, v in req.headers.items()}
+            _cap58["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResp({"candidates": [{"content": {"parts": [
+                {"text": "hieee hero, "}, {"text": "kya scene hai"}]}}]})
+        _real_urlopen58 = urllib.request.urlopen
+        urllib.request.urlopen = _cap_gemini58
+        try:
+            _out58 = B._ai_post("gemini", "gemini-3.8-flash", [
+                {"role": "system", "content": "SYS-PROMPT-58"},
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "hieee"},
+                {"role": "assistant", "content": "kaisa hai"},
+                {"role": "user", "content": "thik hu, tu bata"}])
+        finally:
+            urllib.request.urlopen = _real_urlopen58
+        _b58 = _cap58.get("body") or {}
+        check("v2658 native gemini request shape",
+              _out58 == "hieee hero, kya scene hai"
+              and _cap58["url"] == ("https://generativelanguage.googleapis.com"
+                                    "/v1beta/models/gemini-3.8-flash"
+                                    ":generateContent")
+              and _cap58["headers"].get("x-goog-api-key") == "AQ.panelkey58"
+              and "authorization" not in _cap58["headers"]
+              and _b58.get("systemInstruction", {}).get("parts", [{}])[0]
+                  .get("text") == "SYS-PROMPT-58"
+              and [c["role"] for c in _b58["contents"]]
+                  == ["user", "model", "user"]
+              and _b58["contents"][1]["parts"][0]["text"]
+                  == "hieee\nkaisa hai"
+              and _b58["generationConfig"]["maxOutputTokens"] == 500
+              and _b58["generationConfig"]["temperature"] == 0.7,
+              str((_cap58.get("url"), _b58))[:300])
+        # (c) blocked/empty candidate -> empty reply + cooldown
+        def _blocked58(req, timeout=None):
+            return _FakeResp({"promptFeedback": {"blockReason": "SAFETY"}})
+        urllib.request.urlopen = _blocked58
+        B._AI_LAST_429.clear()
+        try:
+            _out58b = B._ai_post("gemini", "gemini-3.6-flash",
+                                 [{"role": "user", "content": "gaali"}])
+        finally:
+            urllib.request.urlopen = _real_urlopen58
+        check("v2658 blocked candidate empty + cooldown",
+              _out58b is None
+              and B._AI_LAST_POST_ERROR == "empty reply"
+              and B._AI_LAST_429["gemini-3.6-flash"] > time.time() + 200
+              and B._AI_LAST_STATUS["gemini"][0] == "empty reply")
+        B._AI_LAST_429.clear()
+        # (d) error status logging: 429 quota + 400 invalid key
+        import urllib.error as _ue58
+        def _err58(code, payload):
+            def _raise(req, timeout=None):
+                raise _ue58.HTTPError(req.full_url, code, "err", {},
+                                      io.BytesIO(json.dumps(payload)
+                                                 .encode()))
+            return _raise
+        urllib.request.urlopen = _err58(429, {"error": {
+            "code": 429, "message": "Quota exceeded for requests per day",
+            "status": "RESOURCE_EXHAUSTED"}})
+        try:
+            _out58c = B._ai_post("gemini", "gemini-3.8-flash",
+                                 [{"role": "user", "content": "hi"}])
+        finally:
+            urllib.request.urlopen = _real_urlopen58
+        check("v2658 gemini 429 daily quota cooldown + status",
+              _out58c is None
+              and "daily" in B._AI_LAST_POST_ERROR
+              and B._AI_LAST_429["gemini-3.8-flash"] > time.time() + 1000
+              and "429" in B._AI_LAST_STATUS["gemini"][0])
+        B._AI_LAST_429.clear()
+        urllib.request.urlopen = _err58(400, {"error": {
+            "code": 400, "message": "API key not valid",
+            "status": "INVALID_ARGUMENT"}})
+        try:
+            _out58d = B._ai_post("gemini", "gemini-3.8-flash",
+                                 [{"role": "user", "content": "hi"}])
+        finally:
+            urllib.request.urlopen = _real_urlopen58
+        check("v2658 gemini 400 error logged with message",
+              _out58d is None
+              and B._AI_LAST_POST_ERROR.startswith("400")
+              and "API key not valid" in B._AI_LAST_POST_ERROR
+              and any("AI fail gemini/gemini-3.8-flash" in e
+                      for e in B._LOG_BUFFER))
+        # (e) chain order: normal gemini pehle, roast me gemini aakhir me,
+        #     selected provider respected
+        os.environ["OPENROUTER_API_KEY"] = "sk-or-test58"
+        os.environ["GROQ_API_KEY"] = "gsk_test58"
+        os.environ["MISTRAL_API_KEY"] = "mstrl_test58"
+        B.DATA["ai_keys"] = {}
+        os.environ["GEMINI_API_KEY"] = "AQ.testauthkey58"
+        B.DATA["ai_provider"] = "gemini"
+        B.DATA["ai_model"] = "auto"
+        _chain_n58 = B._ai_chain(roast_back=False)
+        _chain_r58 = B._ai_chain(roast_back=True)
+        check("v2658 normal chain gemini first",
+              B.AI_PROVIDER_ORDER == ["gemini", "openrouter", "groq",
+                                      "mistral"]
+              and _chain_n58[0] == ("gemini", "gemini-2.5-flash-lite")
+              and _chain_n58[1] == ("gemini", "gemini-2.5-flash")
+              and [p for p, _m in _chain_n58].index("openrouter")
+                  > [p for p, _m in _chain_n58].index("gemini"))
+        check("v2658 roast chain permissive first, gemini last",
+              _chain_r58[:3] == [("mistral", "mistral-small-latest"),
+                                 ("groq", "qwen/qwen3.8-27b"),
+                                 ("openrouter", "z-ai/glm-5.3:free")]
+              and all(p == "gemini" for p, _m in _chain_r58[-8:])
+              and sorted(_chain_r58) == sorted(_chain_n58)
+              and len(_chain_r58) == len(set(_chain_r58)),
+              str(_chain_r58[:4] + _chain_r58[-2:]))
+        B.DATA["ai_provider"] = "groq"
+        check("v2658 selected provider still first",
+              B.ai_provider_order()[0] == "groq"
+              and B._ai_chain(roast_back=False)[0][0] == "groq")
+        B.DATA["ai_provider"] = "gemini"
+        # (f) logs summary me gemini status + panel key flow AQ. accepted
+        _lt58 = B._logs_text()
+        check("v2658 logs summary shows gemini",
+              "Gemini:" in _lt58 and "selected: Gemini" in _lt58)
+        B.OWNER_PENDING[B.OWNER_ID] = "key"
+        FakeMessage.outbox.clear()
+        await B.handle_owner_pending(FakeMessage(
+            "AQ.panelsetkey58", uid=B.OWNER_ID, name="Sanji",
+            chat_id=B.OWNER_ID))
+        check("v2658 panel key flow accepts AQ.",
+              B.DATA.get("ai_keys", {}).get("gemini") == "AQ.panelsetkey58"
+              and B._ai_key_for("gemini") == "AQ.panelsetkey58"
+              and any("save ho gayi" in t and "AQ.panelsetkey58" not in t
+                      for _, t in FakeMessage.outbox))
+        B.OWNER_PENDING[B.OWNER_ID] = "key"
+        FakeMessage.outbox.clear()
+        await B.handle_owner_pending(FakeMessage(
+            "gsk_wrongkeyforgemini58", uid=B.OWNER_ID, name="Sanji",
+            chat_id=B.OWNER_ID))
+        check("v2658 panel wrong-format key warns",
+              any("nahi lag rahi" in t for _, t in FakeMessage.outbox)
+              and B._ai_key_for("gemini") == "AQ.testauthkey58")
+    finally:
+        B.DATA["ai_provider"] = _saved_prov58
+        B.DATA["ai_model"] = _saved_model58
+        B.DATA["ai_keys"] = _saved_keys58
+        for _k58, _v58 in _saved_env58.items():
+            if _v58 is None:
+                os.environ.pop(_k58, None)
+            else:
+                os.environ[_k58] = _v58
+        B._AI_LAST_429.clear()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
