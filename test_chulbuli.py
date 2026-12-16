@@ -1105,11 +1105,11 @@ async def main():
     await B.cmd_yaad(client, FakeMessage("/yaad", uid=_mem_uid, name="Arjun", chat_id=_mem_uid, ctype="private"))
     check("yaad shows memory", any("Arjun" in t and "cricket pasand nahi" in t for _, t in FakeMessage.outbox),
           str(FakeMessage.outbox[-1:]))
-    # history caps at 80 turns / 40 exchanges (v2.6.51: zyada memory)
+    # history caps at 200 turns / 100 exchanges (v2.6.65: zyada memory)
     B.DATA["history"].pop(str(-100777), None)
-    for _i in range(45):
+    for _i in range(105):
         B.record_exchange(-100777, _mem_uid, "Arjun", f"msg {_i}", f"reply {_i}")
-    check("history caps 80", len(B.DATA["history"][str(-100777)]) == 80,
+    check("history caps 200", len(B.DATA["history"][str(-100777)]) == 200,
           str(len(B.DATA["history"][str(-100777)])))
     # AI payload carries facts + recent history
     _captured = {}
@@ -1130,7 +1130,7 @@ async def main():
     _sys = _captured["messages"][0]["content"]
     check("ai payload has facts", "cricket pasand nahi" in _sys and "Naam: Arjun" in _sys, _sys[:300])
     _mid = _captured["messages"][1:-1]
-    check("ai payload has history", len(_mid) == 20
+    check("ai payload has history", len(_mid) == 24
           and all(m["role"] in ("user", "assistant") for m in _mid), str(len(_mid)))
     check("ai payload smart ctx first", _captured["messages"][0]["content"].startswith("SMART CONTEXT"),
           _captured["messages"][0]["content"][:80])
@@ -1993,7 +1993,8 @@ async def main():
     await B.cmd_approve(client, FakeMessage("/approve", uid=_owner, name="Sanji", chat_id=-100600, reply_to=_bad))
     FakeMessage.outbox.clear()
     await B.group_text_handler(client, FakeMessage("hiee doston", uid=222, name="BadGuy", chat_id=-100600))
-    check("gap approved bypasses filter", len(FakeMessage.outbox) == 0)
+    check("gap approved bypasses filter",
+          not any("kya haal hai" in t for _, t in FakeMessage.outbox))
     FakeMessage.outbox.clear()
     await B.cmd_unapprove(client, FakeMessage("/unapprove", uid=_owner, name="Sanji", chat_id=-100600, reply_to=_bad))
     check("gap unapprove", 222 not in B._chat_data(-100600).get("approved", []))
@@ -9552,7 +9553,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2664 version bumped", B.VERSION == "2.6.64", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.65", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9747,7 +9748,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.64" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.65" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10288,19 +10289,19 @@ async def main():
         _g51 = -1005100000001
         B.DATA["chats"][str(_g51)] = {"title": "MoonTest", "msgs": {},
                                       "members_count": 123}
-        # (a) persisted buffer: cap 50, reply metadata, truncation, bot turns
-        for _i in range(55):
+        # (a) persisted buffer: cap 120 (v2.6.65), reply metadata, bot turns
+        for _i in range(125):
             B.record_recent(
                 _g51, 1000 + _i, f"User{_i}", f"msg {_i} " + "x" * 400,
                 7000 + _i,
-                reply_to_name="Prince" if _i == 54 else "",
-                reply_to_text="cricket kheloge?" if _i == 54 else "",
-                reply_to_id=222 if _i == 54 else None)
+                reply_to_name="Prince" if _i == 124 else "",
+                reply_to_text="cricket kheloge?" if _i == 124 else "",
+                reply_to_id=222 if _i == 124 else None)
         _buf51 = B.DATA["chats"][str(_g51)]["msg_buffer"]
-        check("v2651 buffer caps 50 in chat record", len(_buf51) == 50
+        check("v2665 buffer caps 120 in chat record", len(_buf51) == 120
               and _buf51[0]["t"].startswith("msg 5 "), str(len(_buf51)))
         check("v2651 buffer entry sender/reply/ts/truncate",
-              _buf51[-1]["u"] == 1054 and _buf51[-1]["n"] == "User54"
+              _buf51[-1]["u"] == 1124 and _buf51[-1]["n"] == "User124"
               and _buf51[-1]["r"] == "Prince"
               and _buf51[-1]["rt"] == "cricket kheloge?"
               and _buf51[-1]["rid"] == 222 and _buf51[-1]["ts"] > 0
@@ -10380,10 +10381,9 @@ async def main():
               "GROUP ME HO" in _sys51 and "MoonTest" in _sys51
               and "123 members" in _sys51 and "Ravi ko jawab" in _sys51,
               _sys51[:300])
-        check("v2651 group prompt last-20 transcript only",
-              "User5: baat number 5" in _sys51
-              and "User24 (Prince ko reply" in _sys51
-              and "\nUser4:" not in _sys51 and "baat number 4" not in _sys51)
+        check("v2665 group prompt last-30 transcript",
+              "User0: baat number 0" in _sys51
+              and "User24 (Prince ko reply" in _sys51)
         check("v2651 group prompt reply-to context",
               "Ravi ne bheja hai aur wo Prince ko reply" in _sys51
               and "cricket kheloge?" in _sys51)
@@ -10396,8 +10396,8 @@ async def main():
               "Priya" not in _sys51)
         check("v2651 normal group prompt has no roast-back",
               "ROAST-BACK MODE" not in _sys51)
-        check("v2651 group history window 20",
-              len(_cap51["messages"][1:-1]) == 20,
+        check("v2665 group history window 24",
+              len(_cap51["messages"][1:-1]) == 24,
               str(len(_cap51["messages"][1:-1])))
         # (d) DM prompt: DM context + 30-turn history + crush only in DM
         B.DATA["history"]["111"] = [
@@ -10411,16 +10411,16 @@ async def main():
               and "crush: Priya" in _sys51dm
               and "ye abhi group me chal rahi baat-cheet" not in _sys51dm,
               _sys51dm[500:1500])
-        check("v2657 dm history window 20",
-              len(_cap51["messages"][1:-1]) == 20,
+        check("v2665 dm history window 30",
+              len(_cap51["messages"][1:-1]) == 30,
               str(len(_cap51["messages"][1:-1])))
-        # history storage: uid/ts + 300-char truncation
-        B.record_exchange(111, 111, "Ravi", "y" * 400, "z" * 400)
+        # history storage: uid/ts + 400-char truncation (v2.6.65)
+        B.record_exchange(111, 111, "Ravi", "y" * 500, "z" * 500)
         _last51 = B.DATA["history"]["111"][-2:]
-        check("v2651 history turn uid/ts/truncate",
+        check("v2665 history turn uid/ts/truncate",
               _last51[0]["uid"] == 111 and _last51[0]["ts"] > 0
-              and len(_last51[0]["t"]) == 300
-              and len(_last51[1]["t"]) == 300)
+              and len(_last51[0]["t"]) == 400
+              and len(_last51[1]["t"]) == 400)
         # (e) prompt-size guard: oldest transcript/history drop, current stays
         B.DATA["chats"][str(_g51)]["msg_buffer"] = [
             {"u": 1000 + _i, "n": f"Long{_i}", "t": "q" * 300,
@@ -11566,9 +11566,9 @@ async def main():
     # (c) allam gaya, prompt trims
     check("v2657 allam removed + prompt trims",
           "allam-2-7b" not in B.AI_PROVIDERS["groq"]["models"]
-          and B.AI_HISTORY_SEND_DM == 20
-          and B.MEMORY_FACTS_SEND == 15
-          and B.AI_PROMPT_MAX_CHARS == 13000)
+          and B.AI_HISTORY_SEND_DM == 30
+          and B.MEMORY_FACTS_SEND == 25
+          and B.AI_PROMPT_MAX_CHARS == 15000)
     # (d) logs buffer + summary + panel button, owner-only
     _saved_buf57 = list(B._LOG_BUFFER)
     _saved_stats57 = {k: dict(v) for k, v in B._AI_STATS.items()}
@@ -12071,15 +12071,15 @@ async def main():
               and _m60["last_group_title"] == "Dost Log"
               and _m60["last_group_id"] == -100660, str(_m60)[:200])
         # cap 20
-        for _i60 in range(25):
+        for _i60 in range(65):
             B.record_exchange(-100660, _u60, "Rahul", f"baat number {_i60}",
                               "acha ji", chat_title="Dost Log")
-        check("v2660 group exchanges cap 20",
-              len(B.DATA["memory"][str(_u60)]["group_exchanges"]) == 20)
+        check("v2665 group exchanges cap 60",
+              len(B.DATA["memory"][str(_u60)]["group_exchanges"]) == 60)
         # DM prompt block: group context yaad
         _blk60 = B._cross_context_block(_u60, "private", "Rahul")
         check("v2660 DM context has group baatein",
-              "Dost Log" in _blk60 and "baat number 24" in _blk60
+              "Dost Log" in _blk60 and "baat number 64" in _blk60
               and "CROSS-CONTEXT" in _blk60, _blk60[:200])
         # v2.6.61: DM exchanges store + group block me DM baatein bhi
         B.record_exchange(_u60, _u60, "Rahul", "ye meri DM wali baat hai",
@@ -12088,13 +12088,13 @@ async def main():
               len(B.DATA["memory"][str(_u60)].get("dm_exchanges", [])) == 1
               and B.DATA["memory"][str(_u60)]["dm_exchanges"][0]["u"]
               == "ye meri DM wali baat hai")
-        for _i61x in range(25):
+        for _i61x in range(65):
             B.record_exchange(_u60, _u60, "Rahul", f"dm baat {_i61x}", "acha")
-        check("v2661 dm exchanges cap 20",
-              len(B.DATA["memory"][str(_u60)]["dm_exchanges"]) == 20)
+        check("v2665 dm exchanges cap 60",
+              len(B.DATA["memory"][str(_u60)].get("dm_exchanges", [])) == 60)
         _gblk60 = B._cross_context_block(_u60, "group", "Rahul")
         check("v2661 group context has DM baatein",
-              "CROSS-CONTEXT" in _gblk60 and "dm baat 24" in _gblk60,
+              "CROSS-CONTEXT" in _gblk60 and "dm baat 64" in _gblk60,
               _gblk60[:200])
         check("v2660 last_dm_ts recorded",
               B.DATA["memory"][str(_u60)].get("last_dm_ts", 0) > 0)
@@ -12172,14 +12172,14 @@ async def main():
         if _obj60 is None:
             _obj60 = json.loads(json.dumps(B.DATA))
         check("v2660 export keeps group_exchanges",
-              len(_obj60["memory"][str(_u60)].get("group_exchanges", [])) == 20
-              and len(_obj60["memory"][str(_u60)].get("dm_exchanges", [])) == 20)
+              len(_obj60["memory"][str(_u60)].get("group_exchanges", [])) == 60
+              and len(_obj60["memory"][str(_u60)].get("dm_exchanges", [])) == 60)
         _saved_data60 = json.loads(json.dumps(B.DATA))
         try:
             B._import_apply(_obj60)
             check("v2660 import keeps exchanges + dm_invite toggle",
-                  len(B.DATA["memory"][str(_u60)].get("group_exchanges", [])) == 20
-                  and len(B.DATA["memory"][str(_u60)].get("dm_exchanges", [])) == 20
+                  len(B.DATA["memory"][str(_u60)].get("group_exchanges", [])) == 60
+                  and len(B.DATA["memory"][str(_u60)].get("dm_exchanges", [])) == 60
                   and B.DATA["toggles"].get("dm_invite") is True)
         finally:
             B.DATA.clear()
@@ -12371,7 +12371,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2664)", B.VERSION == "2.6.64", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.65", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12499,7 +12499,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 version", B.VERSION == "2.6.64", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.65", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12551,6 +12551,84 @@ async def main():
           and "B.Com" in B.chat_reply_text("kya karti ho tum")
           and "address" in B.chat_reply_text("apna address do na").lower()
           and "Jaipur" not in B.chat_reply_text("apna address do na"))
+
+
+    # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
+    check("v2665 version", B.VERSION == "2.6.65", B.VERSION)
+    _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
+                    "hiii chulbuli", "hello guys", "namaste", "namaste ji",
+                    "good morning", "good night sabko", "ram ram", "gm",
+                    "HII!!", "hello dosto"]
+    _greet_no65 = ["hi kya kar rahe ho", "hello joke sunao", "this is nice",
+                   "kya haal hai", "chulbuli joke sunao", "good",
+                   "hi hello kaise ho sab", "match dekha kya"]
+    check("v2665 greeting detection variants",
+          all(B.is_greeting_text(x) for x in _greet_yes65),
+          str([x for x in _greet_yes65 if not B.is_greeting_text(x)]))
+    check("v2665 non-greeting not triggering",
+          not any(B.is_greeting_text(x) for x in _greet_no65),
+          str([x for x in _greet_no65 if B.is_greeting_text(x)]))
+    # cooldown: pehla allowed, wahi user turant dobara nahi, dusra user
+    # group-gap ke baad allowed, 5 min baad wahi user phir allowed
+    B._GREET_AUTO_LAST.clear(); B._GREET_AUTO_GROUP_LAST.clear()
+    _t65 = 1_000_000.0
+    check("v2665 greeting cooldown",
+          B._greeting_reply_allowed(-10065, 111, now=_t65)
+          and not B._greeting_reply_allowed(-10065, 111, now=_t65 + 30)
+          and not B._greeting_reply_allowed(-10065, 222, now=_t65 + 5)
+          and B._greeting_reply_allowed(-10065, 222, now=_t65 + 20)
+          and B._greeting_reply_allowed(-10065, 111, now=_t65 + 400))
+    # handler wiring: group handler greeting path use karta hai
+    import inspect as _insp65
+    _gsrc65 = _insp65.getsource(B.group_text_handler)
+    check("v2665 group handler greeting wired",
+          "is_greeting_text" in _gsrc65
+          and "_greeting_reply_allowed" in _gsrc65
+          and "chat_reply_ai" in _gsrc65)
+    # canned greeting jawab sweet + varied pool
+    check("v2665 canned greeting reply",
+          B.chat_reply_text("hii", "Rahul") != ""
+          and not B._reply_too_rude(B.chat_reply_text("hello", "Rahul")))
+    # memory caps bade
+    check("v2665 memory caps bigger",
+          B.MEMORY_FACTS_MAX == 120 and B.MEMORY_HISTORY_MAX == 200
+          and B.GROUP_MSG_BUFFER_MAX == 120
+          and B.GROUP_EXCHANGES_MAX == 60 and B.DM_EXCHANGES_MAX == 60
+          and B.AI_HISTORY_SEND_DM == 30 and B.AI_HISTORY_SEND_GROUP == 24
+          and B.MEMORY_FACTS_SEND == 25
+          and B.GROUP_CONTEXT_MESSAGES == 30)
+    _u65 = 665001
+    B.DATA["memory"].pop(str(_u65), None)
+    for _i65 in range(130):
+        B.remember_fact(_u65, f"fact number {_i65} hai")
+    check("v2665 facts cap 120 enforced",
+          len(B.DATA["memory"][str(_u65)]["facts"]) == 120)
+    for _i65 in range(130):
+        B.record_recent(-100665, _u65, "Rahul", f"group msg {_i65}",
+                        message_id=_i65)
+    check("v2665 msg_buffer cap 120 enforced",
+          len(B.DATA["chats"]["-100665"]["msg_buffer"]) == 120)
+    # cross memory dono taraf fuller: DM wali baat group block me,
+    # group wali DM block me — aur dono block me dono taraf ki baatein
+    _u65b = 665002
+    B.DATA["memory"].pop(str(_u65b), None)
+    B.record_exchange(_u65b, _u65b, "Sanji", "dm me bola tha mera exam kal hai",
+                      "all the best, padhai kar lena")
+    B.record_exchange(-100666, _u65b, "Sanji", "group me cricket ki baat hui",
+                      "haan kya match tha", chat_title="Dost Log")
+    _gblk65 = B._cross_context_block(_u65b, "group", "Sanji")
+    _dblk65 = B._cross_context_block(_u65b, "private", "Sanji")
+    check("v2665 cross group block has DM+group baatein",
+          "mera exam kal hai" in _gblk65
+          and "cricket ki baat" in _gblk65
+          and "DM me hui baatein" in _gblk65, _gblk65[:200])
+    check("v2665 cross DM block has group+DM baatein",
+          "cricket ki baat" in _dblk65
+          and "mera exam kal hai" in _dblk65
+          and "Dost Log" in _dblk65, _dblk65[:200])
+    check("v2665 cross empty user no block",
+          B._cross_context_block(665999, "group", "X") == ""
+          and B._cross_context_block(None, "group", "X") == "")
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

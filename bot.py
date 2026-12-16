@@ -400,7 +400,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.64"
+VERSION = "2.6.65"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -654,16 +654,23 @@ def fmt_coins(n: int) -> str:
 # Facts are extracted rule-based from the user's own words (no extra API
 # calls). History is capped so data.json stays small.
 # ---------------------------------------------------------------------------
-MEMORY_FACTS_MAX = 50
-MEMORY_FACTS_SEND = 15  # v2.6.57: 25->15 (Groq TPM)
-MEMORY_HISTORY_MAX = 80          # 40 user<->Chulbuli exchanges per chat
-MEMORY_HISTORY_TEXT_MAX = 300
-AI_HISTORY_SEND_DM = 20          # turns sent to the model in DM (v2.6.57: 30->20, Groq TPM)
-AI_HISTORY_SEND_GROUP = 20       # turns sent to the model in a group
-GROUP_MSG_BUFFER_MAX = 50        # persisted group transcript entries
-GROUP_CONTEXT_MESSAGES = 20      # transcript lines shown to the model
-GROUP_CONTEXT_MAX_CHARS = 4500   # transcript block cap (v2.6.57: 6500->4500, Groq TPM)
-AI_PROMPT_MAX_CHARS = 13000      # whole prompt cap (v2.6.57: 15000->13000, Groq TPM)
+# v2.6.65 (Sanji: "memory jyada kro, jyada yaad rakhe"): storage caps
+# bade — facts 50->120, history 80->200 turns/chat, group buffer
+# 50->120. Send windows bhi bade (DM 20->30, group 20->24, facts
+# 15->25, transcript 20->30 lines); prompt guard oldest pehle
+# girata hai, isliye chhote model pe bhi prompt cap ke andar rehta
+# hai. data.json: per user ~60+60 exchanges + 120 facts, per chat
+# 200 history + 120 buffer — Railway 0.5GB RAM ke liye safe.
+MEMORY_FACTS_MAX = 120
+MEMORY_FACTS_SEND = 25
+MEMORY_HISTORY_MAX = 200         # 100 user<->Chulbuli exchanges per chat
+MEMORY_HISTORY_TEXT_MAX = 400
+AI_HISTORY_SEND_DM = 30          # turns sent to the model in DM
+AI_HISTORY_SEND_GROUP = 24       # turns sent to the model in a group
+GROUP_MSG_BUFFER_MAX = 120       # persisted group transcript entries
+GROUP_CONTEXT_MESSAGES = 30      # transcript lines shown to the model
+GROUP_CONTEXT_MAX_CHARS = 6000   # transcript block cap
+AI_PROMPT_MAX_CHARS = 15000      # whole prompt cap (guard drops oldest)
 MEMORY_FACT_MAX_LEN = 80
 
 _NAME_STOP = {"thik", "theek", "achha", "accha", "badhiya", "badiya", "mast",
@@ -837,13 +844,13 @@ def record_exchange(chat_id: int, user_id: int, user_name: str, user_text: str, 
 # aane ka kaho (owner/regular samet), button mat do isse bot lagegi,
 # or dm ki bat bhi group me bolegi."
 # Memory fields (DATA["memory"][uid], export/import me saath jate hain):
-#   group_exchanges: [{g, gid, u, b, ts}] last 20 group exchanges
-#   dm_exchanges: [{u, b, ts}] last 20 DM exchanges
+#   group_exchanges: [{g, gid, u, b, ts}] last 60 group exchanges
+#   dm_exchanges: [{u, b, ts}] last 60 DM exchanges
 #   last_group_title/id/ts, last_dm_ts
 #   group_chat_count (invite ke baad reset), last_dm_invite_ts
 # ---------------------------------------------------------------------------
-GROUP_EXCHANGES_MAX = 20
-DM_EXCHANGES_MAX = 20
+GROUP_EXCHANGES_MAX = 60   # v2.6.65: 20->60 (Sanji: jyada yaad rakhe)
+DM_EXCHANGES_MAX = 60      # v2.6.65: 20->60
 DM_INVITE_MIN_GAP_SECS = 30 * 60  # loop-spam safeguard: 30 min min gap
 DM_INVITE_LINES = [
     "yahan sab dekh rahe hain  DM me aaja, wahan aaram se baat karte hain",
@@ -900,64 +907,70 @@ def _maybe_dm_invite(uid: int, reply: str, *, abusive: bool = False,
     return reply.rstrip() + "\n" + random.choice(DM_INVITE_LINES), True
 
 
+CROSS_CONTEXT_SEND = 12  # v2.6.65: DM/group dono taraf last 12-12 exchanges
+
+
+def _exchange_lines(exchanges: list, who: str, limit: int) -> list:
+    lines = []
+    for e in exchanges[-limit:]:
+        u = " ".join((e.get("u") or "").split())[:200]
+        b = " ".join((e.get("b") or "").split())[:200]
+        if u:
+            lines.append(f"{who}: {u}")
+        if b:
+            lines.append(f"Chulbuli: {b}")
+    return lines
+
+
 def _cross_context_block(uid: int | None, chat_type: str | None,
                          user_name: str = "") -> str:
-    """Group<->DM continuity prompt block (v2.6.60, v2.6.61 dono
-    taraf). DM me: group ki baatein yaad dilao. Group me: DM ki
-    baatein bhi yaad — "DM me tune ye bola tha" natural reference
-    allowed (Sanji)."""
-    if uid is None:
+    """Unified per-user memory (v2.6.60/61, v2.6.65 fuller — Sanji:
+    "dm me bat ki hui bhi yaad rahe or group me bhi; mene koi bat
+    dm me ki fir group me ki to sab yaad hona chahiye ki dm me kya
+    ki thi, un sab data ke hisab se reply kare").
+
+    DM ho ya group — dono jagah is user ki DM baatein (last 12) AUR
+    group baatein (last 12) prompt me jati hain, facts ke saath
+    (facts tail block me alag se). To DM me boli baat group me yaad
+    rehti hai aur group wali DM me."""
+    if uid is None or chat_type not in ("private", "group"):
         return ""
     mem = (DATA.get("memory", {}) or {}).get(str(uid)) or {}
     who = user_name or "ye user"
-    if chat_type == "private":
-        gx = [e for e in (mem.get("group_exchanges") or [])
-              if isinstance(e, dict) and (e.get("u") or e.get("b"))]
-        if not gx:
-            return ""
-        title = (mem.get("last_group_title") or "").strip()
-        where = f"group '{title}'" if title else "group"
-        lines = []
-        for e in gx[-8:]:
-            u = " ".join((e.get("u") or "").split())[:160]
-            b = " ".join((e.get("b") or "").split())[:160]
-            if u:
-                lines.append(f"{who}: {u}")
-            if b:
-                lines.append(f"Chulbuli: {b}")
-        if not lines:
-            return ""
-        return (f"CROSS-CONTEXT MEMORY — {who} wahi hai jo {where} me tumse "
-                "baat karta tha, ab DM me aaya hai. Wahan ye baatein hui "
-                "thi (purani se nayi):\n" + "\n".join(lines) +
-                "\nInhi baaton ko yaad rakh ke baat aage badhao — aise "
-                "mat bolo jaise pehli baar mile ho. Group wali baat ka "
-                "reference naturally do, list mat banao.")
-    if chat_type == "group":
-        dx = [e for e in (mem.get("dm_exchanges") or [])
-              if isinstance(e, dict) and (e.get("u") or e.get("b"))]
-        if dx:
-            lines = []
-            for e in dx[-8:]:
-                u = " ".join((e.get("u") or "").split())[:160]
-                b = " ".join((e.get("b") or "").split())[:160]
-                if u:
-                    lines.append(f"{who}: {u}")
-                if b:
-                    lines.append(f"Chulbuli: {b}")
-            if lines:
-                return (f"CROSS-CONTEXT MEMORY — {who} se tumhari DM me "
-                        "bhi baat hoti hai, ye wahi hai. DM me ye baatein "
-                        "hui thi (purani se nayi):\n" + "\n".join(lines) +
-                        "\nIn baaton ko yaad rakh ke group me bhi usi "
-                        "apnepan se bolo — DM wali baat ka reference "
-                        "naturally de sakti ho, jaise real dost deti hai. "
-                        "List mat banao.")
-        if int(mem.get("last_dm_ts", 0) or 0):
+    dx = [e for e in (mem.get("dm_exchanges") or [])
+          if isinstance(e, dict) and (e.get("u") or e.get("b"))]
+    gx = [e for e in (mem.get("group_exchanges") or [])
+          if isinstance(e, dict) and (e.get("u") or e.get("b"))]
+    if not dx and not gx:
+        if chat_type == "group" and int(mem.get("last_dm_ts", 0) or 0):
             return (f"FAMILIARITY — {who} se tumhari DM me bhi baat hoti "
                     "hai, ye tumhara jaan-pehchan wala hai, usi apnepan "
                     "se bolo.")
-    return ""
+        if chat_type == "private" and int(mem.get("last_group_ts", 0) or 0):
+            return (f"FAMILIARITY — {who} se tumhari group me bhi baat "
+                    "hoti hai, ye tumhara jaan-pehchan wala hai, usi "
+                    "apnepan se bolo.")
+        return ""
+    title = (mem.get("last_group_title") or "").strip()
+    where = f"group '{title}'" if title else "group"
+    here = "DM" if chat_type == "private" else "group"
+    parts = [f"CROSS-CONTEXT MEMORY — {who} wahi ek hi insaan hai "
+             f"jisse tum DM me bhi baat karti ho aur {where} me bhi. "
+             f"Abhi tum {here} me ho. Uski saari purani baatein tumhe "
+             "yaad hain (purani se nayi):"]
+    dm_lines = _exchange_lines(dx, who, CROSS_CONTEXT_SEND)
+    if dm_lines:
+        parts.append("DM me hui baatein:\n" + "\n".join(dm_lines))
+    gx_lines = _exchange_lines(gx, who, CROSS_CONTEXT_SEND)
+    if gx_lines:
+        parts.append(f"{where} me hui baatein:\n" + "\n".join(gx_lines))
+    parts.append(
+        "In sab baaton ko yaad rakh ke jawab do — DM me boli baat "
+        "group me bhi yaad rakho aur group wali DM me bhi, jaise "
+        "real dost ko sab yaad rehta hai. Reference naturally do "
+        "(jaise 'tune DM me bola tha na'), list mat banao, aur aise "
+        "mat bolo jaise pehli baar mile ho.")
+    return "\n".join(parts)
 
 
 def _group_arrival_greeting(uid: int | None, name: str = "") -> str:
@@ -7010,6 +7023,64 @@ def is_name_call(text: str) -> bool:
     return not words
 
 
+# ---------------------------------------------------------------------------
+# v2.6.65 — auto greeting reply (Sanji: "wo automatically reply kare
+# agar user hii hi helo hello es jese msg kare group me"). Pure
+# greeting (sirf greeting shabd, koi sawal/extra baat nahi) pe group
+# me bina naam liye bhi jawab jata hai — AI se, na mile to canned
+# pool se (chat_reply_ai ka normal flow). Spam rokne ko per-user
+# 5-min + per-group 15-sec cooldown: wahi user hi-hi-hi kare to
+# flood nahi, alag user ko jawab milta hai.
+# ---------------------------------------------------------------------------
+_GREET_STRONG_RE = re.compile(
+    r"^(?:hi+|he+l+o+|hey+|hlo+|hie+|namaste|namaskar|pranam|salaam|"
+    r"salam|adab|gm|gn|radhe|ram)$")
+_GREET_FILLER = {"good", "morning", "evening", "afternoon", "night",
+                 "guys", "dosto", "doston", "friends", "all", "sabko",
+                 "sab", "ji", "chulbuli", "oye", "yo", "jai", "shree",
+                 "krishna", "radhe", "ram"}
+GREET_AUTO_USER_COOLDOWN = 5 * 60   # same user, same group: 5 min
+GREET_AUTO_GROUP_COOLDOWN = 15      # group me do greeting-reply ke beech
+_GREET_AUTO_LAST: dict = {}         # (chat_id, uid) -> ts
+_GREET_AUTO_GROUP_LAST: dict = {}   # chat_id -> ts
+
+
+def is_greeting_text(text: str) -> bool:
+    """True jab message sirf greeting ho — 'hii', 'helo', 'hello
+    guys', 'namaste ji', 'good morning', 'ram ram'. Sawaal ya extra
+    baat wala ('hi kya kar rahe ho', 'hello joke sunao') greeting
+    NAHI hai, uspe purana rule (naam lene pe hi jawab) chalega."""
+    tokens = re.findall(r"[a-z]+", (text or "").lower())
+    if not tokens or len(tokens) > 5:
+        return False
+    strong = False
+    for tok in tokens:
+        if _GREET_STRONG_RE.match(tok):
+            strong = True
+        elif tok not in _GREET_FILLER:
+            return False
+    if strong:
+        return True
+    # "good morning/evening/afternoon/night" bina strong token ke bhi
+    return tokens[0] == "good" and len(tokens) >= 2 and \
+        tokens[1] in ("morning", "evening", "afternoon", "night")
+
+
+def _greeting_reply_allowed(chat_id: int | None, uid: int | None,
+                            now: float | None = None) -> bool:
+    """Cooldown check + record. True mile to greeting reply bhejo."""
+    if chat_id is None or uid is None:
+        return False
+    now = time.time() if now is None else now
+    if now - _GREET_AUTO_LAST.get((chat_id, uid), 0) < GREET_AUTO_USER_COOLDOWN:
+        return False
+    if now - _GREET_AUTO_GROUP_LAST.get(chat_id, 0) < GREET_AUTO_GROUP_COOLDOWN:
+        return False
+    _GREET_AUTO_LAST[(chat_id, uid)] = now
+    _GREET_AUTO_GROUP_LAST[chat_id] = now
+    return True
+
+
 GREET_COOLDOWN = 30 * 60  # no re-greeting within 30 min of the last exchange
 
 
@@ -7102,7 +7173,7 @@ def chat_reply_text(text: str, user_name: str = "", facts: list | None = None,
         return random.choice(CHAT_HOW)
     if any(w in t for w in ("i love you", "love you", "pyaar", "i luv u")):
         return random.choice(CHAT_LOVE)
-    if any(w in t for w in ("hi", "hello", "hlo", "hey", "namaste", "good morning", "good night")):
+    if is_greeting_text(text):
         return _continue(user_name) if ongoing else _greet(user_name)
     if any(w in t for w in ("gussa", "bakwas", "chup", "stupid", "idiot")):
         return random.choice(CHAT_ANGRY)
@@ -18451,6 +18522,31 @@ async def group_text_handler(client: Client, message: Message):
             reply = random.choice(CHAT_ROAST_BACK) if is_gaali_text(text) \
                 else random.choice(CHAT_DEFAULT)
         await send_chat_reply(client, message, reply or random.choice(CHAT_DEFAULT))
+        return
+    # v2.6.65 (Sanji): group me sirf "hii/hello/helo" type greeting
+    # aaye to bina naam liye bhi automatically jawab — sweet, short,
+    # har baar alag (AI, na mile to canned pool). Kisi aur ko reply
+    # karke bola gaya hi usi ke liye hai, uspe nahi bolti. Bots
+    # track_user pehle hi rok deta hai. Cooldown spam rokta hai.
+    _reply_to_other = bool(
+        message.reply_to_message and message.reply_to_message.from_user
+        and not getattr(message.reply_to_message.from_user, "is_self", False))
+    if not _reply_to_other and is_greeting_text(text) and \
+            _greeting_reply_allowed(message.chat.id, message.from_user.id):
+        print(f"[chulbuli] greeting auto-reply in {message.chat.id} "
+              f"from {message.from_user.id}")
+        await _send_typing(client, message.chat.id)
+        try:
+            reply = await chat_reply_ai(
+                text, display_name(message.from_user),
+                message.chat.id, message.from_user.id,
+                "group", message.chat.title,
+                member_count=getattr(message.chat, "members_count", None),
+                user_username=getattr(message.from_user, "username", "") or "")
+        except Exception as exc:  # noqa: BLE001 - chat must never go silent
+            print(f"[chulbuli] greeting reply failed: {exc!r}")
+            reply = _greet(display_name(message.from_user))
+        await send_chat_reply(client, message, reply or _greet())
 
 
 @app.on_message(filters.private & filters.text, group=1)
