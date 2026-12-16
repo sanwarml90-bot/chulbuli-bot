@@ -3889,7 +3889,7 @@ async def main():
     finally:
         B._MUSIC_MP3_MAX_BYTES = _oldmax2613
     check("v2613 mp3 too big skipped", not any(c[0] == "send_audio" for c in FakeApp.calls))
-    check("v2613 help mentions mp3", "MP3" in B.HELP_TEXT)
+    check("v2613 help mentions mp3", "Download button" in B.HELP_TEXT and "DM me aayega" in B.HELP_TEXT)
     for _p2613 in (_raw2613, _mp32613, _native2613, _mp32613b, _already2613):
         try:
             os.remove(_p2613)
@@ -9558,7 +9558,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.67", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.68", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9753,7 +9753,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.67" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.68" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -12376,7 +12376,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.67", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.68", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12504,7 +12504,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.67", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.68", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12559,7 +12559,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.67", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.68", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12636,7 +12636,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.67", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.68", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12788,7 +12788,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.67", B.VERSION)
+    check("v2667 version bumped", B.VERSION == "2.6.68", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12930,6 +12930,263 @@ async def main():
     B._music_download_audio = _real_dl67
     B._music_sc_fallback = _real_scfb67
     B._music_assistant_join_chat = _real_join67
+    B.MUSIC.clear()
+
+    # ---- v2.6.68: assistant auto-add on /play + download button -> DM
+    # + continuous autoplay (dedupe, skip-on-error) ----
+    check("v2668 version bumped", B.VERSION == "2.6.68", B.VERSION)
+
+    # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
+    # already member -> no join call; add impossible -> clear error.
+    _join_calls68 = []
+    _real_join68 = B._music_assistant_join_chat
+    _real_gcm68 = B.app.get_chat_member
+
+    async def _join68(chat_id):
+        _join_calls68.append(chat_id)
+
+    class _Member68:
+        def __init__(self, status):
+            self.status = status
+
+    B._music_assistant_join_chat = _join68
+    B._ASSISTANT.update({"me": _Me67(), "client": _Asst67(), "started": True})
+    B.MUSIC.clear()
+    # not a member (left) -> proactive add
+    async def _gcm_left68(chat_id, uid):
+        return _Member68("left")
+    B.app.get_chat_member = _gcm_left68
+    await B._music_ensure_assistant_in_group(-100680)
+    check("v2668 auto-add when not member",
+          _join_calls68 == [-100680]
+          and B.music_state(-100680)["assistant_in_group"] is True,
+          str(_join_calls68))
+    # cached: second /play does not re-check/re-add
+    await B._music_ensure_assistant_in_group(-100680)
+    check("v2668 auto-add cached", _join_calls68 == [-100680])
+    # already member -> no join
+    B.MUSIC.clear(); _join_calls68.clear()
+    async def _gcm_member68(chat_id, uid):
+        return _Member68("member")
+    B.app.get_chat_member = _gcm_member68
+    await B._music_ensure_assistant_in_group(-100681)
+    check("v2668 member no join needed",
+          _join_calls68 == []
+          and B.music_state(-100681)["assistant_in_group"] is True)
+    # membership check raises (not participant) -> add attempted
+    B.MUSIC.clear()
+    async def _gcm_raise68(chat_id, uid):
+        raise B.UserNotParticipant("not in group")
+    B.app.get_chat_member = _gcm_raise68
+    await B._music_ensure_assistant_in_group(-100682)
+    check("v2668 not-participant triggers add", _join_calls68 == [-100682])
+    # add impossible -> assistant_not_in_group propagates
+    async def _join_fail68(chat_id):
+        raise B.MusicError("assistant_not_in_group: assistant account group me nahi hai")
+    B._music_assistant_join_chat = _join_fail68
+    B.MUSIC.clear()
+    try:
+        await B._music_ensure_assistant_in_group(-100683)
+        check("v2668 add impossible clear error", False)
+    except B.MusicError as _e68:
+        check("v2668 add impossible clear error",
+              str(_e68).startswith("assistant_not_in_group"))
+    B._music_assistant_join_chat = _real_join68
+    B.app.get_chat_member = _real_gcm68
+
+    # 2) download button -> DM (any member), file_id cache, not-started
+    B.MUSIC.clear(); B._MUSIC_DL_CACHE.clear(); FakeApp.calls.clear()
+    _dl_path68 = os.path.join(tempfile.gettempdir(), "v2668-song.mp3")
+    with open(_dl_path68, "wb") as _fh68:
+        _fh68.write(b"fake-mp3")
+    _st68 = B.music_state(-100684)
+    _st68["current"] = {"title": "DL Gaana", "url": "https://x/dl1",
+                        "source": "jiosaavn", "duration": 200, "by": "Req"}
+    _st68["file"] = _dl_path68
+    _tok68 = B._music_register_download(-100684, _st68["current"])
+    _mk68 = B.music_player_markup(-100684)
+    _cbs68 = [b.callback_data for row in _mk68.inline_keyboard for b in row]
+    check("v2668 player has download button",
+          f"mus:dl:{_tok68}" in _cbs68, str(_cbs68))
+    # click by a DIFFERENT member (not requester) -> DM to clicker
+    _msg68 = FakeMessage("card", uid=111, chat_id=-100684)
+    _q68 = FakeCallbackQuery(f"mus:dl:{_tok68}", uid=555, name="Dusra", message=_msg68)
+    await B.music_callbacks(client, _q68)
+    _audio68 = [c for c in FakeApp.calls if c[0] == "send_audio"]
+    check("v2668 download click DMs clicker not group",
+          len(_audio68) == 1 and _audio68[0][1] == 555
+          and _q68.answers and "DM me bhej diya" in (_q68.answers[0][0] or ""),
+          str((_audio68, _q68.answers)))
+    # file_id cache: simulate Telegram file_id, repeat click reuses it
+    B._MUSIC_DL_CACHE[_tok68]["file_id"] = "FILEID68"
+    FakeApp.calls.clear()
+    _q68b = FakeCallbackQuery(f"mus:dl:{_tok68}", uid=777, message=_msg68)
+    await B.music_callbacks(client, _q68b)
+    _audio68b = [c for c in FakeApp.calls if c[0] == "send_audio"]
+    check("v2668 download file_id cache reused",
+          len(_audio68b) == 1 and _audio68b[0][1] == 777
+          and _audio68b[0][2] == "FILEID68", str(_audio68b))
+    # never-started user -> alert with deep link; /start payload delivers
+    B._MUSIC_DL_CACHE[_tok68]["file_id"] = None
+    _real_send_audio68 = B.app.send_audio
+    async def _send_audio_blocked68(chat_id, audio, **kw):
+        raise B.PeerIdInvalid("user never started the bot")
+    B.app.send_audio = _send_audio_blocked68
+    _res68 = await B._music_deliver_download(888, _tok68)
+    check("v2668 not-started detected", _res68 == "not_started", _res68)
+    _q68c = FakeCallbackQuery(f"mus:dl:{_tok68}", uid=888, message=_msg68)
+    await B.music_callbacks(client, _q68c)
+    check("v2668 not-started alert deep link",
+          _q68c.answers and _q68c.answers[0][1] is True
+          and f"start=dl_{_tok68}" in (_q68c.answers[0][0] or ""),
+          str(_q68c.answers))
+    B.app.send_audio = _real_send_audio68
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_start_help(client, FakeMessage(f"/start dl_{_tok68}", uid=888,
+                                               chat_id=888, ctype="private"))
+    check("v2668 start dl payload delivers song",
+          any(c[0] == "send_audio" and c[1] == 888 for c in FakeApp.calls)
+          and any("ye lo tumhara gaana" in t for _, t in FakeMessage.outbox),
+          str((FakeApp.calls, FakeMessage.outbox)))
+    check("v2668 missing token honest",
+          await B._music_deliver_download(888, "deadbeefdeadbeef") == "missing")
+    # group MP3 auto-send removed from play path
+    _src68 = open(os.path.join(os.path.dirname(B.__file__), "bot.py"),
+                  encoding="utf-8").read()
+    check("v2668 no group mp3 send in play path",
+          _src68.count("_music_send_mp3(chat_id") == 1  # sirf def line
+          and "create_task(\n                        _music_send_mp3" not in _src68)
+
+    # 3) autoplay: dedupe + candidates + skip-on-error continuous
+    B.MUSIC.clear()
+    _st68a = B.music_state(-100685)
+    _st68a["current"] = {"title": "Arijit - Pehla Gaana (Official Video)",
+                         "url": "https://youtube.com/watch?v=a1",
+                         "source": "youtube", "by": "T", "by_id": 111}
+    B._music_record_played(-100685, _st68a["current"])
+    check("v2668 played dedupe same title other source",
+          B._music_already_played(-100685, {"title": "Arijit - Pehla Gaana",
+                                            "url": "https://jiosaavn.com/song/x"})
+          and not B._music_already_played(-100685, {"title": "Arijit - Dusra Gaana",
+                                                    "url": "https://x/2"}))
+    # candidates pool excludes played, includes similar from sources
+    _real_extract68 = B._yt_extract
+    def _extract68(src, **kw):
+        if src.startswith("ytsearch10:"):
+            return {"entries": [
+                {"title": "Arijit - Pehla Gaana", "url": "https://youtube.com/watch?v=a1",
+                 "webpage_url": None, "duration": 200},
+                {"title": "Arijit - Dusra Gaana", "url": "https://youtube.com/watch?v=a2",
+                 "webpage_url": None, "duration": 210},
+                {"title": "Arijit - Teesra Gaana", "url": "https://youtube.com/watch?v=a3",
+                 "webpage_url": None, "duration": 220}]}
+        return {"entries": [
+            {"title": "Arijit - Chautha Gaana", "url": "https://soundcloud.com/x/a4",
+             "webpage_url": "https://soundcloud.com/x/a4", "duration": 190}]}
+    B._yt_extract = _extract68
+    _cands68 = B._music_similar_candidates(-100685)
+    check("v2668 candidates similar unplayed only",
+          [c["title"] for c in _cands68] == ["Arijit - Dusra Gaana",
+                                             "Arijit - Teesra Gaana",
+                                             "Arijit - Chautha Gaana"]
+          and all(c.get("autoplay") for c in _cands68), str(_cands68))
+    B._yt_extract = _real_extract68
+    # continuous: candidate1 download fails -> silently candidate2 plays
+    _real_stream68 = B._music_stream_track
+    _real_scfb68 = B._music_sc_fallback
+    _real_backoff68 = B._AUTOPLAY_BACKOFF_STEP
+    B._AUTOPLAY_BACKOFF_STEP = 0
+    B._music_sc_fallback = lambda track: None
+    _streamed68 = []
+    async def _stream68(chat_id, track):
+        _streamed68.append(track["title"])
+        if "Fail" in track["title"]:
+            raise B.MusicError("download failed: boom")
+        B.music_state(chat_id)["file"] = _dl_path68
+        B.music_state(chat_id)["in_call"] = True
+    B._music_stream_track = _stream68
+    B.MUSIC.clear(); FakeMessage.outbox.clear()
+    _st68b = B.music_state(-100686)
+    _st68b["autoplay"] = True
+    _st68b["current"] = {"title": "Seed Gaana", "url": "https://x/seed",
+                         "by": "T", "by_id": 111}
+    _st68b["autoplay_candidates"] = [
+        {"title": "Fail Gaana", "url": "https://x/f1", "source": "youtube",
+         "autoplay": True, "by": "T", "by_id": 111},
+        {"title": "Chalne Wala Gaana", "url": "https://x/ok1", "source": "jiosaavn",
+         "autoplay": True, "by": "T", "by_id": 111}]
+    await B._music_play_next(-100686)
+    check("v2668 autoplay skips failed candidate silently",
+          _streamed68 == ["Fail Gaana", "Chalne Wala Gaana"]
+          and B.music_state(-100686)["current"]["title"] == "Chalne Wala Gaana"
+          and B.music_state(-100686)["playing"] is True
+          and not any("baj nahi paya" in t for _, t in FakeMessage.outbox),
+          str((_streamed68, FakeMessage.outbox)))
+    check("v2668 autoplay played history recorded",
+          B._music_already_played(-100686, {"title": "Chalne Wala Gaana",
+                                            "url": "https://x/other"})
+          and B._music_already_played(-100686, {"title": "Fail Gaana",
+                                                "url": "https://x/other2"}))
+    # VC failure stops autoplay (no candidate loop), friendly line
+    async def _stream_vc68(chat_id, track):
+        raise B.MusicError("assistant_not_in_group: assistant account group me nahi hai")
+    B._music_stream_track = _stream_vc68
+    B.MUSIC.clear(); FakeMessage.outbox.clear()
+    _st68c = B.music_state(-100687)
+    _st68c["autoplay"] = True
+    _st68c["current"] = {"title": "Seed2", "url": "https://x/seed2", "by_id": 111}
+    _st68c["autoplay_candidates"] = [
+        {"title": "VC Fail Gaana", "url": "https://x/v1", "autoplay": True, "by_id": 111},
+        {"title": "Dusra Candidate", "url": "https://x/v2", "autoplay": True, "by_id": 111}]
+    await B._music_play_next(-100687)
+    check("v2668 autoplay VC failure stops with friendly line",
+          B.music_state(-100687)["playing"] is False
+          and len(B.music_state(-100687)["autoplay_candidates"]) == 1
+          and any("assistant is group me nahi hai" in t
+                  for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    B._music_stream_track = _real_stream68
+    B._music_sc_fallback = _real_scfb68
+    B._AUTOPLAY_BACKOFF_STEP = _real_backoff68
+    B.MUSIC.clear(); B._MUSIC_DL_CACHE.clear()
+
+    # 4) VC band -> music auto-off (Sanji 23:24 IST)
+    B.MUSIC.clear(); FakeMessage.edits.clear()
+    _gc68 = _Gc67()  # fake group call with stop/stop_playout
+    _st68d = B.music_state(-1003866876068)
+    _st68d.update({"playing": True, "in_call": True, "gc": _gc68,
+                   "current": {"title": "Baj Raha", "url": "https://x/now"},
+                   "queue": [{"title": "Agla"}], "dl_token": "tok",
+                   "autoplay_candidates": [{"title": "Cand"}],
+                   "player_msg": (-1003866876068, 4242)})
+    _gen68 = _st68d.get("gen", 0)
+    # raw update: channel id positive form bhi normalise hota hai
+    class UpdateGroupCall:
+        chat_id = 3866876068
+        class call:
+            pass
+    # call ka type name GroupCallDiscarded hona chahiye
+    _disc68 = type("GroupCallDiscarded", (), {})()
+    _upd68 = UpdateGroupCall(); _upd68.call = _disc68
+    _handled68 = await B._music_handle_raw_update(_upd68)
+    check("v2668 vc ended auto-off clears state",
+          _handled68 is True
+          and _st68d["playing"] is False and _st68d["current"] is None
+          and _st68d["queue"] == [] and _st68d["autoplay_candidates"] == []
+          and _st68d["in_call"] is False and _st68d["gc"] is None
+          and _st68d.get("gen", 0) == _gen68 + 1,
+          str({k: _st68d.get(k) for k in ("playing", "current", "queue", "in_call")}))
+    check("v2668 vc ended player card updated",
+          any("voice chat band ho gaya" in t for _, t, _ in FakeMessage.edits),
+          str(FakeMessage.edits))
+    # idempotent: dobara wahi update -> no-op (apna /stop bhi safe)
+    check("v2668 vc ended idempotent",
+          await B._music_handle_raw_update(_upd68) is False)
+    # non-discarded update ignore
+    _upd68b = UpdateGroupCall()
+    _upd68b.call = type("GroupCall", (), {})()
+    check("v2668 vc live update ignored",
+          await B._music_handle_raw_update(_upd68b) is False)
     B.MUSIC.clear()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")

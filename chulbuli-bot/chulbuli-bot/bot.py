@@ -402,7 +402,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.67"
+VERSION = "2.6.68"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1825,7 +1825,7 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 /end — active game khatam karo
 
 **🎵 Music (group voice chat)**
-/play <gaane ka naam ya link> — gaana bajao + MP3 file bhi milegi (YouTube, JioSaavn, SoundCloud, Internet Archive — jahan mile wahan se)
+/play <gaane ka naam ya link> — gaana bajao (YouTube, JioSaavn, SoundCloud, Internet Archive — jahan mile wahan se); player card ke ⬇️ Download button se gaana seedha tumhare DM me aayega
 /queue — queue dekho
 /skip /pause /resume /stop — player controls
 /clear — queue clear karo
@@ -1975,6 +1975,21 @@ async def cmd_start_help(client: Client, message: Message):
             # v2.6.45: deep link from the join-request DM — same flow as
             # the /roleplay command (scenario picker / roleplay start).
             await _rp_offer(client, message)
+            return
+        if payload.startswith("dl_"):
+            # v2.6.68: download-button deep link — user ne bot start
+            # kiya, ab gaana seedha isi DM me do.
+            token = payload[3:]
+            result = await _music_deliver_download(message.from_user.id, token)
+            if result == "sent":
+                await safe_reply(message, "ye lo tumhara gaana 🎵💕 aur kuch chahiye to bolo 🙂",
+                                 reply_markup=main_menu_keyboard(message.from_user.id))
+            elif result == "missing":
+                await safe_reply(message, "ye gaana purana ho gaya 🙂 group me /play karke "
+                                 "phir Download dabao", reply_markup=main_menu_keyboard(message.from_user.id))
+            else:
+                await safe_reply(message, "gaana abhi bhej nahi payi 🙂 thodi der me group se "
+                                 "phir Download dabana", reply_markup=main_menu_keyboard(message.from_user.id))
             return
         if payload == "join":
             # v2.6.51: join-request DM ke "mujh se bat kar lo" button se
@@ -5145,7 +5160,11 @@ def music_state(chat_id: int) -> dict:
     if st is None:
         st = {"queue": [], "current": None, "paused": False, "playing": False,
               "in_call": False, "player_msg": None, "gc": None, "file": None,
-              "autoplay": True, "search_msg": None}
+              "autoplay": True, "search_msg": None,
+              # v2.6.68: played-history (autoplay dedupe), pending similar
+              # candidates, assistant-membership cache, download token.
+              "played_keys": [], "autoplay_candidates": [],
+              "assistant_in_group": False, "dl_token": None}
         MUSIC[chat_id] = st
     return st
 
@@ -5183,6 +5202,56 @@ def music_queue_text(chat_id: int) -> str:
     lines.append("🔁 autoplay ON hai" if st.get("autoplay", True)
                  else "🔁 autoplay OFF hai (/autoplay se badlo)")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Autoplay played-history (v2.6.68, Sanji: "autoplay on ho to new song
+# aate rahna chahiye us jese, same song na chale"). Every song that
+# actually starts in a chat is remembered (title+url key, RAM-only,
+# last 100) and autoplay NEVER picks a remembered song again — not
+# from the playlist cycle, not from similar search, not under a
+# different source URL with the same title.
+# ---------------------------------------------------------------------------
+_MUSIC_PLAYED_MAX = 100
+
+
+def _music_track_key(track: dict | None) -> str:
+    """Dedupe key for a track: cleaned title + url, normalised so the
+    same song from another source / with (Official Video) tags still
+    counts as the same song."""
+    track = track or {}
+    title = _sc_clean_title(track.get("title") or "") if "_sc_clean_title" in globals() else (track.get("title") or "")
+    title = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+    url = (track.get("url") or "").strip().lower()
+    return f"{title}|{url}" if title or url else ""
+
+
+def _music_title_key(track: dict | None) -> str:
+    return _music_track_key(track).split("|", 1)[0]
+
+
+def _music_record_played(chat_id: int, track: dict | None) -> None:
+    st = music_state(chat_id)
+    played = st.setdefault("played_keys", [])
+    for key in (_music_track_key(track), _music_title_key(track)):
+        if key and key not in played:
+            played.append(key)
+    while len(played) > _MUSIC_PLAYED_MAX:
+        played.pop(0)
+
+
+def _music_already_played(chat_id: int, track: dict | None) -> bool:
+    st = music_state(chat_id)
+    played = set(st.get("played_keys") or [])
+    if _music_track_key(track) in played or _music_title_key(track) in played:
+        return True
+    # Queue/current bhi repeat nahi hona chahiye.
+    cur = st.get("current") or {}
+    if track is not cur and _music_title_key(track) and \
+            _music_title_key(track) == _music_title_key(cur):
+        return True
+    return any(_music_title_key(track) == _music_title_key(q)
+               for q in (st.get("queue") or []))
 
 
 # ---------------------------------------------------------------------------
@@ -5276,11 +5345,18 @@ def _music_autoplay_pick(chat_id: int) -> dict | None:
         if cur_url and item.get("url") == cur_url:
             start = i + 1
             break
-    track = dict(pl[start % len(pl)])
-    track["by"] = cur.get("by", "")
-    track["by_id"] = owner_id
-    track["autoplay"] = True
-    return track
+    # v2.6.68: playlist cycle bhi already-played gaana repeat nahi
+    # karega — aage ke unplayed gaane tak badho; sab baj chuke ho to
+    # None, taaki similar-song autoplay naya gaana laye.
+    for step in range(len(pl)):
+        cand = dict(pl[(start + step) % len(pl)])
+        if _music_already_played(chat_id, cand):
+            continue
+        cand["by"] = cur.get("by", "")
+        cand["by_id"] = owner_id
+        cand["autoplay"] = True
+        return cand
+    return None
 
 
 def _music_similar_pick(chat_id: int) -> dict | None:
@@ -5374,6 +5450,75 @@ def _music_similar_pick(chat_id: int) -> dict | None:
     return track
 
 
+def _music_similar_candidates(chat_id: int, limit: int = 12) -> list:
+    """MANY similar-song candidates for continuous autoplay (v2.6.68).
+
+    Sanji: autoplay ON ho to us jese new songs aate rahein, same song
+    na chale, error pe rukna nahi — koi na koi us jesa chale. So one
+    pick is not enough: collect a pool (YouTube 10 + SoundCloud 10 +
+    JioSaavn 10 on the cleaned current title, plus an artist query),
+    drop everything already played / queued / current (title-level
+    dedupe across sources), and let the play loop walk the pool,
+    silently skipping candidates that fail to download. Blocking —
+    callers run via asyncio.to_thread."""
+    st = music_state(chat_id)
+    cur = st.get("current") or {}
+    title = (cur.get("title") or "").strip()
+    if not title:
+        return []
+    cleaned = _sc_clean_title(title) or title
+    artist = re.split(r"\s[-–—|]\s", cleaned)[0].strip()
+    queries = [cleaned]
+    if artist and artist.lower() != cleaned.lower() and len(artist) >= 3:
+        queries.append(f"{artist} songs")
+    out: list = []
+    seen_keys: set = set()
+
+    def _add(track):
+        if not track or len(out) >= limit:
+            return
+        key = _music_title_key(track)
+        if not key or key in seen_keys:
+            return
+        if _music_already_played(chat_id, track):
+            return
+        seen_keys.add(key)
+        track = dict(track)
+        track["by"] = cur.get("by", "")
+        track["by_id"] = cur.get("by_id", 0)
+        track["autoplay"] = True
+        track.setdefault("query", cleaned)
+        out.append(track)
+
+    for q in queries:
+        if _yt_dlp is not None:
+            for src, source in ((f"ytsearch10:{q}", "youtube"),
+                                (f"scsearch10:{q}", "soundcloud")):
+                try:
+                    info = _yt_extract(src, flat=(source == "youtube"))
+                except Exception:  # noqa: BLE001 - next source/query
+                    continue
+                for entry in ((info or {}).get("entries") or []):
+                    if not entry:
+                        continue
+                    entry = dict(entry)
+                    if not entry.get("webpage_url"):
+                        entry["webpage_url"] = entry.get("url") or q
+                    try:
+                        _add(_track_from_info(entry, q, source))
+                    except Exception:  # noqa: BLE001
+                        continue
+        try:
+            for track in _resolve_jiosaavn_many(q):
+                _add(track)
+        except Exception:  # noqa: BLE001 - JioSaavn down, others remain
+            pass
+        if len(out) >= limit:
+            break
+    print(f"[chulbuli] music: autoplay candidates {len(out)} for '{cleaned[:50]}'")
+    return out
+
+
 async def _music_enqueue_track(chat_id: int, track: dict, message) -> None:
     """Queue a resolved track and start playback if idle.
 
@@ -5397,6 +5542,18 @@ async def _music_enqueue_track(chat_id: int, track: dict, message) -> None:
         await _music_clear_search_msg(chat_id)
         await safe_reply(message, "🎵 voice assistant start nahi ho paya — thodi der me /play dobara try karo 🙂")
         entry = record_command_error("play", MusicError("assistant start failed"), message,
+                                     note=f"track: {(track.get('title') or '')[:60]}")
+        await _notify_command_error(entry)
+        return
+    # v2.6.68: /play aate hi assistant ko group me ensure karo — VC
+    # join fail hone ka wait nahi. Add na ho paye to saaf error, gaana
+    # queue me nahi jayega.
+    try:
+        await _music_ensure_assistant_in_group(chat_id)
+    except MusicError as exc:
+        await _music_clear_search_msg(chat_id)
+        await safe_reply(message, _music_friendly_error(str(exc)))
+        entry = record_command_error("play", exc, message,
                                      note=f"track: {(track.get('title') or '')[:60]}")
         await _notify_command_error(entry)
         return
@@ -5435,12 +5592,16 @@ def music_player_markup(chat_id=None) -> InlineKeyboardMarkup:
     shows the real state.
     """
     auto_on = True if chat_id is None else music_state(chat_id).get("autoplay", True)
+    dl_token = None if chat_id is None else music_state(chat_id).get("dl_token")
     return InlineKeyboardMarkup([[
         InlineKeyboardButton("⏭ Skip", callback_data="mus:skip"),
         InlineKeyboardButton("⏸ Pause", callback_data="mus:pause"),
         InlineKeyboardButton("▶️ Resume", callback_data="mus:resume"),
         InlineKeyboardButton("⏹ Stop", callback_data="mus:stop"),
     ], [
+        # v2.6.68: gaana group me nahi — button dabane wale ke DM me.
+        InlineKeyboardButton("⬇️ Download (DM me aayega)",
+                             callback_data=f"mus:dl:{dl_token}" if dl_token else "mus:dl"),
         InlineKeyboardButton("➕ Playlist me add karo", callback_data="mus:addpl"),
     ], [
         InlineKeyboardButton("🔁 Autoplay: ON" if auto_on else "🔁 Autoplay: OFF",
@@ -5669,21 +5830,21 @@ def _resolve_youtube(q: str) -> dict:
     return _track_from_info(info, q, "youtube")
 
 
-def _resolve_jiosaavn(q: str) -> dict:
-    """JioSaavn search (api.php search.getResults) -> track whose url is
-    the song perma_url; _music_download_sync downloads it via yt-dlp's
-    jiosaavn:song extractor. Raises MusicError on any failure."""
+def _resolve_jiosaavn_many(q: str) -> list:
+    """JioSaavn search -> ALL result tracks (v2.6.68 autoplay candidates
+    need more than the first hit). Raises MusicError on search failure."""
     try:
         data = _music_http_json(
             "https://www.jiosaavn.com/api.php",
             {"__call": "search.getResults", "_format": "json", "_marker": "0",
-             "api_version": "4", "ctx": "web6dot0", "q": q, "n": "5", "p": "1"},
+             "api_version": "4", "ctx": "web6dot0", "q": q, "n": "10", "p": "1"},
             # api.php serves a trimmed response to browser UAs; the app UA
             # gets the full song objects (perma_url + duration).
             headers={"User-Agent": "okhttp/4.9.0"})
     except Exception as exc:  # noqa: BLE001
         raise MusicError(f"jiosaavn search failed: {str(exc)[:80]}")
     results = (data or {}).get("results") or []
+    tracks = []
     for item in results:
         if not isinstance(item, dict):
             continue
@@ -5698,10 +5859,17 @@ def _resolve_jiosaavn(q: str) -> dict:
             duration = int(more.get("duration") or item.get("duration") or 0)
         except (TypeError, ValueError):
             duration = 0
-        return {"title": title, "url": perma, "audio": perma,
-                "duration": duration, "source": "jiosaavn",
-                "by": "", "by_id": 0}
-    raise MusicError("not found")
+        tracks.append({"title": title, "url": perma, "audio": perma,
+                       "duration": duration, "source": "jiosaavn",
+                       "by": "", "by_id": 0})
+    return tracks
+
+
+def _resolve_jiosaavn(q: str) -> dict:
+    tracks = _resolve_jiosaavn_many(q)
+    if not tracks:
+        raise MusicError("not found")
+    return tracks[0]
 
 
 def _resolve_soundcloud(q: str) -> dict:
@@ -6001,34 +6169,131 @@ def _music_to_mp3(path: str) -> str | None:
     return mp3_path
 
 
-async def _music_send_mp3(chat_id: int, track: dict, path: str | None) -> None:
+async def _music_send_mp3(chat_id: int, track: dict, path: str | None):
     """Send the playing track as an MP3 audio message so users can
     download it (v2.6.13). Best-effort: any failure (no ffmpeg, too big,
     upload error) just skips the mp3 — playback is never affected. The
     temp mp3 is deleted after sending; Telegram keeps its own copy."""
     if not path or not os.path.isfile(path):
-        return
+        return None
     mp3 = await asyncio.to_thread(_music_to_mp3, path)
     if mp3 is None:
-        return
+        return None
     try:
         if os.path.getsize(mp3) > _MUSIC_MP3_MAX_BYTES:
             print(f"[chulbuli] music: mp3 too big to send "
                   f"({os.path.getsize(mp3)} bytes)")
-            return
+            return None
         title = (track or {}).get("title") or "gaana"
         duration = int((track or {}).get("duration") or 0) or None
-        await app.send_audio(chat_id, audio=mp3, title=title,
-                             duration=duration,
-                             caption=f"🎵 {title} — download kar lo 💕")
+        return await app.send_audio(chat_id, audio=mp3, title=title,
+                                    duration=duration,
+                                    caption=f"🎵 {title} — download kar lo 💕")
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] music: mp3 send failed: {exc!r}")
+        if _is_dm_unreachable(exc):
+            raise  # caller shows the start-the-bot deep link (v2.6.68)
+        return None
     finally:
         # Only delete a CONVERTED temp file — when the source was already
         # an mp3, mp3 IS the playing file; its lifecycle belongs to the
         # player (deleted on skip/leave), never to this sender.
         if mp3 != path:
             _music_delete_file(mp3)
+
+
+# ---------------------------------------------------------------------------
+# Download button -> DM (v2.6.68, Sanji: "download ke liye group me song
+# mat send kro, download button de do jispe click karte hi chulbuli ke
+# DM me song aa jaye"). The MP3 no longer lands in the group. Each
+# playing track registers a download entry (token -> track + local
+# file); the player card's ⬇️ button carries the token. A click sends
+# the song to the CLICKER's DM — any member, not just the requester.
+# First successful DM upload caches Telegram's file_id, so repeat
+# clicks (anyone) re-send instantly without re-downloading/converting.
+# A user who never started the bot cannot be DM'd: the click answers
+# with an alert + deep link (t.me/ChulbuliGameBot?start=dl_<token>),
+# and that /start payload delivers the song in DM.
+# ---------------------------------------------------------------------------
+_MUSIC_DL_CACHE: dict = {}
+_MUSIC_DL_CACHE_MAX = 50
+BOT_USERNAME = "ChulbuliGameBot"
+
+
+def _music_register_download(chat_id: int, track: dict) -> str:
+    """Register the now-playing track for the ⬇️ Download button."""
+    st = music_state(chat_id)
+    token = hashlib.sha256(
+        f"{chat_id}|{track.get('url') or ''}|{track.get('title') or ''}"
+        .encode("utf-8")).hexdigest()[:16]
+    _MUSIC_DL_CACHE[token] = {"track": dict(track), "chat_id": chat_id,
+                              "path": st.get("file"), "file_id": None}
+    while len(_MUSIC_DL_CACHE) > _MUSIC_DL_CACHE_MAX:
+        _MUSIC_DL_CACHE.pop(next(iter(_MUSIC_DL_CACHE)))
+    st["dl_token"] = token
+    return token
+
+
+def _music_dl_deep_link(token: str) -> str:
+    return f"https://t.me/{BOT_USERNAME}?start=dl_{token}"
+
+
+async def _music_deliver_download(uid: int, token: str) -> str:
+    """Send the registered song to uid's DM. Returns 'sent' |
+    'not_started' (user never started the bot / blocked it) |
+    'missing' (entry expired) | 'failed'."""
+    entry = _MUSIC_DL_CACHE.get(token or "")
+    if entry is None:
+        return "missing"
+    track = entry.get("track") or {}
+    title = track.get("title") or "gaana"
+    # Cached Telegram file_id — instant re-send, no re-download.
+    if entry.get("file_id"):
+        try:
+            await app.send_audio(
+                uid, audio=entry["file_id"], title=title,
+                duration=int(track.get("duration") or 0) or None,
+                caption=f"🎵 {title} — download kar lo 💕")
+            return "sent"
+        except Exception as exc:  # noqa: BLE001
+            if _is_dm_unreachable(exc):
+                return "not_started"
+            print(f"[chulbuli] music: dl file_id send failed: {exc!r}")
+            entry["file_id"] = None  # stale — fall through to file path
+    path = entry.get("path")
+    downloaded = None
+    if not path or not os.path.isfile(path):
+        # Playing file already cleaned up (skip/stop/restart) — fetch
+        # the song again from its source URL, then DM it.
+        try:
+            downloaded = await _music_download_audio(track)
+            path = downloaded
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] music: dl re-download failed: {exc!r}")
+            return "failed"
+    try:
+        msg = await _music_send_mp3(uid, track, path)
+    except Exception as exc:  # noqa: BLE001 - DM unreachable re-raised
+        if downloaded:
+            _music_delete_file(downloaded)
+        return "not_started" if _is_dm_unreachable(exc) else "failed"
+    if downloaded:
+        _music_delete_file(downloaded)
+    if msg is None:
+        return "failed"
+    audio = getattr(msg, "audio", None)
+    file_id = getattr(audio, "file_id", None)
+    if file_id:
+        entry["file_id"] = file_id
+    return "sent"
+
+
+def _is_dm_unreachable(exc: BaseException) -> bool:
+    low = f"{type(exc).__name__} {exc}".lower()
+    return any(m in low for m in (
+        "peeridinvalid", "peer id invalid", "userisblocked",
+        "user is blocked", "chat not found", "bot was blocked",
+        "never started", "user_not_participant", "inputuserdeactivated"))
 
 
 def _music_download_sync(track: dict) -> str:
@@ -6325,6 +6590,13 @@ def _music_apply_group_call_bridge_patch() -> bool:
             self.group_call = update.call
             if isinstance(update.call, _raw_types.GroupCallDiscarded):
                 call = GroupCallDiscardedWrapper()
+                # v2.6.68 (Sanji: "video chat off ho to bot bhi
+                # automatically off ho jaye") — VC band = music band.
+                try:
+                    asyncio.get_running_loop().create_task(
+                        _music_vc_ended(update.chat_id))
+                except Exception:  # noqa: BLE001
+                    pass
             else:
                 call = GroupCallWrapper(update.call.id, None)
             wrapped = UpdateGroupCallWrapper(update.chat_id, call)
@@ -6370,6 +6642,18 @@ async def _music_ensure_assistant() -> bool:
             # never feeds tgcalls its payload, so no audio ever starts.
             # Patch it BEFORE the factory is built, or /play stays silent.
             _music_apply_group_call_bridge_patch()
+            # v2.6.68: assistant ko bhi VC-band update mile to music
+            # auto-off (bot-side raw handler ke saath double safety;
+            # _music_vc_ended idempotent hai).
+            try:
+                from pyrogram.handlers import RawUpdateHandler as _RawH
+
+                async def _vc_end_raw(_c, _u, _users, _chats):
+                    await _music_handle_raw_update(_u)
+
+                user_client.add_handler(_RawH(_vc_end_raw))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[chulbuli] music: vc-end handler skipped: {exc!r}")
             factory = _GroupCallFactory(user_client)
             _ASSISTANT.update({"client": user_client, "factory": factory,
                                "started": True, "me": me})
@@ -6631,6 +6915,49 @@ async def _music_assistant_join_chat(chat_id: int) -> None:
     await _cache_assistant_peer()
 
 
+async def _music_ensure_assistant_in_group(chat_id: int) -> None:
+    """Assistant ko group ka member banao — /play pe, VC join se PEHLE
+    (v2.6.68, Sanji: "bot assistant account ko automatically add kar de
+    group me agar koi play send kare to").
+
+    Pehle v2.6.67 tak add sirf gc.start fail hone ke BAAD try hota tha —
+    download ho jata, phir CHANNEL_PRIVATE. Ab proactive: membership
+    check karo; member hai to peer cache warm karke aage badho; nahi
+    hai to _music_assistant_join_chat (username/invite join, fail ho
+    to bot add_chat_members). Add impossible ho (rights/privacy) to
+    assistant_not_in_group MusicError — caller friendly line + owner
+    DM deta hai, gaana queue me nahi jata. Success per-chat cache
+    hota hai taaki har /play pe API call na lage; gc.start phir bhi
+    fail ho to purana join-retry stream path me maujood hai."""
+    st = music_state(chat_id)
+    if st.get("assistant_in_group") or st.get("in_call"):
+        return
+    me = _ASSISTANT.get("me")
+    assistant_id = getattr(me, "id", None)
+    if assistant_id:
+        try:
+            member = await app.get_chat_member(chat_id, assistant_id)
+            status = getattr(member, "status", None)
+            status = getattr(status, "value", status)
+            if str(status).lower() in ("member", "administrator", "owner",
+                                       "creator", "restricted"):
+                st["assistant_in_group"] = True
+                user_client = _ASSISTANT.get("client")
+                get_chat = getattr(user_client, "get_chat", None)
+                if get_chat is not None:
+                    try:
+                        await get_chat(chat_id)  # assistant peer cache warm
+                    except Exception:  # noqa: BLE001 - best effort
+                        pass
+                return
+            print(f"[chulbuli] music: assistant status {status} in {chat_id}, adding")
+        except Exception as exc:  # noqa: BLE001 - not participant / peer
+            print(f"[chulbuli] music: assistant membership check: {exc!r}, adding")
+    await _music_assistant_join_chat(chat_id)  # raises assistant_not_in_group
+    st["assistant_in_group"] = True
+    print(f"[chulbuli] music: assistant ensured in group {chat_id}")
+
+
 async def _music_stream_track(chat_id: int, track: dict) -> None:
     """Download the track and play it in the group call (pytgcalls 2.1.0).
 
@@ -6742,6 +7069,60 @@ async def _music_leave(chat_id: int) -> None:
     st["file"] = None
 
 
+async def _music_vc_ended(chat_id: int) -> bool:
+    """Voice/video chat band -> music bhi automatically band (v2.6.68,
+    Sanji: "video chat off ho to bot bhi automatically off ho jaye").
+
+    Playback stop, queue + autoplay candidates clear, assistant VC se
+    leave, state saaf — koi zombie "playing" state nahi, agla /play
+    fresh start karega. Idempotent: apne /stop se aaya discarded
+    update (state pehle se saaf) no-op hai. Raw update ka chat_id
+    channel id (positive) bhi ho sakta hai — MUSIC keys se match
+    karke normalise karo."""
+    cid = chat_id
+    if cid not in MUSIC and isinstance(cid, int) and cid > 0:
+        full = -1000000000000 - cid
+        if full in MUSIC:
+            cid = full
+    st = MUSIC.get(cid)
+    if not st or not (st.get("playing") or st.get("current")
+                      or st.get("queue") or st.get("in_call")):
+        return False
+    print(f"[chulbuli] music: voice chat ended in {cid} — music auto-off")
+    st["gen"] = st.get("gen", 0) + 1  # download chal raha ho to abort
+    st["queue"] = []
+    st["autoplay_candidates"] = []
+    st["current"] = None
+    st["playing"] = False
+    st["paused"] = False
+    st["dl_token"] = None
+    await _music_leave(cid)
+    await _music_edit_player(
+        cid, "🎵 voice chat band ho gaya — music bhi band kar diya 🙂 "
+             "VC start karke /play se phir bajao")
+    return True
+
+
+async def _music_handle_raw_update(update) -> bool:
+    """Raw UpdateGroupCall with a discarded call = VC closed."""
+    if type(update).__name__ != "UpdateGroupCall":
+        return False
+    call = getattr(update, "call", None)
+    if type(call).__name__ != "GroupCallDiscarded":
+        return False
+    return await _music_vc_ended(getattr(update, "chat_id", 0) or 0)
+
+
+@app.on_raw_update()
+async def _music_bot_raw_update(client, update, users, chats):
+    # Bot-side VC-end detection (assistant-side bridge/handler bhi hai;
+    # _music_vc_ended idempotent hai, double fire safe hai).
+    try:
+        await _music_handle_raw_update(update)
+    except Exception as exc:  # noqa: BLE001 - raw handler kabhi crash na kare
+        print(f"[chulbuli] music: raw vc update error: {exc!r}")
+
+
 # /play "searching…" status (v2.6.18) — /play ke turant baad user ko ye
 # reply milta hai, taaki search/download ke dauraan silence na lage.
 # Outcome aate hi status delete ho jata hai (player card aaye to
@@ -6821,124 +7202,154 @@ async def _music_play_next(chat_id: int, expected_url: str | None = None) -> Non
         await _music_play_next_inner(chat_id)
 
 
-async def _music_play_next_inner(chat_id: int) -> None:
-    """Play the next queued track; when the queue is empty, autoplay the
-    next song from the requester's playlist (when autoplay is ON for this
-    chat); when the playlist has nothing next, play a SIMILAR song
-    (v2.6.23); when there is nothing to play, leave the call."""
+_AUTOPLAY_MAX_FAILURES = 8       # consecutive candidate failures cap
+_AUTOPLAY_BACKOFF_STEP = 0.5     # seconds x failure count, capped below
+
+
+async def _music_try_stream(chat_id: int, nxt: dict, gen: int):
+    """Stream one track (with same-song next-source fallback).
+    Returns (True, None) when playing, (False, MusicError) on failure.
+    Success registers played-history + download button; the MP3 is
+    NOT sent to the group any more (v2.6.68 download button -> DM)."""
     st = music_state(chat_id)
-    nxt = music_queue_next(chat_id)
-    if nxt is None and st.get("autoplay", True):
-        nxt = _music_autoplay_pick(chat_id)
-        if nxt is not None:
-            print(f"[chulbuli] music: autoplay next (playlist): {nxt.get('title')}")
-        else:
-            # Playlist khaali / current song playlist me nahi — usi jaisa
-            # gaana dhundho (blocking search, worker thread me).
-            nxt = await asyncio.to_thread(_music_similar_pick, chat_id)
-            if nxt is not None:
-                print(f"[chulbuli] music: autoplay next (similar): {nxt.get('title')}")
-    if nxt is None:
-        st["current"] = None
-        st["playing"] = False
-        st["paused"] = False
-        await _music_leave(chat_id)
-        await _music_edit_player(chat_id, "🎵 queue khatam ho gaya 🙂 /play se aur gaane bajao!")
-        return
     st["current"] = nxt
     st["playing"] = True
     st["paused"] = False
-    _gen = st.get("gen", 0)
     try:
         await _music_stream_track(chat_id, nxt)
     except MusicError as exc:
         reason = str(exc)
-        if (reason in ("youtube_blocked", "no audio", "too long",
-                       "search unavailable")
+        if not (reason in ("youtube_blocked", "no audio", "too long",
+                           "search unavailable")
                 or reason.startswith(("download failed", "search failed"))):
-            # YouTube download failed — blocked OR any other error — try
-            # the same song from SoundCloud once before giving up
-            # (v2.5.6 was blocked-only; widened v2.6.21 per Sanji:
-            # "waha na mile ya error ho to us ko use kare"). Voice-call
-            # errors (no VC, assistant down) are NOT retried — a
-            # different song can't fix those.
-            # v2.6.22: log the download reason (same silent-fallback
-            # problem as the search path — the live reason must be in
-            # the logs for the next diagnosis).
-            print(f"[chulbuli] music: {nxt.get('source') or 'youtube'} download "
-                  f"failed ({reason}), trying next sources")
-            # Blocking searches — worker thread, or the whole bot freezes
-            # for up to 3 sources x 3 queries (v2.6.66).
-            sc = await asyncio.to_thread(_music_sc_fallback, nxt)
-            if sc is not None:
-                sc["by"] = nxt.get("by", "")
-                sc["by_id"] = nxt.get("by_id", 0)
-                st["current"] = sc
-                st["playing"] = True
-                try:
-                    await _music_stream_track(chat_id, sc)
-                except MusicError as exc2:
-                    # v2.6.67: the fallback DOWNLOAD succeeded and the VC
-                    # join failed (live moonlight CHANNEL_PRIVATE) — that
-                    # error must replace the original youtube_blocked, not
-                    # be swallowed by it. Another source cannot fix a VC
-                    # the assistant cannot enter.
-                    if _is_vc_join_error(str(exc2)):
-                        exc = exc2
-                        reason = str(exc2)
-                        print("[chulbuli] music: fallback downloaded but VC "
-                              f"join failed ({reason[:80]}) — no next-source retry")
-                    sc = None
-                else:
-                    # v2.6.24 (Sanji: "jab bhi koi error aaye to owner ke DM
-                    # me bataye") — the group still hears the song, but the
-                    # owner should know the YouTube download failed and why.
-                    entry = record_command_error(
-                        "play", MusicError(f"{nxt.get('source') or 'youtube'} download failed ({reason}), played from {sc.get('source')}"),
-                        note=f"track: {(nxt.get('title') or '')[:60]}",
-                        uid=nxt.get("by_id") or None, cid=chat_id)
-                    await _notify_command_error(entry)
-                    if st.get("gen", 0) != _gen:
-                        await _music_leave(chat_id)  # /stop during download
-                        return
-                    await _music_send_player(chat_id)
-                    asyncio.get_running_loop().create_task(
-                        _music_send_mp3(chat_id, sc, music_state(chat_id).get("file")))
-                    return
-            # v2.6.27: the SC retry's failure was silent (live 08:34:55 —
-            # "trying SoundCloud" then nothing, no SC line at all — the
-            # owner DM only carried the YouTube error). Log it so the
-            # next diagnosis can tell "SC found nothing" apart from
-            # "SC was never tried".
-            if sc is None and not _is_vc_join_error(reason):
+            return False, exc
+        # Download failed — same song from the next sources (v2.6.66
+        # chain). Voice-call errors are NOT retried here: a different
+        # source can't fix a VC the assistant cannot enter (v2.6.67).
+        print(f"[chulbuli] music: {nxt.get('source') or 'youtube'} download "
+              f"failed ({reason}), trying next sources")
+        sc = await asyncio.to_thread(_music_sc_fallback, nxt)
+        if sc is None:
+            if not _is_vc_join_error(reason):
                 print("[chulbuli] music: next-source retry found nothing")
-        st["current"] = None
-        st["playing"] = False
-        await _music_leave(chat_id)
-        # v2.6.23 (Sanji: "jab bhi koi error aaye to owner ke DM me
-        # bataye") — the group got the friendly line above; the owner
-        # also gets the real error + which command/track it came from
-        # (throttled to 1 DM per command per 2 min, like @guarded).
-        entry = record_command_error("play", exc, note=f"track: {(nxt.get('title') or '')[:60]}",
-                                     uid=nxt.get("by_id") or None, cid=chat_id)
-        await _notify_command_error(entry)
-        text = _music_friendly_error(reason)
-        await _music_clear_search_msg(chat_id)
+            return False, exc
+        sc["by"] = nxt.get("by", "")
+        sc["by_id"] = nxt.get("by_id", 0)
+        if nxt.get("autoplay"):
+            sc["autoplay"] = True
+        st["current"] = sc
+        st["playing"] = True
         try:
-            await app.send_message(chat_id, text)
-        except Exception:  # noqa: BLE001
-            pass
-        return
-    if st.get("gen", 0) != _gen:
+            await _music_stream_track(chat_id, sc)
+        except MusicError as exc2:
+            if _is_vc_join_error(str(exc2)):
+                print("[chulbuli] music: fallback downloaded but VC "
+                      f"join failed ({str(exc2)[:80]}) — no next-source retry")
+                return False, exc2
+            return False, exc
+        entry = record_command_error(
+            "play", MusicError(f"{nxt.get('source') or 'youtube'} download failed ({reason}), played from {sc.get('source')}"),
+            note=f"track: {(nxt.get('title') or '')[:60]}",
+            uid=nxt.get("by_id") or None, cid=chat_id)
+        await _notify_command_error(entry)
+        nxt = sc
+    if st.get("gen", 0) != gen:
         # /stop dab gaya tha download ke dauraan — gaana mat bajao.
         st["current"] = None
         st["playing"] = False
         await _music_leave(chat_id)
-        return
+        return True, None
+    st["assistant_in_group"] = True
+    _music_record_played(chat_id, nxt)
+    _music_register_download(chat_id, nxt)
     await _music_send_player(chat_id)
-    # MP3 upload (up to 45 MB) must not hold the play lock / delay skip.
-    asyncio.get_running_loop().create_task(
-        _music_send_mp3(chat_id, nxt, music_state(chat_id).get("file")))
+    return True, None
+
+
+async def _music_next_autoplay_candidate(chat_id: int) -> dict | None:
+    """Next autoplay song: requester's playlist (unplayed only), else
+    the similar-candidates pool (refilled from search when empty)."""
+    st = music_state(chat_id)
+    nxt = _music_autoplay_pick(chat_id)
+    if nxt is not None:
+        print(f"[chulbuli] music: autoplay next (playlist): {nxt.get('title')}")
+        return nxt
+    pool = st.setdefault("autoplay_candidates", [])
+    while pool:
+        cand = pool.pop(0)
+        if not _music_already_played(chat_id, cand):
+            print(f"[chulbuli] music: autoplay next (similar): {cand.get('title')}")
+            return cand
+    pool.extend(await asyncio.to_thread(_music_similar_candidates, chat_id))
+    while pool:
+        cand = pool.pop(0)
+        if not _music_already_played(chat_id, cand):
+            print(f"[chulbuli] music: autoplay next (similar): {cand.get('title')}")
+            return cand
+    # Pool khaali — purana single similar-pick aakhri koshish.
+    nxt = await asyncio.to_thread(_music_similar_pick, chat_id)
+    if nxt is not None and not _music_already_played(chat_id, nxt):
+        print(f"[chulbuli] music: autoplay next (similar): {nxt.get('title')}")
+        return nxt
+    return None
+
+
+async def _music_play_next_inner(chat_id: int) -> None:
+    """Play the next queued track; queue empty + autoplay ON -> keep
+    playing NEW similar songs continuously (v2.6.68): already-played
+    songs never repeat, a candidate that fails to download is skipped
+    silently for the next candidate/source, and playback only stops
+    on /stop, VC failure/end, autoplay OFF, or _AUTOPLAY_MAX_FAILURES
+    consecutive failures (then one friendly line)."""
+    st = music_state(chat_id)
+    gen = st.get("gen", 0)
+    failures = 0
+    while True:
+        if st.get("gen", 0) != gen:
+            return  # /stop during the loop
+        nxt = music_queue_next(chat_id)
+        from_autoplay = False
+        if nxt is None and st.get("autoplay", True):
+            nxt = await _music_next_autoplay_candidate(chat_id)
+            from_autoplay = nxt is not None
+        if nxt is None:
+            st["current"] = None
+            st["playing"] = False
+            st["paused"] = False
+            await _music_leave(chat_id)
+            await _music_edit_player(chat_id, "🎵 queue khatam ho gaya 🙂 /play se aur gaane bajao!")
+            return
+        ok, exc = await _music_try_stream(chat_id, nxt, gen)
+        if ok:
+            return
+        reason = str(exc)
+        if _is_vc_join_error(reason):
+            st["assistant_in_group"] = False
+        # Autoplay candidate fail (download/source) — chup-chaap agla
+        # candidate; group ko error nahi, music band nahi (v2.6.68).
+        if (from_autoplay and st.get("autoplay", True)
+                and not _is_vc_join_error(reason)
+                and failures < _AUTOPLAY_MAX_FAILURES):
+            failures += 1
+            _music_record_played(chat_id, nxt)  # failed = phir try nahi
+            print(f"[chulbuli] music: autoplay candidate failed "
+                  f"({failures}/{_AUTOPLAY_MAX_FAILURES}): "
+                  f"{nxt.get('title')} — {reason[:60]}, next candidate")
+            st["current"] = nxt  # similar search ka seed bana rahe
+            await asyncio.sleep(min(_AUTOPLAY_BACKOFF_STEP * failures, 3.0))
+            continue
+        st["current"] = None
+        st["playing"] = False
+        await _music_leave(chat_id)
+        entry = record_command_error("play", exc, note=f"track: {(nxt.get('title') or '')[:60]}",
+                                     uid=nxt.get("by_id") or None, cid=chat_id)
+        await _notify_command_error(entry)
+        await _music_clear_search_msg(chat_id)
+        try:
+            await app.send_message(chat_id, _music_friendly_error(reason))
+        except Exception:  # noqa: BLE001
+            pass
+        return
 
 
 @app.on_message(filters.command(["play", "queue", "skip", "pause", "resume", "stop", "clear", "ping", "end",
@@ -7125,11 +7536,31 @@ async def music_callbacks(client: Client, query):
     if chat_id is None:
         return
     st = music_state(chat_id)
-    try:
-        await query.answer()
-    except Exception:  # noqa: BLE001
-        pass
-    if action == "skip":
+    if not action.startswith("dl"):
+        try:
+            await query.answer()
+        except Exception:  # noqa: BLE001
+            pass
+    if action == "dl" or action.startswith("dl:"):
+        # ⬇️ Download — jo dabaye, uske DM me gaana (v2.6.68).
+        token = action.split(":", 1)[1] if ":" in action else (st.get("dl_token") or "")
+        uid = query.from_user.id if query.from_user else 0
+        result = await _music_deliver_download(uid, token) if uid else "failed"
+        if result == "sent":
+            text, alert = "🎵 gaana tumhare DM me bhej diya 💕", False
+        elif result == "not_started":
+            text = ("pehle mujhe DM me /start karo, phir gaana wahi aayega 🙂\n"
+                    + _music_dl_deep_link(token))
+            alert = True
+        elif result == "missing":
+            text, alert = "ye gaana purana ho gaya 🙂 /play se dobara bajao", True
+        else:
+            text, alert = "download abhi nahi ho paya 🙂 thodi der me phir try karo", True
+        try:
+            await query.answer(text, show_alert=alert)
+        except Exception:  # noqa: BLE001
+            pass
+    elif action == "skip":
         await _music_play_next(chat_id)
     elif action == "pause":
         if st.get("playing") and not st.get("paused"):
