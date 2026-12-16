@@ -1807,6 +1807,7 @@ async def main():
         return _real_which(name)
 
     _buf235 = io.StringIO()
+    B._FFPROBE_MISSING_LOGGED = False  # v2.6.67: log once per process
     shutil.which = _which_no_ffprobe
     try:
         with contextlib.redirect_stdout(_buf235):
@@ -1997,8 +1998,10 @@ async def main():
     await B.cmd_approve(client, FakeMessage("/approve", uid=_owner, name="Sanji", chat_id=-100600, reply_to=_bad))
     FakeMessage.outbox.clear()
     await B.group_text_handler(client, FakeMessage("hiee doston", uid=222, name="BadGuy", chat_id=-100600))
+    # exact filter reply (v2.6.67: greeting canned lines also say
+    # "kya haal hai" — substring check flaked when greeting fired)
     check("gap approved bypasses filter",
-          not any("kya haal hai" in t for _, t in FakeMessage.outbox))
+          not any("hiee, kya haal hai!" in t for _, t in FakeMessage.outbox))
     FakeMessage.outbox.clear()
     await B.cmd_unapprove(client, FakeMessage("/unapprove", uid=_owner, name="Sanji", chat_id=-100600, reply_to=_bad))
     check("gap unapprove", 222 not in B._chat_data(-100600).get("approved", []))
@@ -4395,7 +4398,7 @@ async def main():
             check("v237 join other error still fails", False, "no MusicError raised")
         except B.MusicError as _e:
             check("v237 join other error still fails",
-                  "join nahi kar paya" in str(_e), str(_e))
+                  str(_e).startswith("vc_join_failed"), str(_e))
     finally:
         B.app.get_chat = _real_get_chat2
     # gc.start's original exception is logged before the join attempt
@@ -9555,7 +9558,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.66", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.67", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9750,7 +9753,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.66" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.67" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -12373,7 +12376,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.66", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.67", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12501,7 +12504,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.66", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.67", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12556,7 +12559,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.66", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.67", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12633,7 +12636,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.66", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.67", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12778,6 +12781,156 @@ async def main():
           B.music_state(-100668)["current"]["title"] == "Naya")
     B.MUSIC.clear()
 
+
+    # ---- v2.6.67: VC-join failure classification (moonlight CHANNEL_PRIVATE) ----
+    # Live 2026-12-16 23:07-23:10 IST: YouTube blocked, fallback download
+    # SUCCEEDED, gc.start died CHANNEL_PRIVATE (assistant not in group),
+    # yet owner DM said youtube_blocked — the VC error was swallowed by
+    # the download-fallback retry. Now classified assistant_not_in_group /
+    # vc_join_failed, never a source label, no next-source retry.
+    check("v2667 version bumped", B.VERSION == "2.6.67", B.VERSION)
+
+    class ChannelPrivate(Exception):
+        pass
+
+    _vc67 = B._music_vc_error_text(
+        ChannelPrivate("[406 CHANNEL_PRIVATE] - The channel is private"))
+    check("v2667 channel_private classified",
+          _vc67.startswith("assistant_not_in_group")
+          and "group me add karo" in _vc67
+          and "youtube" not in _vc67, _vc67)
+    check("v2667 peer invalid classified",
+          B._music_vc_error_text(ValueError("Peer id invalid: -1003866876068"))
+          .startswith("assistant_not_in_group"))
+    check("v2667 generic vc classified",
+          B._music_vc_error_text(RuntimeError("boom-rtc"))
+          .startswith("vc_join_failed"))
+    check("v2667 friendly assistant line",
+          "assistant is group me nahi hai" in B._music_friendly_error(_vc67)
+          and "CHANNEL_PRIVATE" not in B._music_friendly_error(_vc67))
+    check("v2667 vc error detection",
+          B._is_vc_join_error(_vc67)
+          and B._is_vc_join_error("vc_join_failed: x")
+          and not B._is_vc_join_error("youtube_blocked")
+          and not B._is_vc_join_error("download failed: x"))
+    # join recovery: invite join fails -> bot adds assistant directly
+    _added67 = []
+    _cached67 = []
+
+    class _Asst67:
+        async def join_chat(self, link):
+            raise ChannelPrivate("[406 CHANNEL_PRIVATE] - private")
+
+        async def get_chat(self, chat_id):
+            _cached67.append(chat_id)
+
+    class _Me67:
+        id = 8617937893
+        username = "CBIOFINDIA"
+
+    _real_get_chat67 = B.app.get_chat
+    _real_add67 = getattr(B.app, "add_chat_members", None)
+
+    async def _chat67(chat_id):
+        class _C:
+            username = None
+            invite_link = "https://t.me/+testinvite67"
+        return _C()
+
+    async def _add67(chat_id, ident):
+        _added67.append((chat_id, ident))
+
+    B.app.get_chat = _chat67
+    B.app.add_chat_members = _add67
+    B._ASSISTANT.update({"client": _Asst67(), "me": _Me67(), "started": True})
+    try:
+        await B._music_assistant_join_chat(-1003866876068)
+        check("v2667 bot adds assistant recovery",
+              _added67 == [(-1003866876068, 8617937893)]
+              and _cached67 == [-1003866876068], str((_added67, _cached67)))
+    except B.MusicError as _e67:
+        check("v2667 bot adds assistant recovery", False, str(_e67))
+    finally:
+        B.app.get_chat = _real_get_chat67
+        if _real_add67 is None:
+            del B.app.add_chat_members
+        else:
+            B.app.add_chat_members = _real_add67
+    # full path: yt download blocked -> fallback downloads OK -> VC join
+    # fails -> owner error is assistant_not_in_group, NOT youtube_blocked,
+    # and no next-source retry runs after the successful download.
+    class _Gc67:
+        is_connected = False
+
+        def on_playout_ended(self, fn):
+            return fn
+
+        async def start(self, chat_id):
+            raise ChannelPrivate("[406 CHANNEL_PRIVATE] - private")
+
+        async def stop(self):
+            pass
+
+        def stop_playout(self):
+            pass
+
+    class _Factory67:
+        def get_file_group_call(self, input_filename=None, play_on_repeat=False):
+            return _Gc67()
+
+    _real_dl67 = B._music_download_audio
+    _real_scfb67 = B._music_sc_fallback
+    _real_join67 = B._music_assistant_join_chat
+    _dl_calls67 = []
+
+    async def _dl67(track):
+        _dl_calls67.append(track.get("source"))
+        if track.get("source") == "youtube":
+            raise B.MusicError("youtube_blocked")
+        _p67 = os.path.join(tempfile.gettempdir(), "v2667-fallback.raw")
+        with open(_p67, "wb") as _fh67:
+            _fh67.write(b"fake-audio")
+        return _p67
+
+    async def _join_fail67(chat_id):
+        raise B.MusicError(B._music_vc_error_text(
+            ChannelPrivate("[406 CHANNEL_PRIVATE] - private")))
+
+    B._music_download_audio = _dl67
+    B._music_sc_fallback = lambda track: {
+        "title": "Fallback Gaana", "url": "https://www.jiosaavn.com/song/x/y",
+        "source": "jiosaavn", "duration": 200, "query": "fallback gaana"}
+    B._music_assistant_join_chat = _join_fail67
+    B._ASSISTANT.update({"client": _Asst67(), "factory": _Factory67(),
+                         "started": True, "me": _Me67()})
+    B.MUSIC.clear()
+    B._CMD_ERRORS.clear()
+    B._CMD_ERR_DM_AT.clear()
+    FakeMessage.outbox.clear()
+    B.music_queue_add(-1003866876068, {
+        "title": "YT Gaana", "url": "https://youtube.com/watch?v=x",
+        "source": "youtube", "duration": 200, "query": "yt gaana",
+        "by": "Tester", "by_id": 999267})
+    _buf67 = io.StringIO()
+    with contextlib.redirect_stdout(_buf67):
+        await B._music_play_next(-1003866876068)
+    check("v2667 fallback download then vc fail owner error",
+          len(B._CMD_ERRORS) == 1
+          and "assistant_not_in_group" in B._CMD_ERRORS[0]["err"]
+          and "youtube_blocked" not in B._CMD_ERRORS[0]["err"],
+          str(B._CMD_ERRORS))
+    check("v2667 no next-source retry after vc fail",
+          _dl_calls67 == ["youtube", "jiosaavn"]
+          and "next-source retry found nothing" not in _buf67.getvalue(),
+          str((_dl_calls67, _buf67.getvalue()[-300:])))
+    check("v2667 group gets assistant line",
+          any("assistant is group me nahi hai" in t
+              for _, t in FakeMessage.outbox),
+          str([t for _, t in FakeMessage.outbox]))
+    B._music_download_audio = _real_dl67
+    B._music_sc_fallback = _real_scfb67
+    B._music_assistant_join_chat = _real_join67
+    B.MUSIC.clear()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

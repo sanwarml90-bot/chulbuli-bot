@@ -402,7 +402,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.66"
+VERSION = "2.6.67"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -5064,6 +5064,7 @@ class MusicError(Exception):
 MUSIC: dict[int, dict] = {}  # chat_id -> {queue, current, paused, playing, in_call, player_msg, gc, file}
 _ASSISTANT = {"client": None, "factory": None, "started": False, "me": None, "init_started": False}
 _ASSISTANT_LOCK = asyncio.Lock()
+_FFPROBE_MISSING_LOGGED = False
 
 
 def music_search_available() -> bool:
@@ -6101,7 +6102,12 @@ def _music_download_sync(track: dict) -> str:
             opts["postprocessors"] = [{"key": "FFmpegExtractAudio",
                                        "preferredcodec": "mp3", "preferredquality": "192"}]
         else:
-            print("[chulbuli] music: ffprobe missing — keeping native audio, no mp3 extract")
+            # Harmless (native audio kept, ffmpeg-only transcode below) —
+            # log once per process, not on every /play (v2.6.67).
+            global _FFPROBE_MISSING_LOGGED
+            if not _FFPROBE_MISSING_LOGGED:
+                _FFPROBE_MISSING_LOGGED = True
+                print("[chulbuli] music: ffprobe missing — keeping native audio, no mp3 extract")
     info = None
     last = None
     # v2.6.29: the three download attempts — (clients, use cookies).
@@ -6181,13 +6187,42 @@ async def _music_download_audio(track: dict) -> str:
     return await asyncio.to_thread(_music_download_sync, track)
 
 
-def _music_start_error_text(exc: BaseException) -> str:
-    """Human-readable reason a GroupCallFile failed to start."""
+def _music_vc_error_text(exc: BaseException) -> str:
+    """Classify a voice-chat join failure (v2.6.67).
+
+    Live moonlight 2026-12-16 23:07-23:10 IST: the fallback download
+    SUCCEEDED, then gc.start died CHANNEL_PRIVATE because the assistant
+    account is not in that group — but the owner DM said youtube_blocked.
+    A VC-join failure is NOT a source failure and must never carry a
+    source label. Prefixes: assistant_not_in_group (assistant has no
+    access to the group — owner must add it) / vc_join_failed (any other
+    VC start failure). The raw error rides along for the owner DM/logs.
+    """
     name = type(exc).__name__
     low = str(exc).lower()
     if "GroupCallNotFound" in name or "without a voice chat" in low:
-        return "group me koi voice chat nahi hai — pehle VC start karo 🙂"
-    return str(exc) or name
+        return "vc_join_failed: group me koi voice chat nahi hai — pehle VC start karo 🙂"
+    if ("channelprivate" in name.lower() or "channel_private" in low
+            or "peer id invalid" in low or "user not participant" in low
+            or "not a member" in low or "chat_admin_required" in low
+            or "assistant group me join nahi" in low
+            or "group nahi mila" in low):
+        return ("assistant_not_in_group: assistant account group me nahi hai / "
+                "access nahi hai — use group me add karo, phir /play karo "
+                f"(assistant group me join nahi kar paya: {exc})")
+    return f"vc_join_failed: voice chat join nahi ho paya ({exc or name})"
+
+
+def _is_vc_join_error(reason: str) -> bool:
+    """True when playback failed at the VC-join stage (download already
+    done) — retrying another source cannot fix it (v2.6.67)."""
+    return (reason.startswith(("assistant_not_in_group", "vc_join_failed"))
+            or "koi voice chat nahi hai" in reason)
+
+
+def _music_start_error_text(exc: BaseException) -> str:
+    """Human-readable reason a GroupCallFile failed to start."""
+    return _music_vc_error_text(exc)
 
 
 def _music_apply_send_shim(user_client) -> None:
@@ -6529,12 +6564,25 @@ async def _music_assistant_join_chat(chat_id: int) -> None:
         low = str(exc).lower()
         if ("peer id invalid" not in low and "id not found" not in low
                 and not isinstance(exc, (KeyError, ValueError))):
-            raise MusicError(f"group nahi mila: {exc}")
+            raise MusicError(_music_vc_error_text(
+                MusicError(f"group nahi mila: {exc}")))
         await _populate_peer_cache(app, "bot", use_dialogs=False)
         try:
             chat = await app.get_chat(chat_id)
         except Exception as exc2:  # noqa: BLE001
-            raise MusicError(f"group nahi mila: {exc2}")
+            raise MusicError(_music_vc_error_text(
+                MusicError(f"group nahi mila: {exc2}")))
+
+    async def _cache_assistant_peer() -> None:
+        # gc.start resolves the chat in the ASSISTANT's session — a just-
+        # joined group may not be cached there yet ("Peer id invalid").
+        get_chat = getattr(user_client, "get_chat", None)
+        if get_chat is not None:
+            try:
+                await get_chat(chat_id)
+            except Exception:  # noqa: BLE001 - best-effort cache warm
+                pass
+
     username = getattr(chat, "username", None)
     try:
         if username:
@@ -6550,14 +6598,37 @@ async def _music_assistant_join_chat(chat_id: int) -> None:
         # failure (Telegram returns 400 USER_ALREADY_PARTICIPANT for a
         # join that is already done; live /play report 2026-11-13 08:55 IST).
         print("[chulbuli] music: assistant already in group")
+        await _cache_assistant_peer()
         return
     except Exception as exc:  # noqa: BLE001
         if "USER_ALREADY_PARTICIPANT" in str(exc):
             # Same case surfaced as a plain error string (other Pyrogram
             # versions wrap it differently) — still a success.
             print("[chulbuli] music: assistant already in group")
+            await _cache_assistant_peer()
             return
-        raise MusicError(f"assistant group me join nahi kar paya: {exc}")
+        # Recovery (v2.6.67): invite-link join can fail when the bot
+        # cannot export a link or the link needs approval — if the bot
+        # is admin with add-members rights it can add the assistant
+        # directly (known Pyrogram pattern). Privacy settings may still
+        # refuse; then the honest assistant_not_in_group error stands.
+        me = _ASSISTANT.get("me")
+        ident = getattr(me, "id", None) or getattr(me, "username", None)
+        add_members = getattr(app, "add_chat_members", None)
+        if ident and add_members is not None:
+            try:
+                await add_members(chat_id, ident)
+                print("[chulbuli] music: assistant added to group by bot")
+                await _cache_assistant_peer()
+                return
+            except Exception as exc_add:  # noqa: BLE001
+                if "USER_ALREADY_PARTICIPANT" in str(exc_add):
+                    print("[chulbuli] music: assistant already in group")
+                    await _cache_assistant_peer()
+                    return
+                print(f"[chulbuli] music: bot add-assistant failed: {exc_add!r}")
+        raise MusicError(_music_vc_error_text(exc))
+    await _cache_assistant_peer()
 
 
 async def _music_stream_track(chat_id: int, track: dict) -> None:
@@ -6616,8 +6687,10 @@ async def _music_stream_track(chat_id: int, track: dict) -> None:
         _music_delete_file(path)
         raise
     except Exception as exc:  # noqa: BLE001
+        # Download already succeeded — anything failing here is the VC
+        # stage, classify it as such, never as a source error (v2.6.67).
         _music_delete_file(path)
-        raise MusicError(str(exc) or type(exc).__name__)
+        raise MusicError(_music_vc_error_text(exc))
     st["file"] = path
     if old_file and old_file != path:
         _music_delete_file(old_file)
@@ -6717,8 +6790,13 @@ def _music_friendly_error(reason: str) -> str:
         return "🎵 youtube ne block kar diya (bot-check) — ye gaana baj nahi paya 🙂"
     if reason == "too long":
         return "🎵 ye gaana bohot lamba hai (2 ghante se zyada) — chhota wala try karo 🙂"
-    if "voice chat" in reason or "GroupCallNotFound" in reason:
+    if reason.startswith("assistant_not_in_group"):
+        return ("🎵 voice assistant is group me nahi hai — admin use group me "
+                "add kar de, phir /play karo 🙂")
+    if "koi voice chat nahi hai" in reason or "GroupCallNotFound" in reason:
         return "🎵 group me koi voice chat nahi hai — pehle VC start karo, phir /play karo 🙂"
+    if reason.startswith("vc_join_failed"):
+        return "🎵 voice chat join nahi ho paya — VC start karke /play dobara try karo 🙂"
     if "assistant" in reason:
         return "🎵 voice assistant abhi connect nahi hai — thodi der me /play dobara try karo 🙂"
     return "🎵 ye gaana baj nahi paya — koi aur gaana try karo 🙂"
@@ -6799,7 +6877,17 @@ async def _music_play_next_inner(chat_id: int) -> None:
                 st["playing"] = True
                 try:
                     await _music_stream_track(chat_id, sc)
-                except MusicError:
+                except MusicError as exc2:
+                    # v2.6.67: the fallback DOWNLOAD succeeded and the VC
+                    # join failed (live moonlight CHANNEL_PRIVATE) — that
+                    # error must replace the original youtube_blocked, not
+                    # be swallowed by it. Another source cannot fix a VC
+                    # the assistant cannot enter.
+                    if _is_vc_join_error(str(exc2)):
+                        exc = exc2
+                        reason = str(exc2)
+                        print("[chulbuli] music: fallback downloaded but VC "
+                              f"join failed ({reason[:80]}) — no next-source retry")
                     sc = None
                 else:
                     # v2.6.24 (Sanji: "jab bhi koi error aaye to owner ke DM
@@ -6822,7 +6910,7 @@ async def _music_play_next_inner(chat_id: int) -> None:
             # owner DM only carried the YouTube error). Log it so the
             # next diagnosis can tell "SC found nothing" apart from
             # "SC was never tried".
-            if sc is None:
+            if sc is None and not _is_vc_join_error(reason):
                 print("[chulbuli] music: next-source retry found nothing")
         st["current"] = None
         st["playing"] = False
