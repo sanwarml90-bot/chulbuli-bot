@@ -257,7 +257,7 @@ except Exception:  # noqa: BLE001
 # The bot must stay on Python 3.9 for pytgcalls voice, but yt-dlp
 # >= 2025.10.15 needs Python >= 3.10 (and the EJS solver with it) — so
 # the bot cannot import the new yt-dlp at all. The binary is the official
-# standalone yt-dlp_linux (2026.10.26, embeds its own Python 3.12+),
+# standalone yt-dlp_linux (2026.12.12, embeds its own Python 3.12+),
 # fetched at build time into the app dir by nixpacks.toml (phase
 # fetch-ytdlp). _CliYtDlp below is a drop-in for the library's YoutubeDL
 # interface that _yt_extract / _music_download_sync already use, so the
@@ -334,6 +334,8 @@ class _CliYoutubeDL:
                 args += ["--extractor-args", f"{section}:{key}={value}"]
         if opts.get("cookiefile"):
             args += ["--cookies", str(opts["cookiefile"])]
+        if opts.get("max_filesize"):
+            args += ["--max-filesize", str(opts["max_filesize"])]
         if not download:
             args.append("--dump-single-json")
         return args
@@ -341,7 +343,7 @@ class _CliYoutubeDL:
     def extract_info(self, src: str, download: bool = False):
         import subprocess
         cmd = [_ytdlp_bin()] + self._args(download) + ["--", src]
-        timeout = 300 if download else 30
+        timeout = 300 if download else 60
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True,
                                   timeout=timeout)
@@ -400,7 +402,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.65"
+VERSION = "2.6.66"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1823,7 +1825,7 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 /end — active game khatam karo
 
 **🎵 Music (group voice chat)**
-/play <gaane ka naam ya link> — gaana bajao + MP3 file bhi milegi (download kar lo)
+/play <gaane ka naam ya link> — gaana bajao + MP3 file bhi milegi (YouTube, JioSaavn, SoundCloud, Internet Archive — jahan mile wahan se)
 /queue — queue dekho
 /skip /pause /resume /stop — player controls
 /clear — queue clear karo
@@ -5357,7 +5359,18 @@ def _music_similar_pick(chat_id: int) -> dict | None:
         while len(seen) > 10:
             seen.pop(0)
         return track
-    return None
+    # v2.6.66: YouTube+SoundCloud dono fail — JioSaavn se usi naam ka
+    # gaana (autoplay band hone se behtar hai).
+    try:
+        track = _resolve_jiosaavn(title)
+    except Exception:  # noqa: BLE001
+        return None
+    if (track.get("url") or "") in seen:
+        return None
+    track["by"] = cur.get("by", "")
+    track["by_id"] = cur.get("by_id", 0)
+    track["autoplay"] = True
+    return track
 
 
 async def _music_enqueue_track(chat_id: int, track: dict, message) -> None:
@@ -5388,7 +5401,9 @@ async def _music_enqueue_track(chat_id: int, track: dict, message) -> None:
         return
     pos = music_queue_add(chat_id, track)
     if st.get("playing") and st.get("current"):
-        _sc_note = " (SoundCloud se 🙂)" if track.get("source") == "soundcloud" else ""
+        _tsrc = track.get("source") or "youtube"
+        _sc_note = (f" ({MUSIC_SOURCE_LABELS.get(_tsrc, _tsrc)} se 🙂)"
+                    if _tsrc != "youtube" else "")
         await _music_clear_search_msg(chat_id)
         await safe_reply(message, f"🎵 queue me add kar diya (#{pos}): **{track['title']}**{_sc_note} 🙂")
         return
@@ -5402,7 +5417,9 @@ def music_player_text(chat_id: int) -> str:
         return "🎵 music band hai 🙂"
     status = "⏸ pause hai" if st.get("paused") else "▶️ baj raha hai"
     nxt = st["queue"][0]["title"] if st.get("queue") else "—"
-    src_note = " • SoundCloud se 🙂" if cur.get("source") == "soundcloud" else ""
+    _src = cur.get("source") or "youtube"
+    src_note = (f" • {MUSIC_SOURCE_LABELS.get(_src, _src)} se 🙂"
+                if _src != "youtube" else "")
     auto_note = " • autoplay 🙂" if cur.get("autoplay") else ""
     auto_state = "🔁 autoplay ON hai" if st.get("autoplay", True) else "🔁 autoplay OFF hai"
     return (f"🎵 **{cur['title']}**\n{status} • {fmt_duration(cur.get('duration', 0))}{src_note}{auto_note}"
@@ -5463,6 +5480,7 @@ def _is_youtube_permanent(msg: str) -> bool:
 
 
 _YT_COOKIE_FILE = os.path.join(tempfile.gettempdir(), "chulbuli-yt-cookies.txt")
+_YT_COOKIE_ENV_HASH = None  # hash of YTDLP_COOKIES last written to the file
 
 
 def _yt_cookie_file() -> str | None:
@@ -5476,17 +5494,23 @@ def _yt_cookie_file() -> str | None:
     as a bot. The cookie content itself is never logged. Returns None
     when the env var is empty/unset.
     """
+    global _YT_COOKIE_ENV_HASH
     text = (os.environ.get("YTDLP_COOKIES") or "").strip()
     if not text:
         return None
     try:
-        if os.path.isfile(_YT_COOKIE_FILE):
-            with open(_YT_COOKIE_FILE, encoding="utf-8") as fh:
-                if fh.read().strip() == text:
-                    return _YT_COOKIE_FILE
+        # yt-dlp rewrites the cookie file with refreshed cookies on exit.
+        # The old check (file content != env -> rewrite env) therefore
+        # threw the refreshed cookies away before EVERY call and kept
+        # resurrecting the stale export (v2.6.66 fix): only (re)write
+        # when the ENV value itself changed since we last wrote it.
+        env_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if env_hash == _YT_COOKIE_ENV_HASH and os.path.isfile(_YT_COOKIE_FILE):
+            return _YT_COOKIE_FILE
         with open(_YT_COOKIE_FILE, "w", encoding="utf-8") as fh:
             fh.write(text if text.endswith("\n") else text + "\n")
         os.chmod(_YT_COOKIE_FILE, 0o600)
+        _YT_COOKIE_ENV_HASH = env_hash
         return _YT_COOKIE_FILE
     except Exception:  # noqa: BLE001
         return None
@@ -5502,7 +5526,7 @@ def _yt_add_cookies(opts: dict) -> dict:
 
 # Cookie-compatible Innertube player clients (v2.6.25). When YTDLP_COOKIES
 # is set, yt-dlp SILENTLY drops android/ios from any requested client list
-# (SUPPORTS_COOKIES == False; verified in installed yt-dlp 2026.10.26,
+# (SUPPORTS_COOKIES == False; verified in installed yt-dlp 2026.10.26 (binary pin bumped to 2026.12.12 in v2.6.66),
 # extractor/youtube/_video.py _get_requested_clients) — so our old
 # ["android", "ios", "web"] first attempt degraded to just ["web"], the
 # single most bot-checked client on datacenter IPs, and the Motu Patlu
@@ -5594,30 +5618,153 @@ def _track_from_info(info, q: str, source: str) -> dict:
             "source": source, "by": "", "by_id": 0}
 
 
-async def resolve_track(query: str) -> dict:
-    """YouTube search (or direct link) -> track dict, SoundCloud fallback.
+# ---------------------------------------------------------------------------
+# Multi-source fallback chain (v2.6.66, Sanji: "many free music sources —
+# ek jagah na mile ya error ho to dusri jagah check karo").
+# Order: YouTube (cookies) -> JioSaavn -> SoundCloud -> Internet Archive.
+# Every source is free and keyless from a server IP:
+#   * YouTube — yt-dlp search, cookies when set (see _yt_extract).
+#   * JioSaavn — search via its web client's api.php (search.getResults,
+#     no key; the same endpoint yt-dlp's jiosaavn extractor uses), then
+#     the song's perma_url is downloaded by yt-dlp's jiosaavn:song
+#     extractor (it does the generateAuthToken dance itself — no DES
+#     decrypt needed here). Best Bollywood/Hindi catalogue of the four.
+#   * SoundCloud — yt-dlp scsearch1, no login (verified live 2026-11-13).
+#   * Internet Archive — archive.org advancedsearch + metadata APIs,
+#     direct mp3 file; old/rare songs the others miss.
+# A source that errors or finds nothing falls through to the next; the
+# user only hears "nahi mila" when ALL of them fail. Which source won is
+# logged and shown on the player card. Audius/Bandcamp were checked and
+# NOT added: Audius now wants an API key and Bandcamp has no keyless
+# search API — dead/fake sources help nobody.
+# ---------------------------------------------------------------------------
+MUSIC_SOURCE_LABELS = {"youtube": "YouTube", "jiosaavn": "JioSaavn",
+                       "soundcloud": "SoundCloud", "archive": "Internet Archive"}
 
-    YouTube first (direct link or search). The search uses extract_flat
-    (v2.6.26): yt-dlp returns the search entries as-is, without
-    re-extracting each one as a full video — so the search cannot die
-    with "Requested format is not available" or a player bot-check (the
-    v2.6.24/v2.6.25 lessons). A flat YouTube entry has webpage_url None,
-    so its watch URL is filled in from url before _track_from_info. If
-    the YouTube search fails for ANY reason — bot-check ("Sign in to
-    confirm you're not a bot", live on Railway's IP since 2026-11-12),
-    not found, no audio, any other extraction error (v2.6.21, Sanji:
-    "pahle youtube par search kre, waha na mile ya error ho to us ko use
-    kare") — fall back to SoundCloud (scsearch1), no login needed,
-    verified live 2026-11-13 ("Tum Hi Ho Meri Ashiqui Ashiqui 2 2013"
-    found via scsearch1 from this VM). If SoundCloud also fails, the
-    ORIGINAL YouTube error is raised (never re-labeled as blocked).
-    Cookies (v2.5.1, YTDLP_COOKIES) stay the primary YouTube fix when
-    set. A direct link is never re-searched on SoundCloud; a direct
-    SoundCloud link also works. Raises MusicError.
-    (v2.6.25 tried py-yt-search VideosSearch for this — dropped in
-    v2.6.26: 0.8.2 needs Python >=3.10 (bot runs 3.9 for voice) and 0.6.2
-    does not import on 3.9 at all (`str | None` annotations in extras.py).
-    extract_flat does the same job with yt-dlp alone, no new dependency.)
+
+def _music_http_json(url: str, params: dict | None = None,
+                     headers: dict | None = None, timeout: int = 10):
+    """GET JSON from a free music API (module-level so tests can stub it —
+    the suite must never touch the network). Raises on any failure."""
+    if params:
+        url = url + "?" + urllib.parse.urlencode(params, doseq=True)
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _resolve_youtube(q: str) -> dict:
+    """YouTube flat search -> track (see resolve_track docstring history:
+    extract_flat so the search itself cannot die on format selection)."""
+    info = _yt_extract(f"ytsearch1:{q}", flat=True)
+    if isinstance(info, dict) and "entries" in info:
+        entries = [e for e in (info.get("entries") or []) if e]
+        if not entries:
+            raise MusicError("not found")
+        info = dict(entries[0])
+    if isinstance(info, dict) and not info.get("webpage_url"):
+        info = dict(info)
+        info["webpage_url"] = info.get("url") or q
+    return _track_from_info(info, q, "youtube")
+
+
+def _resolve_jiosaavn(q: str) -> dict:
+    """JioSaavn search (api.php search.getResults) -> track whose url is
+    the song perma_url; _music_download_sync downloads it via yt-dlp's
+    jiosaavn:song extractor. Raises MusicError on any failure."""
+    try:
+        data = _music_http_json(
+            "https://www.jiosaavn.com/api.php",
+            {"__call": "search.getResults", "_format": "json", "_marker": "0",
+             "api_version": "4", "ctx": "web6dot0", "q": q, "n": "5", "p": "1"},
+            # api.php serves a trimmed response to browser UAs; the app UA
+            # gets the full song objects (perma_url + duration).
+            headers={"User-Agent": "okhttp/4.9.0"})
+    except Exception as exc:  # noqa: BLE001
+        raise MusicError(f"jiosaavn search failed: {str(exc)[:80]}")
+    results = (data or {}).get("results") or []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        perma = item.get("perma_url") or ""
+        if not perma:
+            continue
+        import html as _html
+        title = _html.unescape(item.get("title") or item.get("song") or q)
+        title = re.sub(r"<[^>]+>", "", title).strip() or q
+        more = item.get("more_info") or {}
+        try:
+            duration = int(more.get("duration") or item.get("duration") or 0)
+        except (TypeError, ValueError):
+            duration = 0
+        return {"title": title, "url": perma, "audio": perma,
+                "duration": duration, "source": "jiosaavn",
+                "by": "", "by_id": 0}
+    raise MusicError("not found")
+
+
+def _resolve_soundcloud(q: str) -> dict:
+    return _track_from_info(_yt_extract(f"scsearch1:{q}"), q, "soundcloud")
+
+
+def _resolve_archive(q: str) -> dict:
+    """Internet Archive search -> track with a direct audio file URL."""
+    try:
+        data = _music_http_json(
+            "https://archive.org/advancedsearch.php",
+            {"q": f"({q}) AND mediatype:audio", "fl[]": ["identifier", "title"],
+             "rows": "5", "output": "json"},
+            headers={"User-Agent": "chulbuli-music/1.0"})
+        docs = (((data or {}).get("response") or {}).get("docs")) or []
+        for doc in docs:
+            ident = (doc or {}).get("identifier") or ""
+            if not ident:
+                continue
+            meta = _music_http_json(f"https://archive.org/metadata/{ident}",
+                                    headers={"User-Agent": "chulbuli-music/1.0"})
+            files = (meta or {}).get("files") or []
+            audio = [f for f in files
+                     if str(f.get("name") or "").lower().endswith(
+                         (".mp3", ".m4a", ".ogg", ".opus"))]
+            if not audio:
+                continue
+            audio.sort(key=lambda f: (not str(f["name"]).lower().endswith(".mp3"),
+                                      int(f.get("size") or 0) or 1 << 62))
+            f0 = audio[0]
+            try:
+                duration = int(float(f0.get("length") or 0))
+            except (TypeError, ValueError):
+                duration = 0
+            url = ("https://archive.org/download/" + ident + "/"
+                   + urllib.parse.quote(str(f0["name"])))
+            return {"title": str(doc.get("title") or q), "url": url,
+                    "audio": url, "duration": duration, "source": "archive",
+                    "by": "", "by_id": 0}
+    except MusicError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise MusicError(f"archive search failed: {str(exc)[:80]}")
+    raise MusicError("not found")
+
+
+# Chain order (names, looked up in globals at call time so tests can stub
+# any single source resolver).
+MUSIC_SOURCE_CHAIN = ("youtube", "jiosaavn", "soundcloud", "archive")
+
+
+def _music_source_resolver(name: str):
+    return globals().get(f"_resolve_{name}")
+
+
+def _resolve_track_sync(query: str) -> dict:
+    """Blocking chain resolve (runs in a worker thread — see resolve_track).
+
+    Direct link: single-source, no chain (the user asked for THAT song).
+    Search: YouTube -> JioSaavn -> SoundCloud -> Internet Archive; first
+    hit wins, every failure is logged, and if all fail the ORIGINAL
+    YouTube error is raised so the /play reply stays honest
+    (youtube_blocked is never re-labelled). A non-YouTube winner carries
+    fallback_reason so the owner DM still learns YouTube failed.
     """
     if _yt_dlp is None:
         raise MusicError("search unavailable")
@@ -5625,48 +5772,56 @@ async def resolve_track(query: str) -> dict:
     if not q:
         raise MusicError("empty query")
     if q.startswith(("http://", "https://")):
-        source = "soundcloud" if "soundcloud.com" in q else "youtube"
-        return _track_from_info(_yt_extract(q), q, source)
-    yt_err = None
-    try:
-        info = _yt_extract(f"ytsearch1:{q}", flat=True)
-        # A flat search returns a playlist of shallow entries; a bare
-        # video dict is also accepted (that is what _track_from_info
-        # expects — and what older callers got). A flat entry has
-        # webpage_url None, so fill it from url (the watch URL) before
-        # _track_from_info, which uses webpage_url for the track url.
-        if isinstance(info, dict) and "entries" in info:
-            entries = [e for e in (info.get("entries") or []) if e]
-            if not entries:
-                raise MusicError("not found")
-            info = dict(entries[0])
-        if isinstance(info, dict) and not info.get("webpage_url"):
-            info = dict(info)
-            info["webpage_url"] = info.get("url") or q
-        _track = _track_from_info(info, q, "youtube")
-        # v2.6.31: keep the user's original query on the track — the
-        # download-failure SoundCloud fallback needs it (the full YouTube
-        # title almost never exists on SoundCloud; the short query does).
-        _track["query"] = q
-        return _track
-    except MusicError as exc:
-        yt_err = str(exc)
-    # v2.6.22: log the YouTube reason — before this, the fallback fired
-    # silently, so a live "why did YouTube fail?" (e.g. Motu Patlu title
-    # song, 2026-11-15) was unanswerable from the Railway logs.
-    print(f"[chulbuli] music: youtube search failed ({yt_err}), trying SoundCloud")
-    try:
-        track = _track_from_info(_yt_extract(f"scsearch1:{q}"), q, "soundcloud")
-    except MusicError:
-        print(f"[chulbuli] music: soundcloud also failed, keeping youtube error ({yt_err})")
-        raise MusicError(yt_err)
-    # v2.6.24: carry the YouTube failure on the track so the caller can
-    # tell the owner (the user still hears the song via SoundCloud, but
-    # the owner should know YouTube failed and why — Sanji's order).
-    track["fallback_from"] = "youtube"
-    track["fallback_reason"] = yt_err
-    track["query"] = q  # v2.6.31: see the YouTube branch above
-    return track
+        if "soundcloud.com" in q:
+            source = "soundcloud"
+        elif "jiosaavn.com" in q or "saavn.com" in q:
+            source = "jiosaavn"
+        elif "archive.org" in q:
+            source = "archive"
+        else:
+            source = "youtube"
+        track = _track_from_info(_yt_extract(q), q, source)
+        track["query"] = q
+        return track
+    errors = {}
+    for name in MUSIC_SOURCE_CHAIN:
+        resolver = _music_source_resolver(name)
+        if resolver is None:
+            continue
+        try:
+            track = resolver(q)
+        except MusicError as exc:
+            errors[name] = str(exc)
+            print(f"[chulbuli] music: {name} search failed ({str(exc)[:80]}), "
+                  "trying next source")
+            continue
+        except Exception as exc:  # noqa: BLE001 - a source must never kill /play
+            errors[name] = str(exc)
+            print(f"[chulbuli] music: {name} search crashed ({exc!r}), "
+                  "trying next source")
+            continue
+        track["query"] = q
+        if name != "youtube":
+            track["fallback_from"] = "youtube"
+            track["fallback_reason"] = errors.get("youtube", "youtube failed")
+            print(f"[chulbuli] music: playing from {name} "
+                  f"(youtube: {errors.get('youtube', '?')[:60]})")
+        else:
+            print("[chulbuli] music: playing from youtube")
+        return track
+    print(f"[chulbuli] music: all sources failed: {errors}")
+    raise MusicError(errors.get("youtube") or "not found")
+
+
+async def resolve_track(query: str) -> dict:
+    """Search the fallback chain -> track dict. Raises MusicError.
+
+    v2.6.66: the chain is blocking (yt-dlp subprocess + HTTP), so it runs
+    in a worker thread. Before this, resolve_track was `async` but called
+    the blocking yt-dlp search inline — the WHOLE bot froze (no replies
+    anywhere) for the length of every /play search.
+    """
+    return await asyncio.to_thread(_resolve_track_sync, query)
 
 
 def _sc_clean_title(title: str) -> str:
@@ -5687,39 +5842,49 @@ def _sc_clean_title(title: str) -> str:
 
 
 def _music_sc_fallback(track: dict) -> dict | None:
-    """SoundCloud re-resolve for a YouTube download that FAILED (v2.5.6,
-    widened v2.6.21: any download error, not only the bot-check).
+    """Re-resolve a track whose DOWNLOAD failed, from the NEXT sources in
+    the chain (v2.6.66 — name kept from the SoundCloud-only era; it now
+    walks JioSaavn -> SoundCloud -> Internet Archive, or whichever
+    sources come after the failed track's own source).
 
-    resolve_track already falls back to SoundCloud when the SEARCH
-    fails — but when the search succeeds and the DOWNLOAD fails,
-    _music_play_next used to give up. This re-searches SoundCloud by
-    the track's title so the song still plays. None when SoundCloud
-    also fails (caller keeps the original error).
-
-    v2.6.31: try the full title, then a cleaned title, then the user's
-    original query (track["query"], stored by resolve_track) — the full
-    YouTube title almost never exists on SoundCloud, but the short
-    query often does: "Motu Patlu Ka Twins Carnival Mein Dhamaka |
-    Motu Patlu Compilation | Cartoons For Kids" found nothing, while
-    "motu patlu" finds the Title Song (verified from this VM
-    2026-11-15). First hit wins; the winning query is logged."""
+    resolve_track already falls back when the SEARCH fails — but when
+    the search succeeds and the DOWNLOAD fails, playback used to give
+    up after one SoundCloud try. Each remaining source is tried with
+    the user's original query first, then a cleaned title, then the
+    full title (the full YouTube title almost never exists elsewhere;
+    the short query often does — Motu Patlu, 2026-11-15). First hit
+    wins; the winning source+query are logged. None when every source
+    fails (caller keeps the original error). Blocking — callers run it
+    via asyncio.to_thread.
+    """
     if _yt_dlp is None:
         return None
     title = ((track or {}).get("title") or "").strip()
-    if not title:
+    query = ((track or {}).get("query") or "").strip()
+    if not title and not query:
         return None
     queries = []
-    for cand in (title, _sc_clean_title(title),
-                 ((track or {}).get("query") or "").strip()):
+    for cand in (query, _sc_clean_title(title), title):
         if cand and cand not in queries:
             queries.append(cand)
-    for q in queries:
-        try:
-            found = _track_from_info(_yt_extract(f"scsearch1:{q}"), q, "soundcloud")
-        except Exception:  # noqa: BLE001
+    failed_source = (track or {}).get("source") or "youtube"
+    if failed_source in MUSIC_SOURCE_CHAIN:
+        later = MUSIC_SOURCE_CHAIN[MUSIC_SOURCE_CHAIN.index(failed_source) + 1:]
+    else:
+        later = MUSIC_SOURCE_CHAIN
+    for name in later:
+        resolver = _music_source_resolver(name)
+        if resolver is None:
             continue
-        print(f"[chulbuli] music: soundcloud found via '{q[:60]}'")
-        return found
+        for q in queries:
+            try:
+                found = resolver(q)
+            except Exception:  # noqa: BLE001
+                continue
+            found["query"] = query or q
+            print(f"[chulbuli] music: download fallback found via {name} '{q[:60]}'")
+            return found
+        print(f"[chulbuli] music: download fallback {name} found nothing")
     return None
 
 
@@ -5900,6 +6065,9 @@ def _music_download_sync(track: dict) -> str:
     url = (track or {}).get("url") or ""
     if not url:
         raise MusicError("no audio")
+    if int((track or {}).get("duration") or 0) > 7200:
+        # Raw PCM is ~192 KB/s — a 2h+ track is >1.3 GB on a 1 GB disk.
+        raise MusicError("too long")
     os.makedirs(_MUSIC_TMPDIR, exist_ok=True)
     stem = f"{int(time.time())}-{random.randint(1000, 9999)}"
     # v2.6.27: remote_components ejs:github — the YouTube JS-challenge
@@ -5917,7 +6085,7 @@ def _music_download_sync(track: dict) -> str:
     opts = {"quiet": True, "noplaylist": True,
             "format": "bestaudio[ext=webm]/bestaudio/best",
             "no_warnings": True, "outtmpl": os.path.join(_MUSIC_TMPDIR, stem + ".%(ext)s"),
-            "remote_components": ["ejs:github"],
+            "remote_components": ["ejs:github"], "max_filesize": "200M",
             "extractor_args": {"youtube": {"player_client": list(_YT_CLIENT_SETS[0])}}}
     _yt_add_cookies(opts)
     if music_ffmpeg_setup():
@@ -5938,18 +6106,27 @@ def _music_download_sync(track: dict) -> str:
     last = None
     # v2.6.29: the three download attempts — (clients, use cookies).
     # Attempt 3 is Sanji's video idea: android, no cookies, format 18.
-    _dl_attempts = (
-        (list(_YT_CLIENT_SETS[0]), True),
-        (list(_YT_CLIENT_SETS[1]), True),
-        (["android"], False),
-    )
+    if ((track or {}).get("source") or "youtube") == "youtube":
+        _dl_attempts = (
+            (list(_YT_CLIENT_SETS[0]), True),
+            (list(_YT_CLIENT_SETS[1]), True),
+            (["android"], False),
+        )
+    else:
+        # JioSaavn/SoundCloud/Archive: one plain attempt — YouTube player
+        # clients and cookies mean nothing to those extractors, and
+        # retrying the same URL 3x only delays the next-source fallback.
+        _dl_attempts = (([], False),)
     _dl_delays = (0.5, 1.0)
     for attempt, (clients, use_cookies) in enumerate(_dl_attempts):
         if attempt:
             time.sleep(_dl_delays[attempt - 1])
-            print(f"[chulbuli] music: download attempt {attempt + 1}/3 "
+            print(f"[chulbuli] music: download attempt {attempt + 1}/{len(_dl_attempts)} "
                   f"({','.join(clients)}) after {str(last)[:80]}")
-        opts["extractor_args"] = {"youtube": {"player_client": clients}}
+        if clients:
+            opts["extractor_args"] = {"youtube": {"player_client": clients}}
+        else:
+            opts.pop("extractor_args", None)
         if use_cookies:
             _yt_add_cookies(opts)
         else:
@@ -5969,7 +6146,7 @@ def _music_download_sync(track: dict) -> str:
         # v2.6.31: log the FINAL attempt's error, not only the ones quoted
         # when the next retry starts — the 11:30 Motu Patlu log could not
         # show attempt 3's (android) error because nothing printed it.
-        print(f"[chulbuli] music: download failed after {attempt + 1}/3 attempts "
+        print(f"[chulbuli] music: download failed after {attempt + 1}/{len(_dl_attempts)} attempts "
               f"({','.join(clients)}), last error: {str(last)[:80]}")
         msg = str(last)
         if _is_youtube_blocked(msg):
@@ -6141,6 +6318,7 @@ async def _music_ensure_assistant() -> bool:
         if _ASSISTANT["started"]:
             return True
         music_ffmpeg_setup()
+        user_client = None
         try:
             user_client = _music_make_client()
             await user_client.start()
@@ -6168,6 +6346,13 @@ async def _music_ensure_assistant() -> bool:
             return True
         except Exception as exc:  # noqa: BLE001
             print(f"[chulbuli] music assistant failed to start: {exc!r}")
+            # A half-started client left running makes every retry fight
+            # the same session (AUTH_KEY_DUPLICATED) — stop it cleanly.
+            try:
+                if user_client is not None:
+                    await user_client.stop()
+            except Exception:  # noqa: BLE001
+                pass
             return False
 
 
@@ -6400,10 +6585,11 @@ async def _music_stream_track(chat_id: int, track: dict) -> None:
         if gc is None:
             gc = factory.get_file_group_call(input_filename=path, play_on_repeat=False)
             try:
+                _ended_url = track.get("url")
                 @gc.on_playout_ended
                 async def _on_playout_ended(_gc, _filename):
                     try:
-                        await _music_play_next(chat_id)
+                        await _music_play_next(chat_id, expected_url=_ended_url)
                     except Exception as exc:  # noqa: BLE001
                         print(f"[chulbuli] music playout-end error: {exc!r}")
             except Exception as exc:  # noqa: BLE001
@@ -6524,7 +6710,40 @@ async def _music_edit_player(chat_id: int, text: str | None = None) -> None:
         pass
 
 
-async def _music_play_next(chat_id: int) -> None:
+def _music_friendly_error(reason: str) -> str:
+    """Group-facing line for a playback failure — never a raw yt-dlp /
+    library error (those go to the owner DM + logs only)."""
+    if reason == "youtube_blocked":
+        return "🎵 youtube ne block kar diya (bot-check) — ye gaana baj nahi paya 🙂"
+    if reason == "too long":
+        return "🎵 ye gaana bohot lamba hai (2 ghante se zyada) — chhota wala try karo 🙂"
+    if "voice chat" in reason or "GroupCallNotFound" in reason:
+        return "🎵 group me koi voice chat nahi hai — pehle VC start karo, phir /play karo 🙂"
+    if "assistant" in reason:
+        return "🎵 voice assistant abhi connect nahi hai — thodi der me /play dobara try karo 🙂"
+    return "🎵 ye gaana baj nahi paya — koi aur gaana try karo 🙂"
+
+
+async def _music_play_next(chat_id: int, expected_url: str | None = None) -> None:
+    """Serialized play-next (v2.6.66): a per-chat lock stops skip +
+    playout-ended + a fresh /play from downloading/starting two songs
+    at once (file-deletion races, double queue pops). expected_url is
+    the track the playout-ended hook fired for — if the current track
+    already changed (user skipped first), the stale hook is a no-op
+    instead of skipping the new song too."""
+    st = music_state(chat_id)
+    lock = st.get("play_lock")
+    if lock is None:
+        lock = st["play_lock"] = asyncio.Lock()
+    async with lock:
+        if expected_url:
+            cur = st.get("current") or {}
+            if cur.get("url") != expected_url:
+                return
+        await _music_play_next_inner(chat_id)
+
+
+async def _music_play_next_inner(chat_id: int) -> None:
     """Play the next queued track; when the queue is empty, autoplay the
     next song from the requester's playlist (when autoplay is ON for this
     chat); when the playlist has nothing next, play a SIMILAR song
@@ -6551,13 +6770,14 @@ async def _music_play_next(chat_id: int) -> None:
     st["current"] = nxt
     st["playing"] = True
     st["paused"] = False
+    _gen = st.get("gen", 0)
     try:
         await _music_stream_track(chat_id, nxt)
     except MusicError as exc:
         reason = str(exc)
-        if ((nxt.get("source") or "youtube") == "youtube"
-                and (reason == "youtube_blocked" or reason == "no audio"
-                     or reason.startswith("download failed"))):
+        if (reason in ("youtube_blocked", "no audio", "too long",
+                       "search unavailable")
+                or reason.startswith(("download failed", "search failed"))):
             # YouTube download failed — blocked OR any other error — try
             # the same song from SoundCloud once before giving up
             # (v2.5.6 was blocked-only; widened v2.6.21 per Sanji:
@@ -6567,8 +6787,11 @@ async def _music_play_next(chat_id: int) -> None:
             # v2.6.22: log the download reason (same silent-fallback
             # problem as the search path — the live reason must be in
             # the logs for the next diagnosis).
-            print(f"[chulbuli] music: youtube download failed ({reason}), trying SoundCloud")
-            sc = _music_sc_fallback(nxt)
+            print(f"[chulbuli] music: {nxt.get('source') or 'youtube'} download "
+                  f"failed ({reason}), trying next sources")
+            # Blocking searches — worker thread, or the whole bot freezes
+            # for up to 3 sources x 3 queries (v2.6.66).
+            sc = await asyncio.to_thread(_music_sc_fallback, nxt)
             if sc is not None:
                 sc["by"] = nxt.get("by", "")
                 sc["by_id"] = nxt.get("by_id", 0)
@@ -6583,13 +6806,16 @@ async def _music_play_next(chat_id: int) -> None:
                     # me bataye") — the group still hears the song, but the
                     # owner should know the YouTube download failed and why.
                     entry = record_command_error(
-                        "play", MusicError(f"youtube download failed ({reason}), played from soundcloud"),
+                        "play", MusicError(f"{nxt.get('source') or 'youtube'} download failed ({reason}), played from {sc.get('source')}"),
                         note=f"track: {(nxt.get('title') or '')[:60]}",
                         uid=nxt.get("by_id") or None, cid=chat_id)
                     await _notify_command_error(entry)
+                    if st.get("gen", 0) != _gen:
+                        await _music_leave(chat_id)  # /stop during download
+                        return
                     await _music_send_player(chat_id)
-                    await _music_send_mp3(chat_id, sc,
-                                          music_state(chat_id).get("file"))
+                    asyncio.get_running_loop().create_task(
+                        _music_send_mp3(chat_id, sc, music_state(chat_id).get("file")))
                     return
             # v2.6.27: the SC retry's failure was silent (live 08:34:55 —
             # "trying SoundCloud" then nothing, no SC line at all — the
@@ -6597,7 +6823,7 @@ async def _music_play_next(chat_id: int) -> None:
             # next diagnosis can tell "SC found nothing" apart from
             # "SC was never tried".
             if sc is None:
-                print("[chulbuli] music: soundcloud retry found nothing")
+                print("[chulbuli] music: next-source retry found nothing")
         st["current"] = None
         st["playing"] = False
         await _music_leave(chat_id)
@@ -6608,17 +6834,23 @@ async def _music_play_next(chat_id: int) -> None:
         entry = record_command_error("play", exc, note=f"track: {(nxt.get('title') or '')[:60]}",
                                      uid=nxt.get("by_id") or None, cid=chat_id)
         await _notify_command_error(entry)
-        text = ("🎵 youtube ne block kar diya (bot-check) — ye gaana baj nahi paya 🙂"
-                if reason == "youtube_blocked"
-                else f"🎵 ye gaana baj nahi paya: {reason} 🙂")
+        text = _music_friendly_error(reason)
         await _music_clear_search_msg(chat_id)
         try:
             await app.send_message(chat_id, text)
         except Exception:  # noqa: BLE001
             pass
         return
+    if st.get("gen", 0) != _gen:
+        # /stop dab gaya tha download ke dauraan — gaana mat bajao.
+        st["current"] = None
+        st["playing"] = False
+        await _music_leave(chat_id)
+        return
     await _music_send_player(chat_id)
-    await _music_send_mp3(chat_id, nxt, music_state(chat_id).get("file"))
+    # MP3 upload (up to 45 MB) must not hold the play lock / delay skip.
+    asyncio.get_running_loop().create_task(
+        _music_send_mp3(chat_id, nxt, music_state(chat_id).get("file")))
 
 
 @app.on_message(filters.command(["play", "queue", "skip", "pause", "resume", "stop", "clear", "ping", "end",
@@ -6699,6 +6931,7 @@ async def cmd_music(client: Client, message: Message):
         st["current"] = None
         st["playing"] = False
         st["paused"] = False
+        st["gen"] = st.get("gen", 0) + 1
         await _music_leave(message.chat.id)
         await safe_reply(message, "⏹ music band kar diya 🙂")
         return
@@ -6782,7 +7015,7 @@ async def cmd_music(client: Client, message: Message):
         # bataye") — the user still hears the song (SoundCloud), but the
         # owner should know YouTube failed and why.
         entry = record_command_error(
-            "play", MusicError(f"youtube failed, played from soundcloud: {track['fallback_reason']}"),
+            "play", MusicError(f"youtube failed, played from {track.get('source')}: {track['fallback_reason']}"),
             message, note=f"query: {query[:60]}")
         await _notify_command_error(entry)
     track["by"] = display_name(message.from_user)
@@ -6825,6 +7058,7 @@ async def music_callbacks(client: Client, query):
         st["current"] = None
         st["playing"] = False
         st["paused"] = False
+        st["gen"] = st.get("gen", 0) + 1
         await _music_leave(chat_id)
         await _music_edit_player(chat_id, "⏹ music band kar diya 🙂")
     elif action == "autoplay":

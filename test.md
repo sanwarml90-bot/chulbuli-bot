@@ -623,3 +623,11 @@ CROSS MEMORY: _cross_context_block ab unified per-user — DM ho ya group, dono 
 Untouched: persona/identity, sweet tone, emoji cap, fixed profile, roast word ban, gaali roast-back, DM invite, force-join, voice OFF, bet luck, logs.
 Tests: full suite direct tail + exit (no pipe): 1651 passed, 0 failed (TEST_EXIT=0) — baseline 1639 + 12 naye v2665 checks: version, greeting variants, non-greeting no-trigger, cooldown, handler wiring, canned greeting, caps values, facts cap enforced, msg_buffer cap enforced, cross group block DM+group, cross DM block group+DM, cross empty. Updated purane checks: version/startup v2.6.65, history cap 200, ai payload window 24, buffer cap 120, transcript 30, group window 24, DM window 30, truncate 400, exchanges cap 60, export/import 60, prompt trims values, approved-bypass filter check (greeting reply ab aata hai, filter reply nahi).
 LIVE test (deploy ke baad Sanji kare): group me bina naam liye "hii" bhejo — Chulbuli khud jawab de; turant dobara "hii" — cooldown me chup rahe; DM me koi baat batao (jaise "mera exam kal hai"), phir group me usi baat ka zikr karo — use DM wali baat yaad aani chahiye; ulta bhi — group wali baat DM me yaad aaye.
+
+## v2.6.66 — Music multi-source chain + music fixes (2026-12-16)
+- [ ] /play chain: YouTube (cookies) -> JioSaavn -> SoundCloud -> Internet Archive; ek source fail/not-found ho to agla automatically; sab fail ho tabhi "nahi mila"; player card pe source ka naam (JioSaavn se / SoundCloud se)
+- [ ] Download fail ho to bhi agle sources se wahi gaana (query -> cleaned title -> full title)
+- [ ] /play search ke dauraan bot baaki chats me reply karti rahe (event loop freeze fix)
+- [ ] yt-dlp binary pin 2026.12.12 (nixpacks); cookies refresh survive karein
+- [ ] /stop download ke beech me dabane se gaana na baje; skip+playout-ended double-skip na kare
+- [ ] Error pe group ko friendly line, raw yt-dlp error sirf owner DM/logs me

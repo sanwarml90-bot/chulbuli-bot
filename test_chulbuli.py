@@ -24,6 +24,10 @@ from pyrogram.errors import BotMethodInvalid, ButtonTypeInvalid, FloodWait
 
 import bot as B
 
+# v2.6.66: music source chain hits JioSaavn/Archive HTTP APIs — stub them
+# out suite-wide (no network in tests); chain tests override temporarily.
+B._music_http_json = lambda *a, **k: (_ for _ in ()).throw(OSError("no network in tests"))
+
 # ---- v2.6.19 dispatch map: Pyrogram registers handlers on the client's
 # event loop (Dispatcher.add_handler schedules a task), so flush that loop
 # once at import time, then read the REAL command -> handler mapping.
@@ -5725,7 +5729,7 @@ async def main():
     with contextlib.redirect_stdout(_buf2622):
         _t2622 = await B.resolve_track("koi gaana")
     check("v2622 fallback logs youtube reason",
-          "youtube search failed (not found), trying SoundCloud" in _buf2622.getvalue()
+          "youtube search failed (not found), trying next source" in _buf2622.getvalue()
           and _t2622.get("source") == "soundcloud", _buf2622.getvalue())
     _ScYDL2621.calls.clear()
     _ScYDL2621.mode = "yt_notfound_sc_notfound"
@@ -5736,7 +5740,7 @@ async def main():
         check("v2622 both fail logs reason", False)
     except B.MusicError as _e2622:
         check("v2622 both fail logs reason",
-              "soundcloud also failed, keeping youtube error (not found)" in _buf2622b.getvalue()
+              "all sources failed" in _buf2622b.getvalue()
               and str(_e2622) == "not found", _buf2622b.getvalue())
     B._yt_dlp = _saved_ydl2622
 
@@ -6321,7 +6325,7 @@ async def main():
     with contextlib.redirect_stdout(_buf2627):
         await B._music_play_next(-100527)
     check("v2627 sc retry nothing logs",
-          "soundcloud retry found nothing" in _buf2627.getvalue(),
+          "next-source retry found nothing" in _buf2627.getvalue(),
           _buf2627.getvalue()[-400:])
     check("v2627 sc retry nothing errors",
           len(B._CMD_ERRORS) == 1 and B._CMD_ERRORS[0]["cmd"] == "play"
@@ -6491,7 +6495,7 @@ async def main():
           and "youtube:player_client=web_embedded,tv_samsung,web" in _cmd2630
           and "--cookies" in _cmd2630 and "/tmp/fake-ck.txt" in _cmd2630
           and _cmd2630[-2:] == ["--", "ytsearch1:motu patlu"]
-          and _run_calls2630[0][1] == 30,
+          and _run_calls2630[0][1] == 60,
           str(_cmd2630))
     # download: -f/-o flags, timeout 300, stem scan finds the file
     _dl_stem2630 = "1700000000-1234"
@@ -6575,11 +6579,9 @@ async def main():
                     "url": "https://youtube.com/watch?v=WrxYRXH2ceg", "audio": "", "duration": 95,
                     "source": "youtube", "by": "", "by_id": 0, "query": "motu patlu"}
     _w_found2631 = B._music_sc_fallback(_w_track2631)
-    check("w2631 sc fallback tries query after title",
+    check("w2631 sc fallback tries query first (v2666 chain order)",
           _w_found2631 is not None and _w_found2631.get("title") == "Motu Patlu - Title Song"
-          and _sc_calls2631 == ["scsearch1:Motu Patlu Ka Twins Carnival Mein Dhamaka | Motu Patlu Compilation | Cartoons For Kids",
-                                "scsearch1:Motu Patlu Ka Twins Carnival Mein Dhamaka",
-                                "scsearch1:motu patlu"],
+          and _sc_calls2631 == ["scsearch1:motu patlu"],
           str(_sc_calls2631))
     _sc_calls2631.clear()
     _w_found2631b = B._music_sc_fallback({"title": "motu patlu", "query": "motu patlu"})
@@ -9553,7 +9555,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.65", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.66", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9748,7 +9750,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.65" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.66" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -12371,7 +12373,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.65", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.66", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12499,7 +12501,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.65", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.66", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12554,7 +12556,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.65", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.66", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12629,6 +12631,153 @@ async def main():
     check("v2665 cross empty user no block",
           B._cross_context_block(665999, "group", "X") == ""
           and B._cross_context_block(None, "group", "X") == "")
+
+    # ---- v2.6.66: music multi-source chain + fixes ----
+    check("v2666 version bumped", B.VERSION == "2.6.66", B.VERSION)
+    check("v2666 chain order",
+          B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
+          str(B.MUSIC_SOURCE_CHAIN))
+    _real_http66 = B._music_http_json
+    _real_ydl66 = B._yt_dlp
+
+    class _ChainYDL:
+        calls = []
+        yt_ok = False
+        sc_ok = False
+
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, src, download=False):
+            type(self).calls.append(src)
+            if src.startswith("scsearch1:"):
+                if type(self).sc_ok:
+                    return {"title": "SC Chain Gaana",
+                            "webpage_url": "https://soundcloud.com/x/sc-chain",
+                            "url": "https://audio.example/sc.m4a", "duration": 200}
+                raise Exception("ERROR: [soundcloud] x: Forbidden")
+            if type(self).yt_ok:
+                return {"title": "YT Chain Gaana",
+                        "webpage_url": "https://youtube.com/watch?v=chain",
+                        "url": "https://audio.example/yt.m4a", "duration": 200}
+            raise Exception("ERROR: [youtube] x: Sign in to confirm you're not a bot")
+
+    def _saavn_http(url, params=None, headers=None, timeout=10):
+        if "jiosaavn.com" in url:
+            return {"results": [{"title": "Saavn &quot;Chain&quot; Gaana",
+                                 "perma_url": "https://www.jiosaavn.com/song/chain/abc",
+                                 "more_info": {"duration": "215"}}]}
+        raise OSError("no archive")
+
+    def _archive_http(url, params=None, headers=None, timeout=10):
+        if "advancedsearch" in url:
+            return {"response": {"docs": [{"identifier": "old-song-1",
+                                            "title": "Purana Gaana"}]}}
+        if "metadata/old-song-1" in url:
+            return {"files": [{"name": "cover.jpg", "size": "10"},
+                              {"name": "purana gaana.mp3", "size": "3000000",
+                               "length": "180.5"}]}
+        raise OSError("no saavn")
+
+    B._yt_dlp = type("Y66", (), {"YoutubeDL": _ChainYDL})
+    # YouTube blocked -> JioSaavn wins, SoundCloud never tried
+    _ChainYDL.calls.clear(); _ChainYDL.yt_ok = False; _ChainYDL.sc_ok = True
+    B._music_http_json = _saavn_http
+    _t66 = await B.resolve_track("chain gaana")
+    check("v2666 yt blocked -> jiosaavn",
+          _t66.get("source") == "jiosaavn" and _t66["duration"] == 215
+          and "jiosaavn.com/song" in _t66["url"], str(_t66))
+    check("v2666 saavn title unescaped", _t66["title"] == 'Saavn "Chain" Gaana',
+          _t66["title"])
+    check("v2666 no soundcloud when saavn wins",
+          not any(c.startswith("scsearch1:") for c in _ChainYDL.calls),
+          str(_ChainYDL.calls))
+    check("v2666 fallback reason carried",
+          _t66.get("fallback_reason") == "youtube_blocked", str(_t66))
+    # JioSaavn down -> SoundCloud
+    B._music_http_json = lambda *a, **k: (_ for _ in ()).throw(OSError("down"))
+    _t66 = await B.resolve_track("chain gaana")
+    check("v2666 saavn down -> soundcloud",
+          _t66.get("source") == "soundcloud", str(_t66))
+    # SoundCloud down too -> Internet Archive direct mp3
+    _ChainYDL.sc_ok = False
+    B._music_http_json = _archive_http
+    _t66 = await B.resolve_track("purana gaana")
+    check("v2666 sc down -> archive",
+          _t66.get("source") == "archive"
+          and _t66["url"].endswith("purana%20gaana.mp3")
+          and _t66["duration"] == 180, str(_t66))
+    # all fail -> original youtube_blocked, never re-labelled
+    B._music_http_json = lambda *a, **k: (_ for _ in ()).throw(OSError("down"))
+    try:
+        await B.resolve_track("chain gaana")
+        check("v2666 all fail raises youtube_blocked", False)
+    except B.MusicError as _e66:
+        check("v2666 all fail raises youtube_blocked",
+              str(_e66) == "youtube_blocked", str(_e66))
+    # download-failure fallback walks sources AFTER the failed one
+    B._music_http_json = _saavn_http
+    _fb66 = B._music_sc_fallback({"title": "Chain Gaana", "query": "chain gaana",
+                                  "source": "youtube",
+                                  "url": "https://youtube.com/watch?v=x"})
+    check("v2666 download fallback yt->saavn",
+          _fb66 is not None and _fb66.get("source") == "jiosaavn", str(_fb66))
+    _ChainYDL.sc_ok = True
+    B._music_http_json = lambda *a, **k: (_ for _ in ()).throw(OSError("down"))
+    _fb66 = B._music_sc_fallback({"title": "Chain Gaana", "query": "chain gaana",
+                                  "source": "jiosaavn",
+                                  "url": "https://www.jiosaavn.com/song/chain/abc"})
+    check("v2666 download fallback saavn->sc",
+          _fb66 is not None and _fb66.get("source") == "soundcloud", str(_fb66))
+    B._music_http_json = _real_http66
+    B._yt_dlp = _real_ydl66
+    # friendly errors: no raw yt-dlp text to the group
+    check("v2666 friendly error no raw",
+          "ERROR" not in B._music_friendly_error("download failed: ERROR: [youtube] x")
+          and "voice chat" in B._music_friendly_error("group me koi voice chat nahi hai")
+          and "lamba" in B._music_friendly_error("too long"))
+    # player card names the source
+    B.MUSIC.clear()
+    B.music_state(-100667)["current"] = {"title": "Saavn Gaana", "duration": 200,
+                                         "source": "jiosaavn", "by": "Tester"}
+    check("v2666 player names jiosaavn",
+          "JioSaavn se" in B.music_player_text(-100667),
+          B.music_player_text(-100667))
+    B.MUSIC.clear()
+    # cookie file: yt-dlp-refreshed cookies survive the next call
+    _saved_cookies66 = os.environ.get("YTDLP_COOKIES")
+    os.environ["YTDLP_COOKIES"] = "# Netscape\n.youtube.com\tTRUE\t/\tTRUE\t0\tA\t1\n"
+    B._YT_COOKIE_ENV_HASH = None
+    _cf66 = B._yt_cookie_file()
+    with open(_cf66, "a", encoding="utf-8") as _fh66:
+        _fh66.write(".youtube.com\tTRUE\t/\tTRUE\t0\tREFRESHED\t2\n")
+    B._yt_cookie_file()
+    check("v2666 refreshed cookies kept",
+          "REFRESHED" in open(_cf66, encoding="utf-8").read())
+    os.environ["YTDLP_COOKIES"] = "# Netscape\n.youtube.com\tTRUE\t/\tTRUE\t0\tB\t3\n"
+    B._yt_cookie_file()
+    check("v2666 env change rewrites cookies",
+          "REFRESHED" not in open(_cf66, encoding="utf-8").read())
+    if _saved_cookies66 is None:
+        os.environ.pop("YTDLP_COOKIES", None)
+    else:
+        os.environ["YTDLP_COOKIES"] = _saved_cookies66
+    B._YT_COOKIE_ENV_HASH = None
+    # stale playout-ended hook does not skip the new song
+    B.MUSIC.clear()
+    B.music_state(-100668)["current"] = {"title": "Naya", "url": "https://x/new",
+                                         "source": "youtube"}
+    await B._music_play_next(-100668, expected_url="https://x/old")
+    check("v2666 stale playout hook no-op",
+          B.music_state(-100668)["current"]["title"] == "Naya")
+    B.MUSIC.clear()
+
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
