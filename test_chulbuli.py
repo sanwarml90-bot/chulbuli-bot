@@ -2425,10 +2425,16 @@ async def main():
     B._chat_data(_mg)["last_math_post"] = 0
     B._chat_data(_mg)["last_bot_spoke"] = 0
     B._MATH_SINGLE.pop(_mg, None)
-    # v2.6.69: auto math = auto-game, toggle default OFF. Purane checks
-    # ke liye ON karo, baad me wapas OFF (naya default).
-    check("v2669 math poster off by default", B._pick_math_group(_now) is None)
-    B.DATA.setdefault("toggles", {})["auto_challenge"] = True
+    # v2.6.70: auto math chahiye (Sanji) — default ON, auto_challenge
+    # OFF hone par bhi poster group pick karega.
+    B.DATA.setdefault("toggles", {})["auto_challenge"] = False
+    B.DATA["toggles"].pop("auto_math", None)
+    check("v2670 math poster on by default, challenge off",
+          B._pick_math_group(_now) == _mg)
+    B.DATA["toggles"]["auto_math"] = False
+    check("v2670 math poster off when auto_math off",
+          B._pick_math_group(_now) is None)
+    B.DATA["toggles"]["auto_math"] = True
     check("math group picked when active", B._pick_math_group(_now) == _mg)
     B.set_game(_mg, {"kind": "uno", "players": [111]})
     check("math group skipped during game", B._pick_math_group(_now) is None)
@@ -9565,7 +9571,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.69", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.70", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9760,7 +9766,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.69" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.70" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -12383,7 +12389,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.69", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.70", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12511,7 +12517,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.69", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.70", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12566,7 +12572,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.69", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.70", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12643,7 +12649,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.69", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.70", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12795,7 +12801,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.69", B.VERSION)
+    check("v2667 version bumped", B.VERSION == "2.6.70", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12941,7 +12947,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13198,7 +13204,7 @@ async def main():
 
 
     # ---- v2.6.69: short group replies, AI sawal band, game invite band ----
-    check("v2669 version bumped", B.VERSION == "2.6.69", B.VERSION)
+    check("v2669 version bumped", B.VERSION == "2.6.70", B.VERSION)
     _long69 = ("arre waah ye to bahut hi mazedaar baat hai yaar sach me. "
                "tum hamesha aisi hi funny baatein karte ho group me. "
                "mujhe to hasi aa gayi sunke sach me bahut zyada.")
@@ -13295,6 +13301,64 @@ async def main():
           not B._is_ai_question(_r69b), _r69b)
     B._ai_post = _real_post69
     B._ai_key_for = _real_key69
+
+    # ---- v2.6.70: auto math wapas, challenge band hi rahega ----
+    check("v2670 version bumped", B.VERSION == "2.6.70", B.VERSION)
+    check("v2670 blank data auto math on, challenge off",
+          B._blank_data()["toggles"]["auto_math"] is True
+          and B._blank_data()["toggles"]["auto_challenge"] is False)
+    _mg70 = -100700
+    _now70 = int(time.time())
+    B.DATA["recent"] = {str(_mg70): [
+        {"u": 111, "n": "Tester", "t": "hi", "ts": _now70 - 30,
+         "m": 1, "bot": False}]}
+    B._chat_data(_mg70)["last_math_post"] = 0
+    B._MATH_SINGLE.pop(_mg70, None)
+    B.DATA.setdefault("toggles", {})["auto_challenge"] = False
+    B.DATA["toggles"]["auto_math"] = True
+    check("v2670 math picks group without challenge toggle",
+          B._pick_math_group(_now70) == _mg70)
+    _ch70 = {"msg_buffer": [{"bot": False, "ts": _now70}] * 3,
+             "challenge_last_auto": 0}
+    check("v2670 auto challenge still off",
+          B._challenge_auto_eligible(_mg70, _ch70, _now70) is False)
+    FakeMessage.outbox.clear()
+    _posted70 = await B._math_poster_tick(_now70)
+    check("v2670 math poster posts without challenge toggle",
+          _posted70 is True
+          and any("math question" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # time limit text me + msg_id stored; timeout pe message delete
+    check("v2670 math question shows time limit",
+          any("5 minute me jawab do" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    _st70 = B._MATH_SINGLE.get(_mg70) or {}
+    check("v2670 math msg_id stored", bool(_st70.get("msg_id")), str(_st70))
+    FakeApp.calls.clear()
+    await B._math_single_timeout(_mg70, _st70.get("gid"), 0)
+    check("v2670 math timeout deletes question + clears state",
+          ("delete_messages", _mg70, [_st70.get("msg_id")]) in FakeApp.calls
+          and _mg70 not in B._MATH_SINGLE, str(FakeApp.calls))
+    # sahi jawab time pe: win flow, timeout baad me delete nahi karega
+    B._chat_data(_mg70)["last_math_post"] = 0
+    B.DATA["recent"] = {str(_mg70): [
+        {"u": 111, "n": "Tester", "t": "hi", "ts": _now70 - 30,
+         "m": 1, "bot": False}]}
+    FakeMessage.outbox.clear()
+    _posted70b = await B._math_poster_tick(_now70)
+    _st70b = B._MATH_SINGLE.get(_mg70) or {}
+    _won70 = await B.handle_math_answer(
+        FakeMessage(str(_st70b.get("answer")), uid=111, name="Tester",
+                    chat_id=_mg70))
+    FakeApp.calls.clear()
+    await B._math_single_timeout(_mg70, _st70b.get("gid"), 0)
+    check("v2670 math winner in time, no delete after",
+          _posted70b is True and _won70 is True
+          and _mg70 not in B._MATH_SINGLE
+          and not any(c[0] == "delete_messages" for c in FakeApp.calls),
+          str(FakeApp.calls))
+    B._MATH_SINGLE.pop(_mg70, None)
+    B.DATA["recent"] = {}
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

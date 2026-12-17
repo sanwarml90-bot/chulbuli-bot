@@ -402,7 +402,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.69"
+VERSION = "2.6.70"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -475,7 +475,7 @@ DEFAULT_USER = {
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "voice_reply": False, "debug_errors": False, "dm_invite": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "auto_math": True, "voice_reply": False, "debug_errors": False, "dm_invite": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -500,6 +500,9 @@ def load_data() -> dict:
         data["toggles"].setdefault("music", True)
         data["toggles"].setdefault("join_request_dm", True)
         data["toggles"].setdefault("auto_challenge", False)
+        # v2.6.70 (Sanji: "nahi auto math wala chahiye"): auto math
+        # poster challenge toggle se alag, default ON.
+        data["toggles"].setdefault("auto_math", True)
         data["toggles"].setdefault("voice_reply", False)
         # v2.6.56: raw AI error chat me kabhi nahi — sirf debug ON ho to.
         data["toggles"].setdefault("debug_errors", False)
@@ -10290,10 +10293,10 @@ def _pick_math_group(now: int | None = None) -> int | None:
     """Pick one active group for a periodic math question, or None. Skips
     groups with a game running, a math question already open, chat off, or a
     math question posted in the last hour. Pure selection logic.
-    v2.6.69: auto math question bhi auto-game hai — auto_challenge
-    toggle (default OFF) ke bina kabhi post nahi hoga; manual
-    /mathquiz command waisa hi chalega."""
-    if not DATA.get("toggles", {}).get("auto_challenge", False):
+    v2.6.70: auto math Sanji ko chahiye — apna alag auto_math
+    toggle (default ON), auto_challenge (funny challenge, OFF) se
+    independent. Manual /mathquiz bhi waisa hi chalega."""
+    if not DATA.get("toggles", {}).get("auto_math", True):
         return None
     now = int(now if now is not None else time.time())
     candidates = []
@@ -10336,12 +10339,18 @@ async def _math_poster_tick(now: int | None = None) -> bool:
                              "difficulty": difficulty, "gid": gid,
                              "expires": int(time.time()) + MATH_SINGLE_TTL}
     _chat_data(chat_id)["last_math_post"] = int(time.time())
+    # v2.6.70 (Sanji): time limit question me dikhe, time khatam ho to
+    # question message delete ho jaye.
     text = (f"🧮 math question — {difficulty} level!\n{question}\n"
-            f"pehla sahi jawab = +{reward} coins!")
+            f"pehla sahi jawab = +{reward} coins!\n"
+            f"⏰ {MATH_SINGLE_TTL // 60} minute me jawab do, "
+            f"warna question delete ho jayega!")
     try:
         await _send_typing(app, chat_id)
         await asyncio.sleep(typing_delay(text))
-        await app.send_message(chat_id, text)
+        sent = await app.send_message(chat_id, text)
+        if chat_id in _MATH_SINGLE:
+            _MATH_SINGLE[chat_id]["msg_id"] = getattr(sent, "id", None)
         _chat_data(chat_id)["last_bot_spoke"] = int(time.time())
         record_recent(chat_id, 0, "Chulbuli", text, None, is_bot=True)
     except Exception as exc:  # noqa: BLE001
@@ -10353,11 +10362,20 @@ async def _math_poster_tick(now: int | None = None) -> bool:
 
 
 async def _math_single_timeout(chat_id: int, gid: str, seconds: int) -> None:
-    """Expire a periodic math question quietly (no spam message)."""
+    """v2.6.70: time limit khatam, koi sahi jawab nahi aaya to question
+    message delete + state clear (agla auto math aa sakta hai). Sahi
+    jawab pehle aa gaya ho to state pehle hi pop ho chuka hota hai —
+    winner announcement/question delete nahi hota."""
     await asyncio.sleep(seconds)
     state = _MATH_SINGLE.get(chat_id)
     if state and state.get("gid") == gid:
         _MATH_SINGLE.pop(chat_id, None)
+        msg_id = state.get("msg_id")
+        if msg_id:
+            try:
+                await app.delete_messages(chat_id, [msg_id])
+            except Exception:  # noqa: BLE001
+                pass
 
 
 async def _math_poster_loop() -> None:
@@ -18350,6 +18368,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', False) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
+                [InlineKeyboardButton(f"🧮 Auto Math: {'ON ✅' if t.get('auto_math', True) else 'OFF ❌'}", callback_data="own:tg_auto_math")],
                 [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
                 [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
@@ -18371,6 +18390,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
                 [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', False) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
+                [InlineKeyboardButton(f"🧮 Auto Math: {'ON ✅' if t.get('auto_math', True) else 'OFF ❌'}", callback_data="own:tg_auto_math")],
                 [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
                 [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
