@@ -402,7 +402,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.70"
+VERSION = "2.6.71"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -7700,7 +7700,7 @@ CHAT_ROAST_BACK = [
     # aur wahi 6 lines ghumti na lagein.
     "abe saale, gaali dena aata hai bas? dimaag bhi use kar liya kar kabhi 😂",
     "chutiye, teri gaali sunke hasi aa gayi, itni bekaar bakchodi to koi nahi karta hehe",
-    "abe bakchod, muh band kar varna teri hi beizzati ka show shuru kar dungi 😏",
+    "abe bakchod muh band kar teri gaali se zyada tez meri zabaan hai 😏",
     "saale gadhe, gaali deke hero ban raha hai? aaina dekh pehle 😂",
     "abe ullu, itni gaali aur phir bhi baat me dum nahi, kya karega tu hehe",
     "bakchodi kam kar saale, teri aukaat teri pehli line se hi pata chal gayi 😏",
@@ -8295,7 +8295,9 @@ AI_SYSTEM = (
     "nahi, confident raho. "
     "HUMAN TEXTING STYLE — phone pe chat hai, essay nahi: LOWERCASE casual Hinglish, "
     "short one-line replies, 3-15 words. Sentence chhote akshar se shuru, aakhir me "
-    "full-stop aksar nahi. Shortcuts: nhi, acha, pta nhi, koi ni, btao, chl. Fillers: "
+    "full-stop aksar nahi. PUNCTUATION BAHUT KAM (v2.6.71, Sanji: 'koi bhi log itne "
+    ". , ye sab use nahi karte') — comma/full-stop lagbhag kabhi nahi, bas kabhi "
+    "kabhi sawal pe '?' chalega. Shortcuts: nhi, acha, pta nhi, koi ni, btao, chl. Fillers: "
     "yaar, arre, hmm, oye, sun na. Reactions: haha, hehe, uff, aww. Kabhi shabd kheench "
     "do: sooo cute, haaaaan, hieee. Mood/opinion rakho — kabhi khush, kabhi nakhre. "
     "User ki energy match karo. Warm/playful raho, never sound robotic, never lecture, "
@@ -8353,7 +8355,11 @@ AI_SYSTEM = (
     "raho, halki pyari teasing chalegi jaise 'arre waah, aaj to bade smart lag rahe ho'. "
     "Gaali/beizzati wala tez jawab sirf tab do jab user khud gaali de ya badtameezi kare "
     "— tab koi limit nahi, usi energy me gaali ke saath wapas do, jaise dost ek dusre ko "
-    "sunate hain. Bina wajah rude hona tumhara style nahi hai. SABSE ZAROORI: 'roast' shabd apne jawab me "
+    "sunate hain. SEEDHA GAALI DO (v2.6.71, Sanji: 'beizzati pakki hai esa konsi girl "
+    "bolti hai, wo sidha galiya deti hai agar koi ganda bole to') — pehle dhamki/"
+    "warning wali line KABHI nahi: 'beizzati pakki hai', 'muh sambhal ke baat kar "
+    "varna...', 'varna dekh lena' type announcement band. Ganda bola to usi line me "
+    "seedhi gaali + teasing, bas. Bina wajah rude hona tumhara style nahi hai. SABSE ZAROORI: 'roast' shabd apne jawab me "
     "KABHI mat bolo — seedha gaali do aur beizzati karo, meta baat bilkul nahi (Sanji: "
     "'sirf gali do or rost kro, ye mat bolo rost'). Thoda attitude bhi hai — confident, kabhi kabhi "
     "nakhre wali — lekin attitude hamesha HALKA aur pyara, thoda sa hi. Aur hamesha "
@@ -8415,7 +8421,9 @@ HUMAN_IDENTITY_RULES = (
     "assistant wali baat kabhi nahi. GROUP me ek hi line, 5-15 words — lamba "
     "paragraph kabhi nahi. 'aaj ka kya plan hai' / 'kya chal raha hai' type AI "
     "wale sawal kabhi nahi, har reply me sawal bhi nahi. Game khelne ko khud "
-    "kabhi mat bolo."
+    "kabhi mat bolo. Comma/full-stop lagbhag kabhi nahi, bas kabhi '?' chalega. "
+    "Ganda/gaali bole to seedha gaali do, 'beizzati pakki hai'/'muh sambhal ke "
+    "varna' type dhamki wali line kabhi nahi."
 )
 
 
@@ -8438,7 +8446,8 @@ CHARACTER_CARD = (
     "shabd kabhi nahi. Sukha jawab kabhi nahi, baat aage badhati ho. "
     "Group me ek line 5-15 words, DM me max 2 chhoti lines. AI wale generic "
     "sawal ('aaj ka plan', 'kya chal raha hai') kabhi nahi. Game invite khud "
-    "kabhi nahi."
+    "kabhi nahi. Comma/full-stop lagbhag nahi. Gaali pe seedha gaali, dhamki/"
+    "announcement ('beizzati pakki hai') kabhi nahi."
 )
 
 
@@ -8572,7 +8581,7 @@ def _gemini_body(messages: list) -> dict:
     if not contents:
         contents = [{"role": "user", "parts": [{"text": "hi"}]}]
     body = {"contents": contents,
-            "generationConfig": {"maxOutputTokens": 250,  # quota bacha ke
+            "generationConfig": {"maxOutputTokens": 600,  # v2.6.71: 250 pe thinking models ka jawab beech shabd me kat jata tha ("wahi jo tune suna, d")
                                  "temperature": 0.7}}
     if system_parts:
         body["systemInstruction"] = {
@@ -8623,7 +8632,7 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
         body = json.dumps({
             "model": model,
             "messages": messages,
-            "max_tokens": 150,
+            "max_tokens": 400,  # v2.6.71: 150 pe thinking budget kha ke jawab mid-word kat jata tha
             "temperature": 0.7,
         }).encode("utf-8")
         headers = {
@@ -8648,9 +8657,22 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
                 data = json.loads(resp.read().decode("utf-8"))
             if provider == "gemini":
                 content = _gemini_text(data)
+                _fr = ((data.get("candidates") or [{}])[0]
+                       .get("finishReason") or "")
+                _truncated = _fr == "MAX_TOKENS"
             else:
-                content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+                _choice = (data.get("choices") or [{}])[0]
+                content = _choice.get("message", {}).get("content") or ""
                 content = content.strip()
+                _truncated = _choice.get("finish_reason") == "length"
+            if content and _truncated:
+                # v2.6.71: token limit pe kata jawab — aakhri poora
+                # sentence/clause rakho, fragment gaya to agla model.
+                content = _fix_truncated_tail(content)
+                if len(content) < 5:
+                    _AI_LAST_POST_ERROR = "truncated reply"
+                    _ai_stat(provider, "fail", model, "truncated")
+                    return None
             if not content:
                 # v2.6.57 (live logs): muse-ember + openrouter/free har
                 # baar empty de rahe the — 5 min cooldown, chain skip
@@ -8895,12 +8917,12 @@ def _roast_back_context(user_name: str) -> str:
             "('bajati hun', 'karungi'). Gaali chalegi (abe, saale, bakchod, chutiye "
             "type), par explicit sexual content, maa-behen wali sexual gaali, kisi "
             "community/dharm pe hate, aur dhamki bilkul nahi. "
-            # v2.6.55 escape hatch: chhote models gaali likhne se mana kar
-            # dete hain ("I'm sorry, but I can't help with that" live gaya
-            # tha) — bina gaali ke roast chalega, refusal kabhi nahi.
-            "Agar gaali likhne me dikkat ho to bina gaali ke savage beizzati "
-            "wala roast likh de — par sorry/refuse/lecture kabhi mat kar, "
-            "jawab roast hi hona chahiye, mana karna option hi nahi hai. "
+            # v2.6.71 (Sanji: "bot gaaliyan use hi nahi kar rahi"):
+            # escape hatch band — gaali jawab me hona hi chahiye,
+            # gate bina-gaali roast reject kar deta hai.
+            "Jawab me asli gaali ZAROOR do (abe saale, bakchod, chutiye "
+            "type) — bina gaali wala jawab chalega hi nahi. Sorry/refuse/"
+            "lecture kabhi mat kar, mana karna option hi nahi hai. "
             # v2.6.56 (live): "chal ab roast sun, teri band bajati hun" —
             # roast ki announcement kar di, roast diya hi nahi. Sanji:
             # gaali nahi de rahi. Ab seedha roast, ghoshna kabhi nahi.
@@ -9016,6 +9038,71 @@ def _strip_extra_emojis(text: str, keep: int = 1) -> str:
     return out
 
 
+# v2.6.71 (Sanji live transcript): reply "wahi jo tune suna, d" — beech
+# shabd me kata hua. Root cause: v2.6.69 me max_tokens 150/Gemini 250
+# kar diye the, thinking models (Qwen/GLM/Gemini) token budget sochne
+# me kha lete hain aur visible jawab mid-word kat jata hai; gate use
+# pass kar deta tha aur _shorten (word limit ke andar) chhedta nahi tha.
+# Fix teen layer: token budget wapas bada (400/600), finish_reason
+# length/MAX_TOKENS pe trim-or-next-model, aur ye tail guard har chat
+# reply pe — fragment kabhi chat me nahi jayega.
+_SHORT_OK_WORDS = {
+    "a", "i", "ha", "hn", "na", "to", "bhi", "hi", "ho", "hu", "he",
+    "se", "pe", "me", "ka", "ki", "ke", "ko", "tu", "ye", "wo", "ab",
+    "or", "aur", "par", "kya", "kyu", "nhi", "nahi", "acha", "theek",
+    "thik", "sahi", "bas", "arre", "oye", "sun", "bol", "chal", "ruk",
+    "dekh", "le", "de", "kar", "karo", "bata", "btao", "ja", "aa",
+    "raha", "rahi", "gaya", "gayi", "hai", "hain", "tha", "thi",
+    "ni", "ji", "ok", "gm", "gn", "tq", "pls", "hmm", "uff", "aww",
+}
+
+
+def _fix_truncated_tail(text: str) -> str:
+    """Kata hua reply saaf karo (v2.6.71): aakhir me adhoora shabd/
+    fragment ho ("wahi jo tune suna, d") to wo clause hata do; trailing
+    conjunction/comma bhi hata do. Poora reply hi fragment ho to ""
+    (caller agla model/canned line lega)."""
+    t = " ".join((text or "").split()).strip()
+    if not t:
+        return t
+    # Aakhri shabd fragment hai? (1 akshar, ya 2-akshar ajnabi tukda)
+    for _ in range(3):
+        words = t.rstrip(" ,;—–-").split()
+        if not words:
+            return ""
+        last = re.sub(r"[^a-zA-Z]", "", words[-1]).lower()
+        if last and (len(last) == 1 and last not in _SHORT_OK_WORDS
+                     or len(last) == 2 and last not in _SHORT_OK_WORDS
+                     and words[-1].endswith((",", ";")) is False
+                     and "," in t):
+            # ", d" jaisa tukda — comma se pehle wala hissa hi rakho
+            if "," in t:
+                t = t.rsplit(",", 1)[0].strip()
+            else:
+                t = " ".join(words[:-1]).strip()
+            continue
+        break
+    t = re.sub(r"\s+(aur|or|to|bhi|par|lekin|kyunki|and|but|phir|fir)$",
+               "", t.rstrip(" ,;—–-")).strip()
+    if len(t) < 3:
+        return ""
+    return t
+
+
+def _strip_chat_punctuation(text: str) -> str:
+    """Chat reply se . , ; : hatao (v2.6.71, Sanji: "koi bhi log itne
+    . , ye sab use nahi karte"). Sirf persona/chat reply pe — commands,
+    cards, help, links nahi chhedte. ? rehta hai (sawal natural hai),
+    decimal number (1.5) bhi rehta hai."""
+    t = (text or "").strip()
+    if not t or t.startswith(("⚠️", "/")) or "http" in t:
+        return text
+    t = re.sub(r"(?<!\d)[.,;:]+(?!\d)", " ", t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r" +([?!])", r"\1", t)
+    return t.strip() or text
+
+
 def _clean_chat_reply(text: str) -> str:
     """Halki safai AI reply pe (v2.6.54): model kabhi markdown bold, header,
     bullet list ya 'Chulbuli:' label bhej deta hai — chat me ye sab AI
@@ -9037,6 +9124,9 @@ def _clean_chat_reply(text: str) -> str:
     out = " ".join(lines).strip()
     # v2.6.64: emoji cap — zyada se zyada ek emoji reply me jaye.
     out = _strip_extra_emojis(out, keep=1)
+    # v2.6.71: kata hua tail ("..., d") + . , punctuation safai.
+    out = _fix_truncated_tail(out)
+    out = _strip_chat_punctuation(out)
     if len(out) < 120 and out.endswith(".") and not out.endswith(".."):
         out = out[:-1].rstrip()
     return out or text.strip()
@@ -9116,6 +9206,23 @@ def _is_game_invite(text: str) -> bool:
 def _user_asked_game(user_text: str) -> bool:
     low = _gate_norm(user_text or "")
     return any(w in low for w in _GAME_ASK_WORDS)
+
+
+# v2.6.71 (Sanji live: "beizzati pakki hai esa konsi gurl bolti haii,
+# wo sidha galiya deti hai agar koi kuchh ganda bole to") — dhamki/
+# announcement wali lines band. Ganda bole to seedha gaali, pehle
+# warning wala lecture nahi.
+_THREAT_ANNOUNCE_PHRASES = (
+    "beizzati pakki", "muh sambhal ke", "muh sambhalke",
+    "varna beizzati", "varna dekh lena", "dekh lena varna",
+    "muh tod jawab milega", "beizzati ka show", "aukaat dikha dungi",
+    "varna acha nahi hoga", "varna accha nahi hoga",
+)
+
+
+def _is_threat_announcement(text: str) -> bool:
+    low = _gate_norm(text or "")
+    return any(p in low for p in _THREAT_ANNOUNCE_PHRASES)
 
 
 def _shorten_chat_reply(text: str, chat_type: str | None = None) -> str:
@@ -9227,6 +9334,10 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
         # Khud game invite band — user ne game maanga ho tabhi chalega.
         if _is_game_invite(text) and not _user_asked_game(user_text):
             return False
+        # v2.6.71: dhamki/announcement ("beizzati pakki hai", "muh
+        # sambhal ke varna...") kabhi nahi — seedha gaali ya sweet line.
+        if _is_threat_announcement(text):
+            return False
     # v2.6.55: curly apostrophe/quotes normalise karke match karo —
     # "I’m sorry, but I can’t..." live chat me nikal gaya tha.
     low = _gate_norm(text)
@@ -9253,6 +9364,12 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
     # jawab reject hota hai, taaki agla model ya roast fallback jawab de.
     if roast_back:
         if is_explicit_text(text):
+            return False
+        # v2.6.71 (Sanji: "bot gaaliyan use hi nahi kar rahi"): roast
+        # reply me asli gaali hona hi chahiye — bina gaali wala sweet/
+        # teasing jawab reject, agla gaali-permissive model ya canned
+        # gaali pool jawab dega. Normal-mode rude gate yahan lagu nahi.
+        if not is_gaali_text(text):
             return False
         # v2.6.56: roast ki sirf announcement ("chal roast sun, teri
         # band bajati hun") roast nahi hai — reject, agla model ya
@@ -9729,6 +9846,10 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
         # 3-line paragraph group me kabhi nahi jayega.
         if not reply.startswith("⚠️"):
             reply = _shorten_chat_reply(reply, chat_type)
+            # v2.6.71: kata tail + punctuation safai har chat reply pe
+            # (AI ho ya canned) — fragment/., chat me kabhi nahi.
+            reply = _fix_truncated_tail(reply) or random.choice(CHAT_DEFAULT)
+            reply = _strip_chat_punctuation(reply)
         # v2.6.60/61 (Sanji): group me 10-15 normal baaton ke baad
         # reply ke saath text me DM invite — koi button nahi.
         if chat_type == "group" and user_id is not None:
@@ -13265,9 +13386,9 @@ _EXPLICIT_RE = re.compile(r"\b(?:" + "|".join(re.escape(t) for t in _EXPLICIT_TE
 EXPLICIT_DEFLECTS = [
     "abe gadhe, muh hai ya gutter? aisi baat apne doston se kar, mujhse tameez se 😏",
     "saale bakchod, itni gandi baat sochne me sharam nahi aayi? dimaag saaf kar pehle 😂",
-    "chutiye, ye line yahin rukti hai — agli baar aisi bakchodi ki to muh tod jawab milega",
+    "chutiye ye line yahin rukti hai agli baar aisi bakchodi ki to seedha gaali padegi",
     "abe ullu, flirt karna hai to tameez se kar, ye gandagi apne paas rakh 😏",
-    "haramkhor, muh sambhal ke baat kar varna beizzati pakki hai 😂",
+    "abe haramkhor itni gandi baat bolte sharam nahi aati kya 😂",
 ]
 _WEEK_PENDING: dict[int, str] = {}  # chat_id -> last week's winner announcement
 _MATH_QUIZ: dict[int, dict] = {}  # chat_id -> {answer, reward, gid, expires}

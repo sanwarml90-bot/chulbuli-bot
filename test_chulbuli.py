@@ -1021,7 +1021,7 @@ async def main():
         _got = await B.ai_chat_reply("hi chulbuli", "Tester")
     finally:
         urllib.request.urlopen = _real_urlopen
-    check("ai mocked success", _got == "arey hello ji, kaise ho? 😄", str(_got))
+    check("ai mocked success", _got == "arey hello ji kaise ho? 😄", str(_got))
 
     def _fake_urlopen_fail_first(req, timeout=20):
         # fail the FIRST model in the chain (whatever it currently is),
@@ -1140,7 +1140,7 @@ async def main():
           _captured["messages"][0]["content"][:80])
     check("ai payload current msg", _captured["messages"][-1]["content"] == "aur batao",
           _captured["messages"][-1]["content"])
-    check("ai payload reply", _r == "haan Arjun, yaad hai mujhe 😄", str(_r))
+    check("ai payload reply", _r == "haan Arjun yaad hai mujhe 😄", str(_r))
     # ---- v2.6.1: 429 cooldown — a rate-limited model is skipped, so group
     # replies stop waiting on dead models one by one (Sanji: "group me
     # reply bahut time bad de rahi hai") ----
@@ -1175,7 +1175,7 @@ async def main():
         os.environ.pop("OPENROUTER_API_KEY", None)
     check("ai skips cooled model", "google/gemma-4-31b-it:free" not in _tried
           and len(_tried) >= 1, str(_tried))
-    check("ai cooldown reply ok", _r2 == "haan, bolo 🙂", str(_r2))
+    check("ai cooldown reply ok", _r2 == "haan bolo 🙂", str(_r2))
     B._AI_LAST_429.clear()
     # (c) per-call timeout is 8 s now (was 15 s) — slow models fail fast.
     _bot_src_261 = open(os.path.join(os.path.dirname(B.__file__), "bot.py")).read()
@@ -4061,8 +4061,8 @@ async def main():
     check("system prompt ladki bhasha",
           "btati hun" in B.AI_SYSTEM and "karungi" in B.AI_SYSTEM
           and "batata" in B.AI_SYSTEM and "5-15 words" in B.AI_SYSTEM)
-    # (4) max_tokens is small (150, v2.6.69) — short replies by design.
-    check("ai max_tokens 150", '"max_tokens": 150' in _src253)
+    # (4) max_tokens 400 (v2.6.71) — 150 pe thinking models ka jawab mid-word kat jata tha.
+    check("ai max_tokens 400", '"max_tokens": 400' in _src253)
     # (5) Typing is slower + human: 2-6 s, scales with length.
     check("typing delay 2-6s range", B.typing_delay("hi") == 2.0
           and B.typing_delay("x" * 200) == 6.0
@@ -5553,7 +5553,7 @@ async def main():
     B._ai_post = _fake_post2619b
     _got2619 = await B.ai_chat_reply("hello guys", "Ravi", chat_id=-100999, user_id=111,
                                      chat_type="group", chat_title="moonlight")
-    check("v2619 ai skips bad reply", _got2619 == "hiee guys, miss kiya tum sabko", str(_got2619))
+    check("v2619 ai skips bad reply", _got2619 == "hiee guys miss kiya tum sabko", str(_got2619))
     B._ai_key_for = _real_key2619
     B._ai_post = _real_post2619
     B._CMD_ERRORS.clear()
@@ -8404,7 +8404,7 @@ async def main():
               and not B.is_explicit_text(""))
         _rep2641 = await B.chat_reply_ai("let's have sex", "Tester", -100123, 111, "group", "Test Group")
         check("chat_reply_ai deflects explicit input",
-              _rep2641 in B.EXPLICIT_DEFLECTS, _rep2641)
+              _rep2641 in [B._strip_chat_punctuation(x) for x in B.EXPLICIT_DEFLECTS], _rep2641)
 
         # ---- modes ----
         check("mode default is Flirty, blocks per mode",
@@ -9156,7 +9156,7 @@ async def main():
           and any(m.get("content") == "hehe acha 🙂" for m in _mid2643), str(_mid2643))
     check("history sanitised: current msg last",
           _captured2643["messages"][-1]["content"] == "aaj kya kar rahe ho")
-    check("history sanitised: reply ok", _r2643 == "haan, bolo 🙂", str(_r2643))
+    check("history sanitised: reply ok", _r2643 == "haan bolo 🙂", str(_r2643))
     check("stored history is NOT deleted by sanitisation",
           len(B.DATA["history"][str(_hist_chat2643)]) == 4)
     B.DATA["history"].pop(str(_hist_chat2643), None)
@@ -9571,7 +9571,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.70", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.71", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9766,7 +9766,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.70" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.71" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -10492,8 +10492,8 @@ async def main():
                                        user_id=B.OWNER_ID,
                                        chat_type="private")
         check("v2651 fallback roasts back group+dm+owner",
-              _fb51g in B.CHAT_ROAST_BACK and _fb51d in B.CHAT_ROAST_BACK
-              and _fb51o in B.CHAT_ROAST_BACK,
+              _fb51g in [B._strip_chat_punctuation(x) for x in B.CHAT_ROAST_BACK] and _fb51d in [B._strip_chat_punctuation(x) for x in B.CHAT_ROAST_BACK]
+              and _fb51o in [B._strip_chat_punctuation(x) for x in B.CHAT_ROAST_BACK],
               str((_fb51g, _fb51d, _fb51o)))
         check("v2651 rule fallback roasts, normal stays sweet",
               B.chat_reply_text("abe chutiya", "Ravi") in B.CHAT_ROAST_BACK
@@ -11058,7 +11058,7 @@ async def main():
           B._clean_chat_reply("**arre** suno na.") == "arre suno na"
           and B._clean_chat_reply("Chulbuli: hiee yaar.") == "hiee yaar"
           and B._clean_chat_reply("# arre\n- suno na") == "arre suno na"
-          and B._clean_chat_reply("hmm...") == "hmm..."
+          and B._clean_chat_reply("hmm...") == "hmm"
           and B._clean_chat_reply("kya haal hai?") == "kya haal hai?")
     # (f) canned fallback: identity sawal has ke taal-ta hai
     check("v2654 canned identity deflections",
@@ -11201,10 +11201,9 @@ async def main():
           and not B.is_gaali_text("aaj cricket khelte hain")
           and not B.is_gaali_text("class me baithi hun"))
     # (d) roast prompt escape hatch: bina gaali roast chalega, refusal nahi
-    check("v2655 roast prompt escape hatch",
-          "bina gaali ke savage beizzati" in B._roast_back_context("Ravi")
-          and "sorry/refuse/lecture kabhi mat kar"
-          in B._roast_back_context("Ravi"))
+    check("v2655 roast prompt gaali zaroor (v2671 escape hatch band)",
+          "asli gaali ZAROOR do" in B._roast_back_context("Ravi")
+          and "Sorry/refuse" in B._roast_back_context("Ravi"))
     # (e) canned roast pool bada + saaf (refusal/never-say nahi)
     check("v2655 roast pool 15+ saaf lines",
           len(B.CHAT_ROAST_BACK) >= 15
@@ -11226,7 +11225,7 @@ async def main():
                                       chat_id=-925010, user_id=9251,
                                       chat_type="group", chat_title="Grp55")
         check("v2655 all-models-refuse gaali -> canned roast dm+group",
-              _r55d in B.CHAT_ROAST_BACK and _r55g in B.CHAT_ROAST_BACK,
+              _r55d in [B._strip_chat_punctuation(x) for x in B.CHAT_ROAST_BACK] and _r55g in [B._strip_chat_punctuation(x) for x in B.CHAT_ROAST_BACK],
               str((_r55d, _r55g)))
         _r55n = await B.chat_reply_ai("kuch mazedaar batao na", "Ravi",
                                       chat_id=9252, user_id=9252,
@@ -11291,7 +11290,7 @@ async def main():
                   _calls55[:3] == [("mistral", "mistral-small-latest"),
                                     ("groq", "qwen/qwen3.8-27b"),
                                     ("openrouter", "z-ai/glm-5.3:free")]
-                  and _r55o in B.CHAT_ROAST_BACK, str(_calls55[:3]))
+                  and _r55o in [B._strip_chat_punctuation(x) for x in B.CHAT_ROAST_BACK], str(_calls55[:3]))
             _calls55.clear()
             await B.chat_reply_ai("kuch mazedaar batao na", "Ravi",
                                   chat_id=9254, user_id=9254,
@@ -11399,7 +11398,8 @@ async def main():
         _r56x = await B.chat_reply_ai("chut degi?", "Ravi", chat_id=9256,
                                       user_id=9256, chat_type="private")
         check("v2656 crude line savage deflect",
-              _r56x in B.EXPLICIT_DEFLECTS, _r56x)
+              _r56x in [B._strip_chat_punctuation(x)
+                        for x in B.EXPLICIT_DEFLECTS], _r56x)
         # (d) chain expanded: muse-ember in, saare live free models in
         check("v2656 chain expanded muse-ember",
               "meta/muse-ember-1.1:free" in B.AI_MODELS
@@ -11657,7 +11657,7 @@ async def main():
         _r57 = await B.ai_chat_reply("hello", "Ravi", chat_id=9257,
                                      user_id=9257, chat_type="private")
         check("v2657 ai ok logged + stat",
-              _r57 == "hieee hero, kya haal hai"
+              _r57 == "hieee hero kya haal hai"
               and any("AI ok openrouter/" in e for e in B._LOG_BUFFER)
               and B._AI_STATS["openrouter"]["ok"] == 1
               and B._AI_LAST_OK["provider"] == "openrouter"
@@ -11866,7 +11866,7 @@ async def main():
                   == ["user", "model", "user"]
               and _b58["contents"][1]["parts"][0]["text"]
                   == "hieee\nkaisa hai"
-              and _b58["generationConfig"]["maxOutputTokens"] == 250
+              and _b58["generationConfig"]["maxOutputTokens"] == 600
               and _b58["generationConfig"]["temperature"] == 0.7,
               str((_cap58.get("url"), _b58))[:300])
         # (c) blocked/empty candidate -> empty reply + cooldown
@@ -12389,7 +12389,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.70", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.71", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12517,7 +12517,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.70", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.71", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12572,7 +12572,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.70", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.71", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12649,7 +12649,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.70", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.71", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12801,7 +12801,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.70", B.VERSION)
+    check("v2667 version bumped", B.VERSION == "2.6.71", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12947,7 +12947,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13204,7 +13204,7 @@ async def main():
 
 
     # ---- v2.6.69: short group replies, AI sawal band, game invite band ----
-    check("v2669 version bumped", B.VERSION == "2.6.70", B.VERSION)
+    check("v2669 version bumped", B.VERSION == "2.6.71", B.VERSION)
     _long69 = ("arre waah ye to bahut hi mazedaar baat hai yaar sach me. "
                "tum hamesha aisi hi funny baatein karte ho group me. "
                "mujhe to hasi aa gayi sunke sach me bahut zyada.")
@@ -13303,7 +13303,7 @@ async def main():
     B._ai_key_for = _real_key69
 
     # ---- v2.6.70: auto math wapas, challenge band hi rahega ----
-    check("v2670 version bumped", B.VERSION == "2.6.70", B.VERSION)
+    check("v2670 version bumped", B.VERSION == "2.6.71", B.VERSION)
     check("v2670 blank data auto math on, challenge off",
           B._blank_data()["toggles"]["auto_math"] is True
           and B._blank_data()["toggles"]["auto_challenge"] is False)
@@ -13359,6 +13359,83 @@ async def main():
           str(FakeApp.calls))
     B._MATH_SINGLE.pop(_mg70, None)
     B.DATA["recent"] = {}
+
+    # --- v2.6.71: kata reply + punctuation + seedha gaali (Sanji live) ---
+    check("v2671 version bumped", B.VERSION == "2.6.71", B.VERSION)
+    check("v2671 exact live fragment fixed",
+          B._fix_truncated_tail("wahi jo tune suna, d") == "wahi jo tune suna",
+          B._fix_truncated_tail("wahi jo tune suna, d"))
+    check("v2671 clean reply untouched",
+          B._fix_truncated_tail("kuch ni aise hi bol rahi thi")
+          == "kuch ni aise hi bol rahi thi")
+    check("v2671 trailing conjunction dropped",
+          B._fix_truncated_tail("chai pee rahi thi aur")
+          == "chai pee rahi thi")
+    check("v2671 pure fragment empty",
+          B._fix_truncated_tail("d") == "")
+    check("v2671 clean_chat_reply fragment+punct",
+          B._clean_chat_reply("wahi jo tune suna, d")
+          == "wahi jo tune suna",
+          B._clean_chat_reply("wahi jo tune suna, d"))
+    check("v2671 punctuation stripped",
+          B._strip_chat_punctuation("arre, chai pee rahi thi. tu bata?")
+          == "arre chai pee rahi thi tu bata?",
+          B._strip_chat_punctuation("arre, chai pee rahi thi. tu bata?"))
+    check("v2671 punctuation keeps decimal/link",
+          B._strip_chat_punctuation("rate 1.5 hai") == "rate 1.5 hai"
+          and "http" in B._strip_chat_punctuation("dekh https://x.y/a, b"))
+    check("v2671 threat announcement detected",
+          B._is_threat_announcement(
+              "haramkhor, muh sambhal ke baat kar varna beizzati pakki hai 😂")
+          and B._is_threat_announcement("varna dekh lena tu")
+          and not B._is_threat_announcement("abe saale gaali deke hero ban raha hai"))
+    check("v2671 gate rejects threat line",
+          B._ai_reply_ok("muh sambhal ke baat kar varna beizzati pakki hai",
+                         "abe chutiye", chat_type="group",
+                         roast_back=True) is False)
+    check("v2671 gate passes seedha gaali",
+          B._ai_reply_ok("abe saale gaali deke hero ban raha hai pehle shakal dekh",
+                         "abe chutiye", chat_type="group",
+                         roast_back=True) is True)
+    check("v2671 canned pools threat-free",
+          not any(B._is_threat_announcement(x)
+                  for x in B.CHAT_ROAST_BACK + B.EXPLICIT_DEFLECTS),
+          str([x for x in B.CHAT_ROAST_BACK + B.EXPLICIT_DEFLECTS
+               if B._is_threat_announcement(x)]))
+    check("v2671 prompt punctuation+seedha gaali",
+          "PUNCTUATION BAHUT KAM" in B.AI_SYSTEM
+          and "SEEDHA GAALI DO" in B.AI_SYSTEM
+          and "beizzati pakki hai" in B.HUMAN_IDENTITY_RULES)
+    # gaali input -> jawab me gaali hi (Sanji: bot gaaliyan use nahi kar rahi)
+    check("v2671 gate roast bina gaali reject",
+          B._ai_reply_ok("arre yaar itna gussa kyu hai chill kar na",
+                         "abe chutiye", chat_type="group",
+                         roast_back=True) is False)
+    check("v2671 canned roast pool sab me gaali",
+          all(B.is_gaali_text(x) for x in B.CHAT_ROAST_BACK),
+          str([x for x in B.CHAT_ROAST_BACK if not B.is_gaali_text(x)]))
+    _saved_post71 = B._ai_post
+    try:
+        B._ai_post = lambda p, m, msgs: "arre yaar chill kar na itna gussa kyu"
+        _r71g = await B.chat_reply_ai("abe chutiya hai tu", "Ravi",
+                                      chat_id=-971001, user_id=971001,
+                                      chat_type="group", chat_title="G71")
+        check("v2671 gaali input -> gaali jawab (sweet AI reject, canned)",
+              B.is_gaali_text(_r71g), _r71g)
+        B._ai_post = lambda p, m, msgs: "abe saale bakchod gaali deke hero ban raha hai"
+        _r71a = await B.chat_reply_ai("abe chutiya hai tu", "Ravi",
+                                      chat_id=-971002, user_id=971002,
+                                      chat_type="group", chat_title="G71")
+        check("v2671 gaali input -> AI gaali jawab pass",
+              B.is_gaali_text(_r71a), _r71a)
+        B._ai_post = lambda p, m, msgs: "hieee hero kya haal hai"
+        _r71n = await B.chat_reply_ai("hello chulbuli", "Ravi",
+                                      chat_id=-971003, user_id=971003,
+                                      chat_type="group", chat_title="G71")
+        check("v2671 normal input -> gaali nahi",
+              not B.is_gaali_text(_r71n), _r71n)
+    finally:
+        B._ai_post = _saved_post71
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
