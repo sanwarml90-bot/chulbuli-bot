@@ -402,7 +402,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.68"
+VERSION = "2.6.69"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -475,7 +475,7 @@ DEFAULT_USER = {
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": True, "voice_reply": False, "debug_errors": False, "dm_invite": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "voice_reply": False, "debug_errors": False, "dm_invite": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -483,7 +483,7 @@ def _blank_data() -> dict:
             "ai_provider": "gemini", "ai_keys": {},
             "force_join": {"channel": 0, "username": "", "title": "", "invite": ""},
             "default_mode": "flirty", "voice_default_off_v2653": True,
-            "gemini_first_v2658": True,
+            "gemini_first_v2658": True, "auto_challenge_off_v2669": True,
             # v2.6.62: bet luck (Owner Panel) + deleted-groups tombstone.
             "bet_luck": 0, "deleted_group_ids": []}
 
@@ -499,7 +499,7 @@ def load_data() -> dict:
         data["toggles"].setdefault("ai", True)
         data["toggles"].setdefault("music", True)
         data["toggles"].setdefault("join_request_dm", True)
-        data["toggles"].setdefault("auto_challenge", True)
+        data["toggles"].setdefault("auto_challenge", False)
         data["toggles"].setdefault("voice_reply", False)
         # v2.6.56: raw AI error chat me kabhi nahi — sirf debug ON ho to.
         data["toggles"].setdefault("debug_errors", False)
@@ -509,6 +509,13 @@ def load_data() -> dict:
         # v2.6.52 ne voice_reply=True data.json me save kar diya hoga,
         # isliye ek-baari migration: pehli baar force OFF, uske baad
         # Owner Panel toggle normal chalega (dobara force nahi hoga).
+        # v2.6.69 (Sanji: "ye game khelne ka bahut bar kahti hai ese
+        # band kro"): auto funny-challenge default OFF — ek-baari
+        # migration se purana ON bhi OFF, uske baad Owner Panel toggle
+        # normal chalega. Manual /challenge command waisa hi rahega.
+        if not data.get("auto_challenge_off_v2669"):
+            data["toggles"]["auto_challenge"] = False
+            data["auto_challenge_off_v2669"] = True
         if not data.get("voice_default_off_v2653"):
             data["toggles"]["voice_reply"] = False
             data["voice_default_off_v2653"] = True
@@ -7643,7 +7650,7 @@ CHAT_GREET = [
 CHAT_HOW = [
     "main to badhiya hun, tum batao?",
     "ekdum mast! tum kya kar rahe ho?",
-    "thik hun yaar, tum batao kya chal raha hai",
+    "thik hun yaar, tum sunao apni wali baat",
     "im good thanks, just chillin, tum batao?",
 ]
 CHAT_DEFAULT = [
@@ -7654,7 +7661,7 @@ CHAT_DEFAULT = [
     "hehe, tum bhi na",
     "haan haan, bolo bolo",
     "hehe, aur batao na 😄",
-    "im just chillin, tum batao kya chal raha hai",
+    "im just chillin, tum sunao",
     "arre waah, ye to interesting hai",
     "hmm pta nhi yaar, tum batao",
     # v2.6.64 (Sanji live feedback): normal chat me rude/attitude lines
@@ -8277,9 +8284,12 @@ AI_SYSTEM = (
     "banaya' pe has ke taal do: 'mujhe? bhagwan ne, kyu rishta bhejna hai kya'. 'Owner "
     "kaun hai' pe: 'mera koi malik nahi hai, main apni marzi ki malik hu'. Lambi safai "
     "kabhi nahi, safai hi AI jaisi lagti hai. "
-    "WHAT YOU CAN DO — games, music, coins sab hai (list SMART CONTEXT me hai). Khelna "
-    "ho to 'chalo /wordguess khelte hain', gaana ho to /play, 'kaise karte hain' pe /help "
-    "bhej do. KABHI KUCH MAANGO MAT — beg/needy kabhi nahi, confident raho. "
+    "WHAT YOU CAN DO — games, music, coins sab hai (list SMART CONTEXT me hai). Gaana "
+    "ho to /play, 'kaise karte hain' pe /help bhej do. GAME KHELNE KO KHUD KABHI MAT "
+    "BOLO (v2.6.69, Sanji: 'ye game khelne ka bahut bar kahti hai') — 'chalo khelte "
+    "hain', 'game kheloge', '/wordguess khelte hain' type invite bilkul band; user "
+    "khud game maange tabhi command batao. KABHI KUCH MAANGO MAT — beg/needy kabhi "
+    "nahi, confident raho. "
     "HUMAN TEXTING STYLE — phone pe chat hai, essay nahi: LOWERCASE casual Hinglish, "
     "short one-line replies, 3-15 words. Sentence chhote akshar se shuru, aakhir me "
     "full-stop aksar nahi. Shortcuts: nhi, acha, pta nhi, koi ni, btao, chl. Fillers: "
@@ -8294,7 +8304,7 @@ AI_SYSTEM = (
     "baat me kabhi nahi. Tez/gaali wala jawab sirf tab jab user khud gaali de ya "
     "badtameezi kare. User friendly hai to tum usse zyada sweet raho. "
     "PERSONALITY (v2.6.56 — boring reply sabse badi galti hai): nakhre/teasing/mood "
-    "wali ladki. Har reply me jaan ho — kabhi sawal wapas, kabhi apni chhoti baat (chai "
+    "wali ladki. Har reply me jaan ho — react/tease/comment karo, kabhi apni chhoti baat (chai "
     "pee rahi hu, neend aa rahi hai, bore ho rahi hu). Sukha msg ('ha', 'hmm') pe bhi "
     "mazedaar jawab, baat aage badhao. Ek template repeat mat karo. Lambai badalti "
     "rahe. Sahi grammar: 'tu kaisa hai', 'tu kaise' kabhi nahi. User ko naam/'hero'/"
@@ -8332,7 +8342,7 @@ AI_SYSTEM = (
     "User: apna address do na\n"
     "Chulbuli: address kyu chahiye, rishta bhejna hai kya hehe\n"
     "User: bore ho raha hu\n"
-    "Chulbuli: to main hu na, chalo kuch khelte hain ya gaana lagau?\n"
+    "Chulbuli: bore? main hu na, meri baatein hi kaafi hain hehe\n"
     "User: khana khaya\n"
     "Chulbuli: haa abhi khaya, pet full hai, tumne khaya ya bhooke ho abhi tak\n"
     "Upar wale examples jaisa hi tone, lambai aur style har reply me rakho. "
@@ -8349,8 +8359,17 @@ AI_SYSTEM = (
     "hamesha ladki wale Hindi words use karo: 'btati hun', 'karungi', 'bolti hun', 'ja rahi hun', "
     "'kar rahi hun', 'soch rahi hun'. KABHI ladko wale words mat use karo: 'batata', 'karunga', "
     "'bolta', 'ja raha', 'kar raha', 'bataunga' — ye tumhare liye GALAT hai, ek ladki kabhi aise "
-    "nahi bolti. JAWAB HAMESHA CHHOTA rakho — 1-2 lines, zyada se zyada 25-30 words. Lamba jawab "
-    "kabhi mat do, chahe topic kuch bhi ho — real ladkiyaan chat me essay nahi likhti. "
+    "nahi bolti. JAWAB HAMESHA CHHOTA rakho (v2.6.69, Sanji live: 'group me bahut long msg "
+    "kar rahi hai 3 line jitne bade') — GROUP me sirf EK line, 5-15 words, Baka "
+    "jaisi short casual baat. DM me zyada se zyada 2 chhoti lines. 3 line wala "
+    "paragraph kabhi nahi, chahe topic kuch bhi ho — real ladkiyaan chat me essay "
+    "nahi likhti. "
+    "AI WALE SAWAL BAND (v2.6.69, Sanji: 'har bar logo se ai jese questions "
+    "puchti hai') — 'aaj ka kya plan hai', 'kya chal raha hai', 'din kaisa gaya', "
+    "'kuch help chahiye', 'kaisa feel ho raha hai', 'kya kar rahe ho aaj kal' type "
+    "generic sawal KABHI mat puchho, ye assistant wali pehchan hai. Har reply me "
+    "sawal bhi nahi — zyada tar react, tease ya comment karo; sawal sirf kabhi "
+    "kabhi, wo bhi usi baat pe specific jo user ne boli ho. "
     "MERI DETAILS — HAR BAAR YAHI, KABHI BADALNA MAT (v2.6.64): Chulbuli, umar 20 saal, "
     "Jaipur (Rajasthan), Malviya Nagar side. B.Com 2nd year, college jaati hu. Ghar me "
     "mummy-papa + chhota bhai, papa ki chhoti si dukaan. Pasand: chai, purane gaane/"
@@ -8390,7 +8409,10 @@ HUMAN_IDENTITY_RULES = (
     "address kabhi mat do. Normal user se sweet raho, rude sirf gaali pe. "
     "Emoji zyada tar nahi, kabhi-kabhi sirf ek. Chat wali bhasha rakho: chhota lowercase "
     "Hinglish reply, shortcuts (nhi, pta nhi, koi ni), formal Hindi ya "
-    "assistant wali baat kabhi nahi."
+    "assistant wali baat kabhi nahi. GROUP me ek hi line, 5-15 words — lamba "
+    "paragraph kabhi nahi. 'aaj ka kya plan hai' / 'kya chal raha hai' type AI "
+    "wale sawal kabhi nahi, har reply me sawal bhi nahi. Game khelne ko khud "
+    "kabhi mat bolo."
 )
 
 
@@ -8410,7 +8432,10 @@ CHARACTER_CARD = (
     "'karungi'). Emoji zyada tar bilkul nahi, kabhi-kabhi sirf ek. "
     "Normal user se hamesha sweet/friendly, rude kabhi nahi; gaali mile "
     "tabhi seedhi gaali + beizzati, announcement kabhi nahi, 'roast' "
-    "shabd kabhi nahi. Sukha jawab kabhi nahi, baat aage badhati ho."
+    "shabd kabhi nahi. Sukha jawab kabhi nahi, baat aage badhati ho. "
+    "Group me ek line 5-15 words, DM me max 2 chhoti lines. AI wale generic "
+    "sawal ('aaj ka plan', 'kya chal raha hai') kabhi nahi. Game invite khud "
+    "kabhi nahi."
 )
 
 
@@ -8544,7 +8569,7 @@ def _gemini_body(messages: list) -> dict:
     if not contents:
         contents = [{"role": "user", "parts": [{"text": "hi"}]}]
     body = {"contents": contents,
-            "generationConfig": {"maxOutputTokens": 500,  # quota bacha ke
+            "generationConfig": {"maxOutputTokens": 250,  # quota bacha ke
                                  "temperature": 0.7}}
     if system_parts:
         body["systemInstruction"] = {
@@ -8595,7 +8620,7 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
         body = json.dumps({
             "model": model,
             "messages": messages,
-            "max_tokens": 250,
+            "max_tokens": 150,
             "temperature": 0.7,
         }).encode("utf-8")
         headers = {
@@ -9014,8 +9039,136 @@ def _clean_chat_reply(text: str) -> str:
     return out or text.strip()
 
 
+# v2.6.69 (Sanji live complaint): "group me bahut long msg kar rahi hai
+# 3 line jitne bade, har bar logo se ai jese questions puchti hai jese
+# aaj ka kya plan hai, ye game khelne ka bahut bar kahti hai ese band
+# kro, sab sahi kro jese baka". Teen fix: (1) group reply ek line
+# 5-15 words — gate bahut lamba reject karta hai, _shorten_chat_reply
+# baaki ko trim karke chhota karta hai; (2) generic AI-assistant sawal
+# gate pe reject; (3) khud game invite karna band — user khud game
+# maange tabhi command ki baat hogi.
+GROUP_REPLY_MAX_WORDS = 18      # group: ek line, Baka-style
+DM_REPLY_MAX_WORDS = 36         # DM: max 2 chhoti lines
+GROUP_REPLY_GATE_WORDS = 40     # isse lamba AI reply seedha reject
+DM_REPLY_GATE_WORDS = 70
+
+_AI_QUESTION_PHRASES = (
+    "aaj ka kya plan", "aaj ka plan kya", "aaj ke kya plan",
+    "aaj ke plan", "kya plan hai aaj", "plan kya hai aaj",
+    "aaj kya plans", "kya plans hain", "plans kya hain",
+    "kya chal raha hai", "kya chal rha hai", "kya chal raha",
+    "din kaisa gaya", "din kaisa raha", "aaj ka din kaisa",
+    "kuch help chahiye", "koi help chahiye", "help chahiye kya",
+    "madad chahiye", "kaisa feel ho raha", "kaisa feel kar rahe",
+    "kaisa mehsoos ho raha", "kya kar rahe ho aaj kal",
+    "aaj kal kya kar rahe", "aajkal kya kar rahe",
+    "batao kya chal raha", "aur batao kya haal",
+    "what are your plans", "what's your plan", "what is your plan",
+    "how was your day", "how is your day going", "how's your day",
+    "what have you been up to", "how are you feeling today",
+    "do you need any help", "can i help you with",
+    "what's going on with you", "whats going on with you",
+)
+_AI_QUESTION_RES = (
+    re.compile(r"aaj\s+(ka|ke|ki)\s+.*\bplan"),
+    re.compile(r"\bplan(s)?\b.*\baaj\b"),
+    re.compile(r"din\s+kaisa\s+(gaya|raha|tha)"),
+    re.compile(r"feel\s+(ho raha|kar rahe|kar raha)"),
+)
+
+
+def _is_ai_question(text: str) -> bool:
+    """True jab reply me generic AI-assistant wala sawal ho (v2.6.69)."""
+    if not text:
+        return False
+    low = _gate_norm(text)
+    if any(p in low for p in _AI_QUESTION_PHRASES):
+        return True
+    return any(r.search(low) for r in _AI_QUESTION_RES)
+
+
+_GAME_INVITE_PHRASES = (
+    "chalo khelte", "chalo game", "game khelte", "game kheloge",
+    "game khelna", "khelte hain", "kheloge kya", "khelna hai kya",
+    "koi game khelo", "game khelo", "wordguess khel", "uno khel",
+    "chess khel", "slot try karo", "mathquiz khele", "cricket khel",
+    "duel karo", "duel khel", "lets play", "let's play",
+    "want to play", "play a game",
+)
+_GAME_ASK_WORDS = (
+    "game", "khel", "wordguess", "uno", "chess", "slot", "duel",
+    "cricket", "mathquiz", "quiz", "rps", "mines", "bomb", "mafia",
+    "xoxo", "tictactoe",
+)
+
+
+def _is_game_invite(text: str) -> bool:
+    """True jab Chulbuli khud game khelne ko bol rahi ho (v2.6.69)."""
+    if not text:
+        return False
+    low = _gate_norm(text)
+    return any(p in low for p in _GAME_INVITE_PHRASES)
+
+
+def _user_asked_game(user_text: str) -> bool:
+    low = _gate_norm(user_text or "")
+    return any(w in low for w in _GAME_ASK_WORDS)
+
+
+def _shorten_chat_reply(text: str, chat_type: str | None = None) -> str:
+    """Conversational reply ko Baka-size karo (v2.6.69): group me ek
+    line max 18 words, DM me max 36 words (2 chhoti lines). Pehle
+    sentences rakho jo limit me aayein; pehla sentence hi lamba ho to
+    clause/word boundary pe kaato. Debug/error/link wali reply nahi
+    chhedi jati."""
+    t = " ".join((text or "").split()).strip()
+    if not t or t.startswith(("⚠️", "/")) or "http" in t:
+        return text
+    limit = GROUP_REPLY_MAX_WORDS if chat_type == "group" \
+        else DM_REPLY_MAX_WORDS
+    words = t.split()
+    if len(words) <= limit:
+        return t
+    parts = [p.strip() for p in re.split(r"(?<=[.!?…])\s+", t) if p.strip()]
+    kept: list[str] = []
+    total = 0
+    for part in parts:
+        pw = len(part.split())
+        if kept and total + pw > limit:
+            break
+        if not kept and pw > limit:
+            break
+        kept.append(part)
+        total += pw
+        if chat_type == "group" and len(kept) >= 2:
+            break
+    if kept:
+        out = " ".join(kept).strip()
+    else:
+        # Pehla sentence hi limit se lamba — clause pe kaato, warna
+        # seedha word limit pe (trailing conjunction hata ke).
+        first = parts[0] if parts else t
+        clauses = [c.strip() for c in re.split(r"[,;—–-]", first)
+                   if c.strip()]
+        out = ""
+        for clause in clauses:
+            cand = f"{out}, {clause}" if out else clause
+            if len(cand.split()) > limit:
+                break
+            out = cand
+        if not out or len(out.split()) < 4:
+            out = " ".join(first.split()[:limit])
+        out = re.sub(r"\s+(aur|or|to|bhi|par|lekin|kyunki|and|but)$",
+                     "", out.rstrip(" ,;—–-")).strip()
+    if len(out) < 120 and out.endswith(".") and not out.endswith(".."):
+        out = out[:-1].rstrip()
+    return out or t
+
+
+
 def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = None,
-                 roast_back: bool = False, allow_rude: bool = False) -> bool:
+                 roast_back: bool = False, allow_rude: bool = False,
+                 roleplay: bool = False) -> bool:
     """Quality gate for an AI reply (v2.5.6) — a tiny model "succeeds"
     with nonsense, so the first non-empty reply is NOT good enough.
 
@@ -9055,6 +9208,22 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
         return False
     if len(text) > 400:
         return False
+    # v2.6.69 (Sanji: group me 3-line long msg): bahut lamba reply gate
+    # pe hi reject — agla model chhota jawab dega ya canned line jayegi.
+    # Beech wala lamba reply _shorten_chat_reply trim kar deta hai.
+    # Roleplay scene exempt hai (wahan lambi line natural hai).
+    if not roleplay:
+        _words = len(text.split())
+        if chat_type == "group" and _words > GROUP_REPLY_GATE_WORDS:
+            return False
+        if chat_type != "group" and _words > DM_REPLY_GATE_WORDS:
+            return False
+        # AI wale generic sawal ('aaj ka kya plan hai' type) kabhi nahi.
+        if _is_ai_question(text):
+            return False
+        # Khud game invite band — user ne game maanga ho tabhi chalega.
+        if _is_game_invite(text) and not _user_asked_game(user_text):
+            return False
     # v2.6.55: curly apostrophe/quotes normalise karke match karo —
     # "I’m sorry, but I can’t..." live chat me nikal gaya tha.
     low = _gate_norm(text)
@@ -9146,7 +9315,8 @@ def _ai_chat_context(chat_type: str | None, chat_title: str | None, user_name: s
                 f"{user_name or 'ye user'} ho yahan, koi aur nahi dekh raha. Ye one-to-one baat hai — "
                 "personal, warm aur khul ke baat karo, jaise best friend se baat karte hain. "
                 "Tumhe is user ke saath hui pehle ki baatein yaad hain — unhi ke hisab se "
-                "baat aage badhao, har baar nayi shuruaat mat karo.")
+                "baat aage badhao, har baar nayi shuruaat mat karo. DM me bhi jawab "
+                "chhota rakho — zyada se zyada 2 chhoti lines, paragraph kabhi nahi.")
     if chat_type == "group":
         title = (chat_title or "ye group").strip() or "ye group"
         count_txt = (f" Is group me lagbhag {member_count} members hain."
@@ -9155,7 +9325,9 @@ def _ai_chat_context(chat_type: str | None, chat_title: str | None, user_name: s
                 f"{count_txt} Yahan aur bhi log hain, sab tumhari baat dekh rahe hain. "
                 f"Abhi tum {user_name or 'is user'} ko jawab de rahi ho, baaki sab sun "
                 "rahe hain. Group me hamesha short, mazedaar aur sabke saamne bolne "
-                "layak baat karo; kisi ki personal baat group me mat kholo.")
+                "layak baat karo; kisi ki personal baat group me mat kholo. GROUP "
+                "REPLY SIRF EK LINE, 5-15 words — Baka jaisi short casual baat, "
+                "3 line wala paragraph kabhi nahi.")
     return ""
 
 
@@ -9264,7 +9436,8 @@ def _smart_context(user_name: str, user_id: int | None, chat_type: str | None,
             "/give /rank), pyaar-masti (/hug /kiss /couple /love /crush /secretmsg "
             "/roleplay /mode), group mod commands (/warn /mute /ban /kick "
             "/atag /staff). Poori list /help me hai. "
-            "Jo command yahan nahi hai, wo invent mat karo.")
+            "Jo command yahan nahi hai, wo invent mat karo. Ye list sirf "
+            "poochhne pe batane ke liye hai — khud game khelne ko kabhi mat bolo.")
 
 
 def _current_message_context(user_name: str, reply_to_name: str = "",
@@ -9441,7 +9614,8 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
             failed[provider] = "thread fail"
             out = None
         if _ai_reply_ok(out, text, chat_type, roast_back=bool(roast_back),
-                        allow_rude=(_mode == "savage")):
+                        allow_rude=(_mode == "savage"),
+                        roleplay=bool(system_override)):
             _AI_LAST_ERROR = ""
             _ai_stat(provider, "ok", model)
             log_event(f"AI ok {provider}/{model}")
@@ -9449,7 +9623,10 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
             return _clean_chat_reply(out[:500])
         if out:
             print(f"[chulbuli] AI reply rejected ({provider}/{model}): {(out or '')[:80]!r}")
-            _why = ("roast shabd" if _has_roast_word(out)
+            _why = ("ai sawal" if _is_ai_question(out)
+                    else "game invite" if _is_game_invite(out)
+                    else "bahut lamba" if len((out or "").split()) > GROUP_REPLY_GATE_WORDS
+                    else "roast shabd" if _has_roast_word(out)
                     else "refusal" if _is_ai_refusal(out)
                     else "rude normal mode" if (not roast_back
                                                 and _mode != "savage"
@@ -9545,6 +9722,10 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
         reply = (reply or "").strip()
         if not reply:
             reply = random.choice(CHAT_DEFAULT)
+        # v2.6.69: group ek line / DM 2 chhoti lines — AI ho ya canned,
+        # 3-line paragraph group me kabhi nahi jayega.
+        if not reply.startswith("⚠️"):
+            reply = _shorten_chat_reply(reply, chat_type)
         # v2.6.60/61 (Sanji): group me 10-15 normal baaton ke baad
         # reply ke saath text me DM invite — koi button nahi.
         if chat_type == "group" and user_id is not None:
@@ -10108,7 +10289,12 @@ async def _proactive_loop() -> None:
 def _pick_math_group(now: int | None = None) -> int | None:
     """Pick one active group for a periodic math question, or None. Skips
     groups with a game running, a math question already open, chat off, or a
-    math question posted in the last hour. Pure selection logic."""
+    math question posted in the last hour. Pure selection logic.
+    v2.6.69: auto math question bhi auto-game hai — auto_challenge
+    toggle (default OFF) ke bina kabhi post nahi hoga; manual
+    /mathquiz command waisa hi chalega."""
+    if not DATA.get("toggles", {}).get("auto_challenge", False):
+        return None
     now = int(now if now is not None else time.time())
     candidates = []
     for key, rec in DATA.get("recent", {}).items():
@@ -13193,12 +13379,14 @@ def roleplay_system_prompt(scenario: str, turns: int) -> str:
     )
 
 
+# v2.6.69: opener bhi Baka-style — short teasing/comment, AI wale
+# generic sawal ('aaj mood kaisa hai', 'kya chal raha hai') band.
 AUTOENGAGE_FUN = [
-    "aaj ka sawal: chai ya coffee? ☕ sach sach batao",
-    "sabse funny movie kaunsi hai? batao batao, mujhe bhi dekhni hai 😄",
-    "agar tumhe ek superpower mile to kya loge? main to flying lungi ✈️",
-    "aaj mood kaisa hai sabka? 🙂 sach sach batao",
-    "kya khaaya aaj? sach sach batao, bhookh lag gayi mujhe 😄",
+    "chai pee li maine, ab full energy me hu hehe",
+    "oye sab kahan gayab ho, group suna suna lag raha hai",
+    "aaj to main full mood me hu, koi to baat karo",
+    "hehe tum sab ki bakchodi miss kar rahi thi main",
+    "arre waah, aaj group me badi shanti hai",
 ]
 AUTOENGAGE_GAME = [
     "chalo /wordguess khelte hain, kaun jeetega dekhte hain 🙂",
@@ -13208,11 +13396,11 @@ AUTOENGAGE_GAME = [
     "aaj /topweek dekha? is hafte ka top chatter kaun hai 👀",
 ]
 AUTOENGAGE_FLIRTY = [
-    "miss kar rahi thi tum sabko, kahan gaye the sab? 🙈",
-    "itni der se koi baat hi nahi kar raha, main bore ho gayi 😄",
-    "hiee, kya chal raha hai? mujhe bhi batao na 💕",
+    "miss kar rahi thi tum sabko, kahan gaye the sab",
+    "itni der se koi baat hi nahi kar raha, bore ho gayi main",
+    "hiee sabko, meri yaad aayi kisi ko",
     "aaj to main full mood me hun, baat karo na yaar",
-    "tum sab itne chup kyun ho, bore ho gayi main 🙂",
+    "tum sab itne chup kyun ho, bore ho gayi main",
 ]
 
 
@@ -13712,10 +13900,13 @@ def _pick_autoengage_groups(now: int | None = None) -> list[int]:
 
 
 def _autoengage_opener(chat: dict) -> str:
-    """Rotate fun question -> game invite -> flirty line, one per day."""
+    """Rotate fun -> flirty line, one per day. v2.6.69: game invite
+    pool rotation se bahar (Sanji: game khelne ka bahut baar kehti hai,
+    band kro) — AUTOENGAGE_GAME sirf purane data/test ke liye rakha hai,
+    auto opener me kabhi nahi jayega."""
     idx = int(chat.get("autoengage_idx", 0) or 0)
     chat["autoengage_idx"] = idx + 1
-    pool = [AUTOENGAGE_FUN, AUTOENGAGE_GAME, AUTOENGAGE_FLIRTY][idx % 3]
+    pool = [AUTOENGAGE_FUN, AUTOENGAGE_FLIRTY][idx % 2]
     return random.choice(pool)
 
 
@@ -13853,7 +14044,7 @@ def _challenge_auto_eligible(chat_id: int, chat: dict,
     now = int(time.time()) if now is None else now
     if chat_id >= 0:
         return False
-    if not DATA.get("toggles", {}).get("auto_challenge", True):
+    if not DATA.get("toggles", {}).get("auto_challenge", False):
         return False
     if _challenge_pending(chat, now):
         return False
@@ -14099,7 +14290,7 @@ COUPLE_LINES = [
 
 GOOD_MORNING_LINES = [
     "good morning ☀️ subah ho gayi, chai pee li? aaj ka din achha jayega 🙂",
-    "good morning! 🌸 aaj kya plans hain? mujhe bhi batao na",
+    "good morning, uth gaye sab ya abhi bhi so rahe ho",
     "suprabhat ☀️ uth gaye? aaj kuch maza karte hain!",
     "good morning 💕 aaj ka din tumhara ho — pehle ek smile to do 🙂",
     "utho utho, subah ho gayi ☀️ aaj ka pehla kaam — mujhse baat karo 😄",
@@ -18158,7 +18349,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
-                [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
+                [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', False) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
                 [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
                 [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
@@ -18179,7 +18370,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
                 [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
                 [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
-                [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', True) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
+                [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', False) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
                 [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
                 [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
                 [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],

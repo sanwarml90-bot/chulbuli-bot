@@ -2238,8 +2238,9 @@ async def main():
     check("ai system no re-greet", "never greet them again" in B.AI_SYSTEM.lower())
     # v2.5.8: Sanji — "reply bahut long hai" — the old "3-4 lines is fine"
     # allowance is GONE; the prompt now demands 1-2 lines, max 25-30 words.
-    check("ai system length variety", "1-2 lines" in B.AI_SYSTEM
-          and "25-30 words" in B.AI_SYSTEM and "3-4 lines" not in B.AI_SYSTEM)
+    # v2.6.69: group ek line 5-15 words, DM max 2 chhoti lines.
+    check("ai system length variety", "5-15 words" in B.AI_SYSTEM
+          and "2 chhoti lines" in B.AI_SYSTEM and "25-30 words" not in B.AI_SYSTEM)
     check("chat default longer lines", any(len(s) > 40 for s in B.CHAT_DEFAULT))
     check("continue lines never greet",
           all(not s.startswith(("hiee", "hlooo", "hello", "hii")) for s in B.CHAT_CONTINUE)
@@ -2424,6 +2425,10 @@ async def main():
     B._chat_data(_mg)["last_math_post"] = 0
     B._chat_data(_mg)["last_bot_spoke"] = 0
     B._MATH_SINGLE.pop(_mg, None)
+    # v2.6.69: auto math = auto-game, toggle default OFF. Purane checks
+    # ke liye ON karo, baad me wapas OFF (naya default).
+    check("v2669 math poster off by default", B._pick_math_group(_now) is None)
+    B.DATA.setdefault("toggles", {})["auto_challenge"] = True
     check("math group picked when active", B._pick_math_group(_now) == _mg)
     B.set_game(_mg, {"kind": "uno", "players": [111]})
     check("math group skipped during game", B._pick_math_group(_now) is None)
@@ -3579,7 +3584,7 @@ async def main():
     check("v267 fallback sweet lines", not any("bakwas" in s for s in B.CHAT_DEFAULT)
           and any("mood achha" in s for s in B.CHAT_DEFAULT))
     check("v266 system still ladki bhasha", "LADKI BHASHA" in B.AI_SYSTEM
-          and "btati hun" in B.AI_SYSTEM and "1-2 lines" in B.AI_SYSTEM)
+          and "btati hun" in B.AI_SYSTEM and "5-15 words" in B.AI_SYSTEM)
     check("v266 fallback sweet lines", any("smart lag rahe ho" in s for s in B.CHAT_DEFAULT)
           and not any("queen" in s for s in B.CHAT_DEFAULT))
     check("v266 sweet lines pass gate",
@@ -4040,7 +4045,7 @@ async def main():
     check("filter rejects ja raha hun", not B._ai_reply_ok("main ja raha hun abhi"))
     check("filter rejects karunga", not B._ai_reply_ok("kal main karunga ye kaam"))
     check("filter rejects raha hoon", not B._ai_reply_ok("main soch raha hoon"))
-    check("filter accepts btati", B._ai_reply_ok("main btati hun kal khelte hain"))
+    check("filter accepts btati", B._ai_reply_ok("main btati hun kal pakka"))
     check("filter accepts ja rahi hun", B._ai_reply_ok("main ja rahi hun abhi"))
     check("filter accepts karungi", B._ai_reply_ok("kal main karungi ye kaam"))
     # (2) Long replies are rejected (>400 chars) — Sanji wants short.
@@ -4049,9 +4054,9 @@ async def main():
     # (3) The system prompt itself teaches the feminine + short rules.
     check("system prompt ladki bhasha",
           "btati hun" in B.AI_SYSTEM and "karungi" in B.AI_SYSTEM
-          and "batata" in B.AI_SYSTEM and "25-30 words" in B.AI_SYSTEM)
-    # (4) max_tokens is small now (250, was 800) — short replies by design.
-    check("ai max_tokens 250", '"max_tokens": 250' in _src253)
+          and "batata" in B.AI_SYSTEM and "5-15 words" in B.AI_SYSTEM)
+    # (4) max_tokens is small (150, v2.6.69) — short replies by design.
+    check("ai max_tokens 150", '"max_tokens": 150' in _src253)
     # (5) Typing is slower + human: 2-6 s, scales with length.
     check("typing delay 2-6s range", B.typing_delay("hi") == 2.0
           and B.typing_delay("x" * 200) == 6.0
@@ -5517,7 +5522,7 @@ async def main():
     check("v2619 gate dm untouched", B._ai_reply_ok(_bad2619, "hello guys", "private") is True)
     check("v2619 gate identity ok", B._ai_reply_ok("main Chulbuli hun, tumhe kya lagta hai?",
           "tum kaun ho?", "group") is True)
-    check("v2619 gate normal group ok", B._ai_reply_ok("hiee guys, kya chal raha hai?",
+    check("v2619 gate normal group ok", B._ai_reply_ok("hiee guys, miss kiya tum sabko",
           "hello guys", "group") is True)
     # v2.6.47 (live bug, Dec 11): the old group rule rejected ANY reply
     # naming herself, so a friendly self-introduction greeting from a
@@ -5535,14 +5540,14 @@ async def main():
     check("v2647 gate refusal still rejected",
           B._ai_reply_ok("I'm sorry, but I can't help with that.", "hi", "group") is False)
     # end-to-end: the buggy reply is rejected, the next model answers
-    _replies2619 = [_bad2619, "hiee guys, kya chal raha hai?"]
+    _replies2619 = [_bad2619, "hiee guys, miss kiya tum sabko"]
     def _fake_post2619b(provider, model, messages):
         return _replies2619.pop(0) if _replies2619 else None
     B._ai_key_for = lambda p: "sk-or-v1-fakekey1234567890"
     B._ai_post = _fake_post2619b
     _got2619 = await B.ai_chat_reply("hello guys", "Ravi", chat_id=-100999, user_id=111,
                                      chat_type="group", chat_title="moonlight")
-    check("v2619 ai skips bad reply", _got2619 == "hiee guys, kya chal raha hai?", str(_got2619))
+    check("v2619 ai skips bad reply", _got2619 == "hiee guys, miss kiya tum sabko", str(_got2619))
     B._ai_key_for = _real_key2619
     B._ai_post = _real_post2619
     B._CMD_ERRORS.clear()
@@ -8570,6 +8575,7 @@ async def main():
         B.DATA["recent"] = {"-100123": [{"u": 111, "n": "Tester", "t": "hi",
                                          "ts": int(time.time()), "m": 1, "bot": False}]}
         B.DATA["chats"]["-100123"]["last_math_post"] = 0
+        B.DATA.setdefault("toggles", {})["auto_challenge"] = True
         check("math poster picks active group",
               B._pick_math_group() == -100123, str(B._pick_math_group()))
         B._MATH_QUIZ[-100123] = {"answer": 1, "reward": 100, "gid": "x", "expires": 9999999999}
@@ -8669,10 +8675,11 @@ async def main():
               -100123 not in B._pick_autoengage_groups(_now2641))
         _ae_chat = B.DATA["chats"]["-100123"]
         _ae_chat["autoengage_idx"] = 0
-        check("autoengage rotates fun/game/flirty",
+        # v2.6.69: game invite pool rotation se bahar — sirf fun/flirty.
+        check("autoengage rotates fun/flirty no game",
               B._autoengage_opener(_ae_chat) in B.AUTOENGAGE_FUN
-              and B._autoengage_opener(_ae_chat) in B.AUTOENGAGE_GAME
-              and B._autoengage_opener(_ae_chat) in B.AUTOENGAGE_FLIRTY)
+              and B._autoengage_opener(_ae_chat) in B.AUTOENGAGE_FLIRTY
+              and B._autoengage_opener(_ae_chat) not in B.AUTOENGAGE_GAME)
         B.is_chat_admin = _not_admin2641
         try:
             FakeMessage.outbox.clear()
@@ -9558,7 +9565,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.68", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.69", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9753,7 +9760,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.68" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.69" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -11853,7 +11860,7 @@ async def main():
                   == ["user", "model", "user"]
               and _b58["contents"][1]["parts"][0]["text"]
                   == "hieee\nkaisa hai"
-              and _b58["generationConfig"]["maxOutputTokens"] == 500
+              and _b58["generationConfig"]["maxOutputTokens"] == 250
               and _b58["generationConfig"]["temperature"] == 0.7,
               str((_cap58.get("url"), _b58))[:300])
         # (c) blocked/empty candidate -> empty reply + cooldown
@@ -12376,7 +12383,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.68", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.69", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12504,7 +12511,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.68", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.69", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12559,7 +12566,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.68", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.69", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12636,7 +12643,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.68", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.69", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12788,7 +12795,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.68", B.VERSION)
+    check("v2667 version bumped", B.VERSION == "2.6.69", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12934,7 +12941,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION == "2.6.68", B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13188,6 +13195,106 @@ async def main():
     check("v2668 vc live update ignored",
           await B._music_handle_raw_update(_upd68b) is False)
     B.MUSIC.clear()
+
+
+    # ---- v2.6.69: short group replies, AI sawal band, game invite band ----
+    check("v2669 version bumped", B.VERSION == "2.6.69", B.VERSION)
+    _long69 = ("arre waah ye to bahut hi mazedaar baat hai yaar sach me. "
+               "tum hamesha aisi hi funny baatein karte ho group me. "
+               "mujhe to hasi aa gayi sunke sach me bahut zyada.")
+    _short69 = B._shorten_chat_reply(_long69, "group")
+    check("v2669 group long trimmed",
+          len(_short69.split()) <= B.GROUP_REPLY_MAX_WORDS
+          and "\n" not in _short69, _short69)
+    _one69 = " ".join(["word"] * 30)
+    check("v2669 group one long sentence trimmed",
+          len(B._shorten_chat_reply(_one69, "group").split())
+          <= B.GROUP_REPLY_MAX_WORDS)
+    check("v2669 group short untouched",
+          B._shorten_chat_reply("hiee hero, miss kiya", "group")
+          == "hiee hero, miss kiya")
+    _dm69 = B._shorten_chat_reply(_long69 + " " + _long69, "private")
+    check("v2669 dm capped", len(_dm69.split()) <= B.DM_REPLY_MAX_WORDS, _dm69)
+    check("v2669 dm medium untouched",
+          B._shorten_chat_reply("acha suno, kal wali baat yaad hai mujhe, "
+                                "tumne chai wali baat boli thi na", "private")
+          .startswith("acha suno"))
+    check("v2669 shorten skips error/link",
+          B._shorten_chat_reply("⚠️ AI error: kuch lamba error text hai ye",
+                                "group").startswith("⚠️"))
+    # gate: bahut lamba group reply reject, normal pass, roleplay exempt
+    check("v2669 gate rejects very long group",
+          B._ai_reply_ok(" ".join(["baat"] * 45), "hi", "group") is False)
+    check("v2669 gate ok short group",
+          B._ai_reply_ok("hiee hero, aaj bade smart lag rahe ho",
+                         "hi", "group") is True)
+    check("v2669 gate roleplay long exempt",
+          B._ai_reply_ok(" ".join(["baat"] * 45), "hi", "group",
+                         roleplay=True) is True)
+    # banned AI sawal variants
+    for _q69 in ("aaj ka kya plan hai tumhara", "batao kya chal raha hai",
+                 "din kaisa gaya tumhara", "kuch help chahiye kya",
+                 "kaisa feel ho raha hai", "aaj kal kya kar rahe ho",
+                 "what are your plans today", "how was your day",
+                 "aaj ke plans kya hain", "plan kya hai aaj ka"):
+        check(f"v2669 ai question banned: {_q69[:24]}",
+              B._is_ai_question(_q69) is True
+              and B._ai_reply_ok(_q69, "hi", "group") is False)
+    check("v2669 natural specific question ok",
+          B._ai_reply_ok("arre wo chai wali baat ka kya hua phir",
+                         "chai pee raha hu", "group") is True)
+    # game invite band, user maange to ok
+    check("v2669 game invite rejected",
+          B._ai_reply_ok("bore ho? chalo /wordguess khelte hain",
+                         "bore ho raha hu", "group") is False)
+    check("v2669 game invite ok when asked",
+          B._ai_reply_ok("chalo /wordguess khelte hain, main ready hu",
+                         "game khelna hai", "group") is True)
+    check("v2669 prompt bans ai questions + game invite",
+          "AI WALE SAWAL BAND" in B.AI_SYSTEM
+          and "GAME KHELNE KO KHUD KABHI MAT" in B.AI_SYSTEM
+          and "chalo kuch khelte hain" not in B.AI_SYSTEM)
+    # auto game default OFF: challenge + math poster dono band
+    B.DATA.setdefault("toggles", {})["auto_challenge"] = False
+    _ch69 = {"msg_buffer": [{"bot": False, "ts": int(time.time())}] * 3}
+    check("v2669 auto challenge off default",
+          B._challenge_auto_eligible(-100690, _ch69) is False)
+    check("v2669 blank data auto challenge off",
+          B._blank_data()["toggles"]["auto_challenge"] is False)
+    # opener pools: game invite / AI sawal nahi
+    _pools69 = B.AUTOENGAGE_FUN + B.AUTOENGAGE_FLIRTY + B.GOOD_MORNING_LINES
+    check("v2669 opener pools clean",
+          not any(B._is_game_invite(ln) or B._is_ai_question(ln)
+                  for ln in _pools69),
+          str([ln for ln in _pools69
+               if B._is_game_invite(ln) or B._is_ai_question(ln)]))
+    _ae69 = {"autoengage_idx": 0}
+    _openers69 = [B._autoengage_opener(_ae69) for _ in range(6)]
+    check("v2669 autoengage never game",
+          not any(o in B.AUTOENGAGE_GAME for o in _openers69),
+          str(_openers69))
+    # canned pools bhi AI sawal free
+    check("v2669 canned pools no ai question",
+          not any(B._is_ai_question(ln) for ln in
+                  B.CHAT_HOW + B.CHAT_DEFAULT + B.CHAT_GREET))
+    # chat_reply_ai end-to-end: lamba AI jawab group me chhota jayega
+    _real_post69 = B._ai_post
+    _real_key69 = B._ai_key_for
+    B._ai_key_for = lambda p: "<redacted>"
+    B._ai_post = lambda provider, model, messages: _long69
+    _r69 = await B.chat_reply_ai("kuch batao", "Ravi", chat_id=-100691,
+                                 user_id=111, chat_type="group",
+                                 chat_title="moonlight")
+    check("v2669 chat_reply_ai group short",
+          len(_r69.split()) <= B.GROUP_REPLY_MAX_WORDS + 6, _r69)
+    B._ai_post = lambda provider, model, messages: "aaj ka kya plan hai?"
+    _r69b = await B.chat_reply_ai("hi", "Ravi", chat_id=-100691,
+                                  user_id=111, chat_type="group",
+                                  chat_title="moonlight")
+    check("v2669 chat_reply_ai ai question never sent",
+          not B._is_ai_question(_r69b), _r69b)
+    B._ai_post = _real_post69
+    B._ai_key_for = _real_key69
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
