@@ -672,3 +672,10 @@ ROOT CAUSE truncation: v2.6.69 me max_tokens 150/Gemini 250 — thinking models 
 3. SEEDHA GAALI: _is_threat_announcement gate ("beizzati pakki", "muh sambhal ke", "varna dekh lena", "muh tod jawab milega"...) reject; canned pools se aisi lines hatayi; prompt seedha gaali. Roast gate: jawab me asli gaali (is_gaali_text) hona hi chahiye — bina-gaali sweet/teasing roast reject, agla gaali-permissive model ya canned gaali pool jawab dega; normal-mode rude gate roast pe lagu nahi; roast prompt escape hatch ("bina gaali savage") band.
 Tests: full suite direct tail + exit: 1760 passed, 0 failed (TEST_EXIT=0) — baseline 1742 + 18 naye v2671 checks (exact live fragment, clean untouched, conjunction, pure fragment, punctuation strip/decimal/link, threat detect/gate/seedha-gaali pass, pools threat-free, prompt, roast bina-gaali reject, pool sab gaali, gaali input sweet-AI->canned gaali, AI gaali pass, normal no gaali). Updated purane: version v2.6.71, max_tokens 400, Gemini 600, exact-string punctuation expectations, canned membership normalized, v2655 escape-hatch test ulta.
 LIVE test: group me gaali/ganda bolo — seedha gaali jawab aaye, "beizzati pakki" type dhamki nahi; normal baat me reply bina . , ke chhota aaye; kata hua ", d" type reply kabhi na aaye.
+
+## v2.6.72 — Pehle last chats padho, fir reply (2026-12-17 Prince case)
+- [ ] Group me koi baat bole fir "??"/"haa"/"kyu" bheje → jawab pichli baat se jud ke, question mark pe comment kabhi nahi
+- [ ] Named/greeting/proactive — har group reply path pe last-30 transcript prompt me (reserved budget, history/facts/cross pehle kat-te hain)
+- [ ] Photo/video caption bhi transcript me record
+Root cause: base prompt ~12k chars + history/facts/cross ke baad transcript budget aksar <300 reh jata tha, transcript poora kat jata tha. Fix: transcript reserve 3000 chars, prompt cap 18000, short-message context block (user ki pichli baatein highlight), context-blind gate, proactive short target bina prior context skip.
+Tests: full suite direct tail + exit: 1772 passed, 0 failed (TEST_EXIT=0) — baseline 1760 + 12 naye v2672 checks.

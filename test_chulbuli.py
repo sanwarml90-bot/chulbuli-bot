@@ -9571,7 +9571,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.71", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.72", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9766,7 +9766,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.71" in _sd48[0][1]
+              len(_sd48) == 1 and "v2.6.72" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -11586,7 +11586,7 @@ async def main():
           "allam-2-7b" not in B.AI_PROVIDERS["groq"]["models"]
           and B.AI_HISTORY_SEND_DM == 30
           and B.MEMORY_FACTS_SEND == 25
-          and B.AI_PROMPT_MAX_CHARS == 15000)
+          and B.AI_PROMPT_MAX_CHARS == 18000)
     # (d) logs buffer + summary + panel button, owner-only
     _saved_buf57 = list(B._LOG_BUFFER)
     _saved_stats57 = {k: dict(v) for k, v in B._AI_STATS.items()}
@@ -12389,7 +12389,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.71", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.72", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12517,7 +12517,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.71", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.72", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12572,7 +12572,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.71", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.72", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12649,7 +12649,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.71", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.72", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12801,7 +12801,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.71", B.VERSION)
+    check("v2667 version bumped", B.VERSION == "2.6.72", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12947,7 +12947,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13204,7 +13204,7 @@ async def main():
 
 
     # ---- v2.6.69: short group replies, AI sawal band, game invite band ----
-    check("v2669 version bumped", B.VERSION == "2.6.71", B.VERSION)
+    check("v2669 version bumped", B.VERSION == "2.6.72", B.VERSION)
     _long69 = ("arre waah ye to bahut hi mazedaar baat hai yaar sach me. "
                "tum hamesha aisi hi funny baatein karte ho group me. "
                "mujhe to hasi aa gayi sunke sach me bahut zyada.")
@@ -13303,7 +13303,7 @@ async def main():
     B._ai_key_for = _real_key69
 
     # ---- v2.6.70: auto math wapas, challenge band hi rahega ----
-    check("v2670 version bumped", B.VERSION == "2.6.71", B.VERSION)
+    check("v2670 version bumped", B.VERSION == "2.6.72", B.VERSION)
     check("v2670 blank data auto math on, challenge off",
           B._blank_data()["toggles"]["auto_math"] is True
           and B._blank_data()["toggles"]["auto_challenge"] is False)
@@ -13361,7 +13361,7 @@ async def main():
     B.DATA["recent"] = {}
 
     # --- v2.6.71: kata reply + punctuation + seedha gaali (Sanji live) ---
-    check("v2671 version bumped", B.VERSION == "2.6.71", B.VERSION)
+    check("v2671 version bumped", B.VERSION == "2.6.72", B.VERSION)
     check("v2671 exact live fragment fixed",
           B._fix_truncated_tail("wahi jo tune suna, d") == "wahi jo tune suna",
           B._fix_truncated_tail("wahi jo tune suna, d"))
@@ -13436,6 +13436,120 @@ async def main():
               not B.is_gaali_text(_r71n), _r71n)
     finally:
         B._ai_post = _saved_post71
+
+
+    # --- v2.6.72: pehle last chats padho fir reply (Sanji Prince case) ---
+    check("v2672 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2672 short msg detection",
+          B._is_short_context_msg("??") and B._is_short_context_msg("haa")
+          and B._is_short_context_msg("kyu")
+          and not B._is_short_context_msg("Ksii ko wp number lena h international")
+          and not B._is_short_context_msg("chulbuli kya kar rahi hai"))
+    check("v2672 context-blind gate",
+          B._is_context_blind_reply(
+              "oye kya question mark laga rakha hai seedhe seedhe bol kya kehna hai",
+              "??")
+          and not B._is_context_blind_reply(
+              "international number to mushkil hai prince",
+              "??")
+          and B._ai_reply_ok(
+              "oye kya question mark laga rakha hai seedhe seedhe bol",
+              "??", chat_type="group") is False)
+    # Prince scenario: pehle asli baat, fir "??" — prompt me dono +
+    # short-context instruction, bhari history/facts/cross ke bawajood
+    # transcript reserve se bacha rahe (purana bug: budget <300, kat gaya)
+    _g72 = -972001
+    B.DATA["chats"][str(_g72)] = {"title": "Moon72", "msg_buffer": [
+        {"u": 700 + _i, "n": f"Log{_i}", "t": "group me aam baat chal rahi hai " + "x" * 120,
+         "ts": 1, "m": 8000 + _i, "bot": False} for _i in range(28)] + [
+        {"u": 222, "n": "Prince", "t": "Ksii ko wp number lena h international",
+         "ts": 2, "m": 8100, "bot": False},
+        {"u": 222, "n": "Prince", "t": "??", "ts": 3, "m": 8101,
+         "bot": False}]}
+    B.DATA["history"][str(_g72)] = [
+        {"u": "Prince", "t": "h" * 300, "c": _i % 2} for _i in range(24)]
+    B.DATA["memory"]["222"] = {
+        "name": "Prince", "facts": [f"fact number {_i} " + "y" * 60
+                                    for _i in range(25)],
+        "dm_exchanges": [{"u": "dm wali baat " + "z" * 150,
+                          "b": "jawab " + "z" * 150} for _ in range(12)],
+        "group_exchanges": [{"u": "group wali baat " + "z" * 150,
+                             "b": "jawab " + "z" * 150} for _ in range(12)]}
+    _cap72 = {}
+    _saved72 = B._ai_post
+    _saved_key72 = B._ai_key_for
+    B._ai_key_for = lambda p: "<redacted>"
+    try:
+        def _post72(provider, model, messages):
+            _cap72["messages"] = messages
+            return "international wp number to paisa lagega prince"
+        B._ai_post = _post72
+        _r72 = await B.chat_reply_ai("??", "Prince", chat_id=_g72,
+                                     user_id=222, chat_type="group",
+                                     chat_title="Moon72")
+        _sys72 = _cap72["messages"][0]["content"]
+        check("v2672 prince prompt me pichli baat + transcript",
+              "Ksii ko wp number lena h international" in _sys72
+              and "GROUP KI AAKHRI BAATEIN" in _sys72
+              and "PEHLE YE LAST CHATS PADHO" in _sys72, _sys72[:400])
+        check("v2672 short-context block user ki pichli baat ke saath",
+              "CHHOTA MESSAGE" in _sys72
+              and "Prince ne isse pehle group me ye bola tha" in _sys72
+              and "symbol" in _sys72)
+        check("v2672 prompt cap ke andar, transcript reserve bacha",
+              sum(len(m["content"]) for m in _cap72["messages"])
+              <= B.AI_PROMPT_MAX_CHARS
+              and len(_sys72) > 12000,
+              str(sum(len(m["content"]) for m in _cap72["messages"])))
+        check("v2672 jawab context se, symbol comment nahi",
+              "international" in _r72 and "question mark" not in _r72, _r72)
+        # greeting path pe bhi transcript
+        _r72g = await B.chat_reply_ai("hii", "Prince", chat_id=_g72,
+                                      user_id=222, chat_type="group",
+                                      chat_title="Moon72")
+        check("v2672 greeting path transcript included",
+              "Ksii ko wp number lena h international"
+              in _cap72["messages"][0]["content"])
+        # named path pe bhi transcript
+        await B.chat_reply_ai("chulbuli ye bata", "Prince", chat_id=_g72,
+                              user_id=222, chat_type="group",
+                              chat_title="Moon72")
+        check("v2672 named path transcript included",
+              "GROUP KI AAKHRI BAATEIN" in _cap72["messages"][0]["content"])
+    finally:
+        B._ai_post = _saved72
+        B._ai_key_for = _saved_key72
+    # msg_buffer: short + admin message record hota hai handler se
+    _g72b = -972002
+    B.DATA["chats"].pop(str(_g72b), None)
+    await B.group_text_handler(FakeApp(), FakeMessage(
+        "Ksii ko wp number lena h international", uid=222, name="Prince",
+        chat_id=_g72b))
+    await B.group_text_handler(FakeApp(), FakeMessage(
+        "??", uid=222, name="Prince", chat_id=_g72b))
+    _buf72 = B.DATA["chats"][str(_g72b)].get("msg_buffer", [])
+    check("v2672 handler short msg buffer me record",
+          [e["t"] for e in _buf72][-2:]
+          == ["Ksii ko wp number lena h international", "??"], str(_buf72))
+    # proactive picker: bina prior context ke "??" target nahi
+    _now72 = int(time.time())
+    B.DATA["recent"][str(_g72b)] = [
+        {"u": 222, "n": "Prince", "t": "??", "ts": _now72, "m": 1,
+         "bot": False}]
+    B._chat_data(_g72b)["last_bot_spoke"] = 0
+    check("v2672 proactive short bina context skip",
+          B._pick_proactive_target(_g72b, _now72) is None)
+    B.DATA["recent"][str(_g72b)] = [
+        {"u": 222, "n": "Prince",
+         "t": "Ksii ko wp number lena h international", "ts": _now72 - 60,
+         "m": 1, "bot": False},
+        {"u": 222, "n": "Prince", "t": "??", "ts": _now72, "m": 2,
+         "bot": False}]
+    _tgt72 = B._pick_proactive_target(_g72b, _now72)
+    check("v2672 proactive short context ke saath target",
+          _tgt72 is not None and _tgt72["t"] == "??", str(_tgt72))
+    B.DATA["recent"].pop(str(_g72b), None)
+
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
