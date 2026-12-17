@@ -9571,7 +9571,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.73", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -9766,7 +9766,7 @@ async def main():
         await B._startup_owner_tasks()
         _sd48 = [x for x in FakeMessage.outbox_full if x[0] == B.OWNER_ID]
         check("startup DM: version + DM users/chats counts, nothing deleted",
-              len(_sd48) == 1 and "v2.6.72" in _sd48[0][1]
+              len(_sd48) == 1 and f"v{B.VERSION}" in _sd48[0][1]
               and "4 DM users" in _sd48[0][1]
               and len(B.DATA["users"]) == 5
               and B.DATA["users"]["604"]["coins"] == 4444,
@@ -12389,7 +12389,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.72", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.73", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12517,7 +12517,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.72", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.73", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12572,7 +12572,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.72", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.73", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12649,7 +12649,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.73", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12801,7 +12801,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2667 version bumped", B.VERSION == "2.6.73", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12947,7 +12947,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13204,7 +13204,7 @@ async def main():
 
 
     # ---- v2.6.69: short group replies, AI sawal band, game invite band ----
-    check("v2669 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2669 version bumped", B.VERSION == "2.6.73", B.VERSION)
     _long69 = ("arre waah ye to bahut hi mazedaar baat hai yaar sach me. "
                "tum hamesha aisi hi funny baatein karte ho group me. "
                "mujhe to hasi aa gayi sunke sach me bahut zyada.")
@@ -13303,7 +13303,7 @@ async def main():
     B._ai_key_for = _real_key69
 
     # ---- v2.6.70: auto math wapas, challenge band hi rahega ----
-    check("v2670 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2670 version bumped", B.VERSION == "2.6.73", B.VERSION)
     check("v2670 blank data auto math on, challenge off",
           B._blank_data()["toggles"]["auto_math"] is True
           and B._blank_data()["toggles"]["auto_challenge"] is False)
@@ -13361,7 +13361,7 @@ async def main():
     B.DATA["recent"] = {}
 
     # --- v2.6.71: kata reply + punctuation + seedha gaali (Sanji live) ---
-    check("v2671 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2671 version bumped", B.VERSION == "2.6.73", B.VERSION)
     check("v2671 exact live fragment fixed",
           B._fix_truncated_tail("wahi jo tune suna, d") == "wahi jo tune suna",
           B._fix_truncated_tail("wahi jo tune suna, d"))
@@ -13439,7 +13439,7 @@ async def main():
 
 
     # --- v2.6.72: pehle last chats padho fir reply (Sanji Prince case) ---
-    check("v2672 version bumped", B.VERSION == "2.6.72", B.VERSION)
+    check("v2672 version bumped", B.VERSION == "2.6.73", B.VERSION)
     check("v2672 short msg detection",
           B._is_short_context_msg("??") and B._is_short_context_msg("haa")
           and B._is_short_context_msg("kyu")
@@ -13635,6 +13635,92 @@ async def main():
           _q72e.answers and _q72e.answers[0][1] is True
           and _m72e.text == "panel", str(_q72e.answers))
 
+
+    # --- v2.6.73: Owner Panel buttons STILL mare the — asal root cause
+    # music raw update handler tha. Pyrogram dispatcher group 0 me
+    # registration order me chalta hai; RawUpdateHandler har update pe
+    # bina filter match karke `break` kar deta tha, isliye uske baad
+    # registered own:/mus:/duel:/fjcheck: buttons kabhi chale hi nahi
+    # (menu:owner raw se pehle hai, isliye panel khul jata tha).
+    # Fix: raw handler ContinuePropagation raise karta hai. Ye test
+    # handler ko seedha NAHI bulata — poori dispatcher chain (asli
+    # groups, asli order, asli regex filters) simulate karta hai.
+    check("v2673 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    from pyrogram.handlers import (CallbackQueryHandler as _CBH73,
+                                   RawUpdateHandler as _RUH73)
+    from pyrogram.types import CallbackQuery as _CQ73, User as _User73
+    from types import SimpleNamespace as _NS73
+
+    async def _route73(data):
+        q = _CQ73(client=B.app, id="1",
+                  from_user=_User73(id=B.OWNER_ID, first_name="Sanji"),
+                  chat_instance="x", data=data)
+        for _grp73, _handlers73 in _REAL_DISPATCHER.groups.items():
+            for _h73 in _handlers73:
+                _args73 = None
+                if isinstance(_h73, _CBH73):
+                    try:
+                        if await _h73.check(B.app, q):
+                            _args73 = (q,)
+                    except Exception:  # noqa: BLE001
+                        continue
+                elif isinstance(_h73, _RUH73):
+                    _args73 = (_NS73(), {}, {})
+                if _args73 is None:
+                    continue
+                try:
+                    if isinstance(_h73, _RUH73):
+                        await _h73.callback(B.app, *_args73)
+                except B.ContinuePropagation:
+                    continue
+                return _h73.callback.__name__
+        return None
+
+    # har own: button (keyboard builder ki exact data) chain se
+    # owner_callbacks tak pahunche + edit kare
+    _own_route73 = []
+    for _row73 in B.owner_keyboard().inline_keyboard:
+        for _b73 in _row73:
+            _winner73 = await _route73(_b73.callback_data)
+            _own_route73.append(_winner73 == "owner_callbacks")
+            if _b73.callback_data in ("own:export", "own:cleanup",
+                                      "own:gcheck", "own:groups"):
+                continue  # slow/network wale routing-only
+            _m73 = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                               chat_id=B.OWNER_ID, ctype="private")
+            _q73 = FakeCallbackQuery(_b73.callback_data, uid=B.OWNER_ID,
+                                     name="Sanji", message=_m73)
+            await B.owner_callbacks(FakeApp(), _q73)
+            _own_route73.append(_m73.text != "panel"
+                                or _b73.callback_data == "own:refresh")
+    check("v2673 har own button full-chain se panel handler + edit",
+          all(_own_route73) and len(_own_route73) >= 30,
+          str(_own_route73))
+    # baaki callbacks bhi apne handler tak (raw handler kisi ko na roke)
+    _others73 = {
+        "menu:owner": "menu_callbacks", "mus:pause": "music_callbacks",
+        "duel:accept:1": "duel_callbacks",
+        "fjcheck:123": "force_join_check_callback",
+        "mode:flirty": "mode_callbacks", "lb:top": "leaderboard_callbacks",
+        "rps:rock": "rps_callbacks", "sec:1": "secret_callbacks",
+        "join:1": "join_callbacks", "cric:1": "cricket_callbacks",
+        "bbet:1": "bbet_callbacks", "chess:join:1": "chess_join_callbacks",
+        "mines:1": "mines_callbacks", "rp:1": "roleplay_callbacks",
+    }
+    _others_ok73 = {}
+    for _d73, _exp73 in _others73.items():
+        _others_ok73[_d73] = await _route73(_d73)
+    check("v2673 baaki saare callbacks apne handler tak",
+          _others_ok73 == _others73, str(_others_ok73))
+    # raw handler khud ContinuePropagation raise kare (VC-end check ke
+    # baad chain aage badhe)
+    _raw_cont73 = False
+    try:
+        await B._music_bot_raw_update(B.app, _NS73(), {}, {})
+    except B.ContinuePropagation:
+        _raw_cont73 = True
+    check("v2673 raw handler ContinuePropagation raise karta hai",
+          _raw_cont73)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

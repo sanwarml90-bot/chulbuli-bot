@@ -224,7 +224,8 @@ def _install_log_capture() -> None:
 
 _install_log_capture()
 
-from pyrogram import Client, StopPropagation, filters, raw, utils
+from pyrogram import (Client, ContinuePropagation, StopPropagation, filters,
+                      raw, utils)
 from pyrogram.enums import (ChatAction, ChatMemberStatus, ChatMembersFilter,
                             ChatType, ParseMode)
 from pyrogram.errors import (ChatAdminRequired, ChatWriteForbidden,
@@ -404,7 +405,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.72"
+VERSION = "2.6.73"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -6667,7 +6668,15 @@ async def _music_ensure_assistant() -> bool:
                 from pyrogram.handlers import RawUpdateHandler as _RawH
 
                 async def _vc_end_raw(_c, _u, _users, _chats):
-                    await _music_handle_raw_update(_u)
+                    # v2.6.73: ContinuePropagation zaroor — warna ye raw
+                    # handler assistant ke baaki handlers (pytgcalls
+                    # bridge samet) ko bhi rok dega (bot-side panel
+                    # buttons wala hi bug).
+                    try:
+                        await _music_handle_raw_update(_u)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise ContinuePropagation
 
                 user_client.add_handler(_RawH(_vc_end_raw))
             except Exception as exc:  # noqa: BLE001
@@ -7135,10 +7144,21 @@ async def _music_handle_raw_update(update) -> bool:
 async def _music_bot_raw_update(client, update, users, chats):
     # Bot-side VC-end detection (assistant-side bridge/handler bhi hai;
     # _music_vc_ended idempotent hai, double fire safe hai).
+    # v2.6.73 ROOT CAUSE (Owner Panel buttons mare hue): Pyrogram
+    # dispatcher group 0 me handlers registration order me chalata hai;
+    # RawUpdateHandler HAR update pe bina filter match karta hai aur
+    # callback ke baad dispatcher `break` kar deta hai — matlab iske
+    # BAAD registered saare group-0 handlers (own: panel, mus:, duel:,
+    # mode:, rp:, lb:, fjcheck: buttons + /play ke baad ke commands)
+    # kabhi chalte hi nahi the. Panel menu:owner se khulta tha (wo
+    # handler raw se PEHLE hai), par panel ke own: buttons mare the.
+    # ContinuePropagation = "mera kaam ho gaya, baaki handlers bhi
+    # chalne do" — raw handler ko ye HAR baar raise karna hai.
     try:
         await _music_handle_raw_update(update)
     except Exception as exc:  # noqa: BLE001 - raw handler kabhi crash na kare
         print(f"[chulbuli] music: raw vc update error: {exc!r}")
+    raise ContinuePropagation
 
 
 # /play "searching…" status (v2.6.18) — /play ke turant baad user ko ye
