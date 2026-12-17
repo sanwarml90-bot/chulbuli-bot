@@ -225,10 +225,12 @@ def _install_log_capture() -> None:
 _install_log_capture()
 
 from pyrogram import Client, StopPropagation, filters, raw, utils
-from pyrogram.enums import ChatAction, ChatMemberStatus, ChatMembersFilter, ChatType
+from pyrogram.enums import (ChatAction, ChatMemberStatus, ChatMembersFilter,
+                            ChatType, ParseMode)
 from pyrogram.errors import (ChatAdminRequired, ChatWriteForbidden,
-                            FloodWait, PeerIdInvalid, UserAlreadyParticipant,
-                            UserBlocked, UserDeactivated, UserNotParticipant)
+                            FloodWait, MessageNotModified, PeerIdInvalid,
+                            UserAlreadyParticipant, UserBlocked,
+                            UserDeactivated, UserNotParticipant)
 from pyrogram.types import (
     BotCommand,
     ChatPermissions,
@@ -17039,7 +17041,8 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("🧹 Dead users saaf karo", callback_data="own:cleanup")],
         [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck"),
          InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
-        [InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
+        [InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck"),
+         InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
     ])
 
 
@@ -18388,12 +18391,67 @@ def _recent_chats_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+
+class _OnceAnswerQuery:
+    """Callback query wrapper (v2.6.72): answer sirf EK baar jaye.
+    Purana handler kuch branches me pehle query.answer() karta tha,
+    fir aakhir me dobara — dusra answer QUERY_ID_INVALID deta tha aur
+    outer except use chup-chaap nigal jata tha. Ab pehla answer hi
+    final, baaki no-op."""
+
+    def __init__(self, query):
+        self._q = query
+        self._answered = False
+
+    def __getattr__(self, name):
+        return getattr(self._q, name)
+
+    async def answer(self, text=None, show_alert=False):
+        if self._answered:
+            return
+        self._answered = True
+        await self._q.answer(text, show_alert=show_alert)
+
+
+async def _panel_edit(client, query, text: str, **kwargs):
+    """Owner Panel edit jo kabhi chup-chaap fail na ho (v2.6.72,
+    Sanji: "Owner Panel me buttons kaam kyu nahi kar rahe"):
+    - same text dobara edit (Refresh/Back) -> MessageNotModified,
+      pehle ye exception outer except me nigal jata tha aur button
+      mara hua lagta tha; ab chup-chaap success.
+    - markdown parse error (group/user naam ya AI error me _ * [ ]) ->
+      plain text me dobara edit.
+    - purana/stale panel message edit hi na ho -> naya panel message
+      bhej do, taaki buttons hamesha kaam karein."""
+    try:
+        return await query.message.edit_text(text, **kwargs)
+    except MessageNotModified:
+        return query.message
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] panel edit failed ({type(exc).__name__}), "
+              "plain retry")
+        log_event(f"panel edit fail {type(exc).__name__} — plain retry")
+    try:
+        return await query.message.edit_text(
+            text, parse_mode=ParseMode.DISABLED, **kwargs)
+    except MessageNotModified:
+        return query.message
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] panel plain edit failed ({type(exc).__name__}), "
+              "naya panel bhej rahi hun")
+        log_event(f"panel edit fail {type(exc).__name__} — naya panel")
+    chat_id = query.message.chat.id
+    return await client.send_message(chat_id, text, **kwargs)
+
 @app.on_callback_query(filters.regex(r"^own:"))
 async def owner_callbacks(client: Client, query):
     if query.from_user is None or query.from_user.id != OWNER_ID:
         await query.answer("Sirf owner ke liye hai 🙂", show_alert=True)
         return
     action = query.data.split(":", 1)[1]
+    # v2.6.72: answer ek hi baar (double-answer QUERY_ID_INVALID
+    # nigal jata tha); slow branches khud pehle answer karte hain.
+    query = _OnceAnswerQuery(query)
     try:
         if action == "stats":
             # v2.6.48: DM users only.
@@ -18402,7 +18460,7 @@ async def owner_callbacks(client: Client, query):
             total_coins = sum(u.get("coins", 0) + u.get("bank", 0) for u in DATA["users"].values())
             uptime = int(time.time() - START_TIME)
             hrs, rem = divmod(uptime, 3600)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 f"📊 **Bot Stats**\n\n💬 DM Users: {dm_users}\n👥 Total groups: {groups}\n"
                 f"💰 Total coins: {fmt_coins(total_coins)}\n🎮 Games played: {DATA['meta'].get('games_played', 0)}\n"
                 f"⏱️ Uptime: {hrs}h {rem // 60}m\n💕 Version: {VERSION}",
@@ -18420,7 +18478,7 @@ async def owner_callbacks(client: Client, query):
                 banned = " 🚫" if u.get("banned") else ""
                 lines.append(f"• {u.get('name') or uid} — {fmt_coins(u.get('coins', 0))}{banned}")
             lines.append("\nBan karne ke liye 'Ban user' dabao aur user ID bhejo.")
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "\n".join(lines),
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("🚫 Ban user", callback_data="own:ban"),
@@ -18430,13 +18488,13 @@ async def owner_callbacks(client: Client, query):
             )
         elif action == "ban":
             OWNER_PENDING[OWNER_ID] = "ban"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "🚫 Ban karne ke liye user ki ID bhejo (jaise: 123456789).\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "unban":
             OWNER_PENDING[OWNER_ID] = "unban"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "✅ Unban karne ke liye user ki ID bhejo.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
@@ -18458,7 +18516,7 @@ async def owner_callbacks(client: Client, query):
             await query.answer()
             if not cached:
                 try:
-                    await query.message.edit_text(
+                    await _panel_edit(client, query, 
                         "👥 **Groups**\n🔍 Saare groups check kar rahi hun — ek second 🙂",
                         reply_markup=InlineKeyboardMarkup(
                             [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]))
@@ -18466,12 +18524,12 @@ async def owner_callbacks(client: Client, query):
                     pass
             rows = await _check_all_groups()
             text, markup = _groups_list_render(rows, page)
-            await query.message.edit_text(text, reply_markup=markup)
+            await _panel_edit(client, query, text, reply_markup=markup)
         elif action == "gcheck":
             # v2.6.48: manual run of the 12-hour check (testing button).
             await query.answer("🔍 Groups check kar rahi hun…")
             try:
-                await query.message.edit_text(
+                await _panel_edit(client, query, 
                     "🔍 **Groups check**\nSaare groups check kar rahi hun — ek second 🙂",
                     reply_markup=InlineKeyboardMarkup(
                         [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]))
@@ -18479,7 +18537,7 @@ async def owner_callbacks(client: Client, query):
                 pass
             result = await _run_groups_check_report()
             text, markup = _groups_list_render(result["rows"], 0)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 text + "\n\n📩 Report tumhari DM me bhej di hai 🙂",
                 reply_markup=markup)
         elif (action.startswith("gleaveq:") or action.startswith("gdelq:")
@@ -18504,12 +18562,12 @@ async def owner_callbacks(client: Client, query):
                                        show_alert=True)
                     rows = await _check_all_groups(force=True)
                     text, markup = _groups_list_render(rows, page)
-                    await query.message.edit_text(text, reply_markup=markup)
+                    await _panel_edit(client, query, text, reply_markup=markup)
                 else:
                     await query.answer()
                     text, markup = _group_remove_confirm_render(
                         kind, cid_str, title, page)
-                    await query.message.edit_text(text, reply_markup=markup)
+                    await _panel_edit(client, query, text, reply_markup=markup)
             elif kind == "leave":
                 await query.answer(f"🚪 {title} chhod rahi hun…")
                 try:
@@ -18522,7 +18580,7 @@ async def owner_callbacks(client: Client, query):
                     ok, error = await _leave_group(cid_int)
                 if not ok:
                     # Keep the record — bot may still be in the group.
-                    await query.message.edit_text(
+                    await _panel_edit(client, query, 
                         f"❌ **{title}** (`{cid_str}`) nahi chhod payi.\n"
                         f"Error: {error}\nGroup list me rakha hai.",
                         reply_markup=InlineKeyboardMarkup([[
@@ -18537,7 +18595,7 @@ async def owner_callbacks(client: Client, query):
                     _GROUPS_CACHE["rows"] = None
                     rows = await _check_all_groups(force=True)
                     text, markup = _groups_list_render(rows, page)
-                    await query.message.edit_text(
+                    await _panel_edit(client, query, 
                         text + f"\n\n🚪 Chulbuli ne **{title}** (`{cid_str}`) "
                                f"group chhod diya ✅",
                         reply_markup=markup)
@@ -18558,7 +18616,7 @@ async def owner_callbacks(client: Client, query):
                 text, markup = _groups_list_render(rows, page)
                 note = (f"\n\n🗑️ **{title}** (`{cid_str}`) list se hata "
                         f"diya gaya ✅" if removed is not None else "")
-                await query.message.edit_text(text + note, reply_markup=markup)
+                await _panel_edit(client, query, text + note, reply_markup=markup)
         elif action.startswith("gdel:"):
             # v2.6.48: owner manually deletes one dead group record
             # (12-hour report buttons; Groups list uses gdelq confirm).
@@ -18578,7 +18636,7 @@ async def owner_callbacks(client: Client, query):
                     f"🗑️ {rec.get('title') or cid_str} hata diya gaya ✅",
                     show_alert=True)
                 try:
-                    await query.message.edit_text(
+                    await _panel_edit(client, query, 
                         (query.message.text or "")
                         + f"\n🗑️ {rec.get('title') or cid_str} (`{cid_str}`) hata diya gaya.",
                         reply_markup=query.message.reply_markup)
@@ -18602,7 +18660,7 @@ async def owner_callbacks(client: Client, query):
                 show_alert=True)
             if removed:
                 try:
-                    await query.message.edit_text(
+                    await _panel_edit(client, query, 
                         (query.message.text or "")
                         + f"\n🗑️ Sab dead groups hata diye: {', '.join(removed)}",
                         reply_markup=query.message.reply_markup)
@@ -18624,7 +18682,7 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
-            await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
+            await _panel_edit(client, query, "🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
         elif action.startswith("tg_"):
             key = action[3:]
             t = DATA.setdefault("toggles", {})
@@ -18646,10 +18704,10 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
-            await query.message.edit_text("🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
+            await _panel_edit(client, query, "🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
         elif action == "broadcast":
             OWNER_PENDING[OWNER_ID] = "broadcast"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "📢 **Broadcast** — announcement ka text bhejo.\nYe sab users (DM) aur sab groups me jayega.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
@@ -18668,7 +18726,7 @@ async def owner_callbacks(client: Client, query):
                 await query.answer("Preview expire ho gaya — dobara bhejo 🙂", show_alert=True)
                 return
             OWNER_PENDING[OWNER_ID] = "bc_schedule"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "⏰ **Broadcast schedule karo** — kab bhejna hai?\n"
                 "• Minute me: `30` (30 min baad)\n• Time: `18:30` (aaj 6:30 baje, nahi to kal)\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -18677,7 +18735,7 @@ async def owner_callbacks(client: Client, query):
             _BC_DRAFT.pop(OWNER_ID, None)
             _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
             OWNER_PENDING.pop(OWNER_ID, None)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "📢 Broadcast cancel kar diya 🙂",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
@@ -18695,7 +18753,7 @@ async def owner_callbacks(client: Client, query):
                 await query.answer("Preview expire ho gaya — dobara /import karo 🙂", show_alert=True)
                 return
             result = _import_apply(obj)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 f"📥 **Import ho gaya!** ✅\n\n👥 Users: {result['users']}\n👥 Groups: {result['groups']}\n"
                 f"💾 Purana data safety backup me save hai"
                 + (f" ({result['safety_file']})" if result["safety_file"] else " (memory me)"),
@@ -18703,7 +18761,7 @@ async def owner_callbacks(client: Client, query):
             )
         elif action == "imp_no":
             _IMPORT_PENDING.pop(OWNER_ID, None)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "📥 Import cancel kar diya 🙂 purana data waisa hi hai.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
@@ -18712,28 +18770,28 @@ async def owner_callbacks(client: Client, query):
             await query.answer()
             result = _do_export()
             if not result["ok"]:
-                await query.message.edit_text(
+                await _panel_edit(client, query, 
                     result["error"],
                     reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
                 )
                 return
             await app.send_document(OWNER_ID, result["file"], file_name=result["name"],
                                     caption=result["caption"])
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "💾 Backup tumhari DM me bhej diya 🙂",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "cleanup":
             # v2.6.46: preview FIRST — scan only, delete NOTHING yet. The
             # owner confirms on the preview before anything is removed.
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "🧹 Dead users/groups check kar rahi hun — thoda time lagega 🙂",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
             await query.answer()
             scan = await _scan_dead_ids()
             _CLEANUP_PENDING[OWNER_ID] = scan
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 _cleanup_preview_text(scan),
                 reply_markup=_cleanup_preview_keyboard(),
             )
@@ -18747,7 +18805,7 @@ async def owner_callbacks(client: Client, query):
             counts = await _cleanup_dead_ids(scan)
             backup_line = (f"\n💾 Pehle ka backup save hai ({counts['backup']})"
                            if counts.get("backup") else "")
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 f"🧹 **Cleanup ho gaya!**\n\n"
                 f"👥 Users: {counts['u_checked']} check kiye, {counts['u_removed']} hataye gaye\n"
                 f"👥 Groups: {counts['g_checked']} check kiye, {counts['g_removed']} hataye gaye\n"
@@ -18757,12 +18815,12 @@ async def owner_callbacks(client: Client, query):
             )
         elif action == "cleanup_no":
             _CLEANUP_PENDING.pop(OWNER_ID, None)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "🧹 Cleanup cancel kar diya 🙂 kuch nahi hataya.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "model":
-            await query.message.edit_text(_owner_model_text(),
+            await _panel_edit(client, query, _owner_model_text(),
                                           reply_markup=_owner_model_keyboard())
         elif action.startswith("pick:"):
             pick = action.split(":", 1)[1]
@@ -18775,10 +18833,10 @@ async def owner_callbacks(client: Client, query):
                     DATA["ai_model"] = "auto"
             save_data()
             await query.answer(f"AI model: {DATA.get('ai_model')} ✅")
-            await query.message.edit_text(_owner_model_text(),
+            await _panel_edit(client, query, _owner_model_text(),
                                           reply_markup=_owner_model_keyboard())
         elif action == "provider":
-            await query.message.edit_text(_owner_provider_text(),
+            await _panel_edit(client, query, _owner_provider_text(),
                                           reply_markup=_owner_provider_keyboard())
         elif action.startswith("pickprov:"):
             prov = action.split(":", 1)[1]
@@ -18788,14 +18846,14 @@ async def owner_callbacks(client: Client, query):
                 DATA["ai_model"] = "auto"
                 save_data()
                 await query.answer(f"Provider: {AI_PROVIDERS[prov]['label']} ✅")
-            await query.message.edit_text(_owner_provider_text(),
+            await _panel_edit(client, query, _owner_provider_text(),
                                           reply_markup=_owner_provider_keyboard())
         elif action == "key":
-            await query.message.edit_text(_owner_key_text(),
+            await _panel_edit(client, query, _owner_key_text(),
                                           reply_markup=_owner_key_keyboard())
         elif action == "key_edit":
             OWNER_PENDING[OWNER_ID] = "key"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 f"🔑 **{AI_PROVIDERS[ai_provider()]['label']} ki API key bhejo** — poori key ek message me.\n"
                 "Key save hote hi tumhara ye message delete kar dungi, aur key kabhi poori dikhai nahi jayegi 🙂\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -18805,14 +18863,14 @@ async def owner_callbacks(client: Client, query):
             (DATA.get("ai_keys") or {}).pop(provider, None)
             save_data()
             await query.answer("Key hata di ✅ (env var hoga to wahi chalega)")
-            await query.message.edit_text(_owner_key_text(),
+            await _panel_edit(client, query, _owner_key_text(),
                                           reply_markup=_owner_key_keyboard())
         elif action == "prompt":
-            await query.message.edit_text(_owner_prompt_text(),
+            await _panel_edit(client, query, _owner_prompt_text(),
                                           reply_markup=_owner_prompt_keyboard())
         elif action == "prompt_edit":
             OWNER_PENDING[OWNER_ID] = "prompt"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "✏️ **System Prompt badlo** — Chulbuli ko kaisa bolna/chalna chahiye, wo yahan likh ke bhejo.\n"
                 "Kam se kam 20 characters ka prompt bhejo.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -18821,16 +18879,16 @@ async def owner_callbacks(client: Client, query):
             DATA["ai_system"] = ""
             save_data()
             await query.answer("System prompt default wapas kar diya ✅")
-            await query.message.edit_text(_owner_prompt_text(),
+            await _panel_edit(client, query, _owner_prompt_text(),
                                           reply_markup=_owner_prompt_keyboard())
         elif action == "give":
             OWNER_PENDING[OWNER_ID] = "give"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "💰 **Coins do** — `<user_id> <amount>` bhejo, jaise: `123456789 500`.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "music":
-            await query.message.edit_text(_owner_music_text(),
+            await _panel_edit(client, query, _owner_music_text(),
                                           reply_markup=_owner_music_keyboard())
         elif action == "music_stopall":
             for cid in list(MUSIC.keys()):
@@ -18841,14 +18899,14 @@ async def owner_callbacks(client: Client, query):
                 st["paused"] = False
                 await _music_leave(cid)
             await query.answer("Sab music band kar diya ✅")
-            await query.message.edit_text(_owner_music_text(),
+            await _panel_edit(client, query, _owner_music_text(),
                                           reply_markup=_owner_music_keyboard())
         elif action == "status":
             import pyrogram as _pg
             dm_users = len(_dm_user_id_set())  # v2.6.48: DM only
             uptime = int(time.time() - START_TIME)
             hrs, rem = divmod(uptime, 3600)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 f"🔄 **Status**\n\n💕 Chulbuli v{VERSION}\n📦 Pyrogram {_pg.__version__}\n"
                 f"⏱️ Uptime: {hrs}h {rem // 60}m\n💬 DM Users: {dm_users} | Groups: {len(DATA['chats'])}\n"
                 f"💾 Data file: {'OK' if os.path.exists(DATA_FILE) else 'fresh'}",
@@ -18858,14 +18916,14 @@ async def owner_callbacks(client: Client, query):
                 ]),
             )
         elif action == "restart":
-            await query.message.edit_text("🔄 Restart ho raha hai… thodi der me wapas aata hun! 🙂")
+            await _panel_edit(client, query, "🔄 Restart ho raha hai… thodi der me wapas aata hun! 🙂")
             await asyncio.sleep(1)
             os._exit(0)
         elif action == "fj":
-            await query.message.edit_text(_fj_text(), reply_markup=_fj_keyboard())
+            await _panel_edit(client, query, _fj_text(), reply_markup=_fj_keyboard())
         elif action == "fjchan":
             OWNER_PENDING[OWNER_ID] = "fjchan"
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 "🔒 **Force-join channel add karo** — channel ka username, link ya ID bhejo.\n"
                 "Jaise: `@channelname`, `https://t.me/channelname`, ya `-1001234567890`.\n"
                 "Bot ko us channel me admin banana mat bhoolna 🙂\n/cancel se rok sakte ho.",
@@ -18877,7 +18935,7 @@ async def owner_callbacks(client: Client, query):
                 c["force_join"] = False
             save_data()
             await query.answer("Channel hata diya ✅ (saare groups me gate OFF)")
-            await query.message.edit_text(_fj_text(), reply_markup=_fj_keyboard())
+            await _panel_edit(client, query, _fj_text(), reply_markup=_fj_keyboard())
         elif action == "cmderrors":
             # v2.6.19: every command error @guarded records lands here.
             if not _CMD_ERRORS:
@@ -18888,13 +18946,13 @@ async def owner_callbacks(client: Client, query):
                     lines.append(f"• {_cmd_error_text(e)}")
                 lines.append("\nNaya error aate hi main tumhe DM bhi kar dungi 🙂")
                 text = "\n".join(lines)
-            await query.message.edit_text(
+            await _panel_edit(client, query, 
                 text,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "betluck":
             # v2.6.62: bet luck setting screen (owner-only, upar gate).
-            await query.message.edit_text(_bet_luck_text(),
+            await _panel_edit(client, query, _bet_luck_text(),
                                           reply_markup=_bet_luck_keyboard())
         elif action.startswith("luck:"):
             # v2.6.62: -10/-5/+5/+10 adjust ya reset; clamp -50..+50.
@@ -18909,14 +18967,14 @@ async def owner_callbacks(client: Client, query):
             sign = f"+{new_luck}" if new_luck > 0 else str(new_luck)
             await query.answer(f"🎲 Bet luck {sign} kar diya ✅",
                                show_alert=True)
-            await query.message.edit_text(_bet_luck_text(),
+            await _panel_edit(client, query, _bet_luck_text(),
                                           reply_markup=_bet_luck_keyboard())
         elif action == "logs" or action.startswith("logs:"):
             # v2.6.57 in-bot logs + AI status; v2.6.63 pagination +
             # Recent Chats tab (owner-only, upar gate hai).
             arg = action.split(":", 1)[1] if ":" in action else ""
             if arg == "chats":
-                await query.message.edit_text(
+                await _panel_edit(client, query, 
                     _recent_chats_text(),
                     reply_markup=_recent_chats_keyboard())
             else:
@@ -18924,16 +18982,28 @@ async def owner_callbacks(client: Client, query):
                     _lpage = int(arg) if arg else 0
                 except ValueError:
                     _lpage = 0
-                await query.message.edit_text(
+                await _panel_edit(client, query, 
                     _logs_text(_lpage),
                     reply_markup=_logs_keyboard(_lpage))
-        elif action == "back":
+        elif action in ("back", "refresh"):
             OWNER_PENDING.pop(OWNER_ID, None)
-            await query.message.edit_text(owner_panel_text(), reply_markup=owner_keyboard())
+            await _panel_edit(client, query, owner_panel_text(), reply_markup=owner_keyboard())
+        else:
+            # Purane panel message ka button jo ab hai hi nahi —
+            # chup mat raho, naya panel khol do.
+            log_event(f"panel unknown action: {action}")
+            await _panel_edit(client, query, owner_panel_text(),
+                              reply_markup=owner_keyboard())
         await query.answer()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        # v2.6.72: chup-chaap mat niglo — log + owner ko saaf batao.
+        print(f"[chulbuli] owner panel {action} failed: {exc!r}")
+        log_event(f"panel {action} fail: {type(exc).__name__}")
         try:
-            await query.answer("Kuch gadbad hui, dobara try karo 🙂")
+            await client.send_message(
+                OWNER_ID,
+                f"⚠️ Panel ka '{action}' button fail hua "
+                f"({type(exc).__name__}) — /start se naya panel kholo 🙂")
         except Exception:  # noqa: BLE001
             pass
 

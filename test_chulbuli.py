@@ -13551,6 +13551,91 @@ async def main():
     B.DATA["recent"].pop(str(_g72b), None)
 
 
+
+    # --- v2.6.72b: Owner Panel buttons (Sanji: kaam kyu nahi kar rahe) ---
+    # dispatch: har own: button data ka branch handler me hai
+    import re as _re72
+    _src72 = open(os.path.expanduser(
+        "~/workspace/bot-copy-3in1/chulbuli-bot/bot.py")).read()
+    _own_data72 = sorted(set(_re72.findall(
+        r'callback_data=f?"own:([a-z_]+)', _src72)))
+    _handler72 = _src72[_src72.index("async def owner_callbacks"):]
+    _handler72 = _handler72[:_handler72.index("async def handle_owner_pending")]
+    _missing72 = [a for a in _own_data72
+                  if f'"{a}"' not in _handler72
+                  and f'"{a}:' not in _handler72
+                  and f'startswith("{a}' not in _handler72
+                  and not (a.startswith("tg_")
+                           and 'startswith("tg_")' in _handler72)
+                  and a not in ("refresh",)]
+    check("v2672 panel har button ka route hai", not _missing72,
+          str(_missing72))
+    check("v2672 panel refresh button + route",
+          any(b.callback_data == "own:refresh"
+              for row in B.owner_keyboard().inline_keyboard for b in row)
+          and '"refresh"' in _handler72)
+    # har main button simulate: edit hota hai, answer ek hi baar
+    class _Q72(FakeCallbackQuery):
+        async def answer(self, text=None, show_alert=False):
+            if self.answers:
+                raise Exception("QUERY_ID_INVALID")
+            self.answers.append((text, show_alert))
+    _panel_ok72 = []
+    for _row72 in B.owner_keyboard().inline_keyboard:
+        for _b72 in _row72:
+            if _b72.callback_data in ("own:export", "own:cleanup",
+                                      "own:gcheck", "own:groups"):
+                continue  # slow/network wale alag se tested hain
+            _m72 = FakeMessage("panel", uid=B.OWNER_ID, name="Sanji",
+                               chat_id=B.OWNER_ID, ctype="private")
+            _q72 = _Q72(_b72.callback_data, uid=B.OWNER_ID, name="Sanji",
+                        message=_m72)
+            await B.owner_callbacks(FakeApp(), _q72)
+            _panel_ok72.append(_m72.text != "panel"
+                               or _b72.callback_data == "own:refresh")
+    check("v2672 panel saare main buttons edit karte hain",
+          all(_panel_ok72) and len(_panel_ok72) >= 15, str(_panel_ok72))
+    # MessageNotModified (same text refresh) = success, mara button nahi
+    class _MNM72(FakeMessage):
+        async def edit_text(self, text, **kwargs):
+            raise B.MessageNotModified("same")
+    _m72b = _MNM72("panel", uid=B.OWNER_ID, name="Sanji",
+                   chat_id=B.OWNER_ID, ctype="private")
+    _q72b = _Q72("own:refresh", uid=B.OWNER_ID, name="Sanji",
+                 message=_m72b)
+    await B.owner_callbacks(FakeApp(), _q72b)
+    check("v2672 panel refresh not-modified success",
+          len(_q72b.answers) == 1, str(_q72b.answers))
+    # markdown parse fail -> plain retry
+    class _MParse72(FakeMessage):
+        async def edit_text(self, text, **kwargs):
+            if kwargs.get("parse_mode") is None:
+                raise Exception("ENTITY_PARSE")
+            self.text = text
+            return self
+    _m72c = _MParse72("panel", uid=B.OWNER_ID, name="Sanji",
+                      chat_id=B.OWNER_ID, ctype="private")
+    await B.owner_callbacks(FakeApp(), _Q72(
+        "own:stats", uid=B.OWNER_ID, name="Sanji", message=_m72c))
+    check("v2672 panel markdown fail plain retry",
+          "Bot Stats" in _m72c.text, _m72c.text[:60])
+    # purana unknown button -> naya panel khulta hai, chup nahi
+    _m72d = FakeMessage("purana panel", uid=B.OWNER_ID, name="Sanji",
+                        chat_id=B.OWNER_ID, ctype="private")
+    await B.owner_callbacks(FakeApp(), _Q72(
+        "own:purana_button", uid=B.OWNER_ID, name="Sanji", message=_m72d))
+    check("v2672 panel unknown button naya panel",
+          "OWNER PANEL" in _m72d.text, _m72d.text[:60])
+    # non-owner ko alert, panel nahi
+    _m72e = FakeMessage("panel", uid=111, name="Tester",
+                        chat_id=111, ctype="private")
+    _q72e = _Q72("own:stats", uid=111, name="Tester", message=_m72e)
+    await B.owner_callbacks(FakeApp(), _q72e)
+    check("v2672 panel non-owner alert",
+          _q72e.answers and _q72e.answers[0][1] is True
+          and _m72e.text == "panel", str(_q72e.answers))
+
+
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
         print("FAILED:", FAIL)
