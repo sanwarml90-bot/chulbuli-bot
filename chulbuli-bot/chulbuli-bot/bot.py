@@ -405,7 +405,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.74"
+VERSION = "2.6.75"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -475,6 +475,41 @@ DEFAULT_USER = {
     "hour_hist": {},  # v2.6.42: per-user IST hour histogram (DM active hour)
     "last_dm_seen": 0, "last_daily_dm": 0, "daily_dm_idx": 0,  # v2.6.42: DM daily
 }
+
+
+# v2.6.75: coins ki upar wali limit. Sanji ne owner panel se saikdo
+# digit wala number de diya tha — itna bada int data/display/JSON me
+# ghus ke bot ko gira raha tha. Ab har jagah clamp: add, load, display.
+MAX_COINS = 999_999_999
+
+
+def clamp_coins(value) -> int:
+    """Kisi bhi coins/bank value ko 0..MAX_COINS ke andar rakho.
+
+    Bahut bade int/str/float bhi safe hain — pehle digit-length dekho,
+    taaki saikdo-digit number par int() conversion hi na atke.
+    """
+    try:
+        if isinstance(value, str):
+            text = value.strip().lstrip("+-").lstrip("0")
+            if len(text) > 9:
+                return MAX_COINS if not value.strip().startswith("-") else 0
+            value = int(value or 0)
+        elif isinstance(value, float):
+            if value != value or value in (float("inf"), float("-inf")):
+                return MAX_COINS if value > 0 else 0
+            value = int(value)
+        else:
+            value = int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(0, min(MAX_COINS, value))
+
+
+def _clamp_user_economy(user: dict) -> None:
+    if isinstance(user, dict):
+        user["coins"] = clamp_coins(user.get("coins", 0))
+        user["bank"] = clamp_coins(user.get("bank", 0))
 
 
 def _blank_data() -> dict:
@@ -553,6 +588,12 @@ def load_data() -> dict:
         data.setdefault("bet_luck", 0)
         if not isinstance(data.get("deleted_group_ids"), list):
             data["deleted_group_ids"] = []
+        # v2.6.75: purana bahut bada coins number (owner panel se gaya
+        # tha) load par hi clamp — warna har start par bot wahi number
+        # leke phir girta. Baaki data jaisa hai waisa rehta hai.
+        if isinstance(data.get("users"), dict):
+            for _u in data["users"].values():
+                _clamp_user_economy(_u)
         return data
     except FileNotFoundError:
         return _blank_data()
@@ -613,6 +654,7 @@ def get_user(uid: int, name: str = "") -> dict:
         return user
     for k, v in DEFAULT_USER.items():
         user.setdefault(k, v)
+    _clamp_user_economy(user)
     if name:
         user["name"] = name
     return user
@@ -640,7 +682,13 @@ def add_xp(user: dict, amount: int) -> None:
 
 
 def add_coins(user: dict, amount: int) -> int:
-    user["coins"] = max(0, int(user.get("coins", 0)) + amount)
+    # Amount bhi clamp: saikdo-digit amount seedha jodna hi crash tha.
+    try:
+        amt = int(amount)
+    except (TypeError, ValueError, OverflowError):
+        amt = 0
+    amt = max(-MAX_COINS, min(MAX_COINS, amt))
+    user["coins"] = clamp_coins(clamp_coins(user.get("coins", 0)) + amt)
     return user["coins"]
 
 
@@ -655,7 +703,7 @@ def coin_rank(uid: int) -> int:
 
 
 def fmt_coins(n: int) -> str:
-    return f"${n:,}"
+    return f"${clamp_coins(n):,}"
 
 
 # ---------------------------------------------------------------------------
@@ -2455,7 +2503,7 @@ async def cmd_deposit(client: Client, message: Message):
         await safe_reply(message, "Wallet me itne coins nahi hain 😅")
         return
     add_coins(user, -amount)
-    user["bank"] = int(user.get("bank", 0)) + amount
+    user["bank"] = clamp_coins(clamp_coins(user.get("bank", 0)) + clamp_coins(amount))
     save_data()
     await safe_reply(message, f"🏦 Bank me **{fmt_coins(amount)}** jama ho gaye! Bank balance: {fmt_coins(user['bank'])}")
 
@@ -2480,7 +2528,7 @@ async def cmd_withdraw(client: Client, message: Message):
     if int(user.get("bank", 0)) < amount:
         await safe_reply(message, "Bank me itne paise nahi hain 😅")
         return
-    user["bank"] -= amount
+    user["bank"] = clamp_coins(clamp_coins(user.get("bank", 0)) - clamp_coins(amount))
     add_coins(user, amount)
     save_data()
     await safe_reply(message, f"🏦 Bank se **{fmt_coins(amount)}** nikaal liye! Wallet: {fmt_coins(user['coins'])}")
@@ -19192,6 +19240,7 @@ async def handle_owner_pending(message: Message) -> bool:
             await safe_reply(message, "Format: `<user_id> <amount>` — jaise `123456789 500` 🙂")
             return True
         OWNER_PENDING.pop(OWNER_ID, None)
+        amount = max(-MAX_COINS, min(MAX_COINS, amount))
         u = get_user(uid)
         new_bal = add_coins(u, amount)
         save_data()

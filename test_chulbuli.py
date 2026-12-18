@@ -9571,7 +9571,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2665 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -12389,7 +12389,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.74", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION >= "2.6.74", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12517,7 +12517,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.74", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION >= "2.6.74", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12572,7 +12572,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.74", B.VERSION)
+    check("v2665 version", B.VERSION >= "2.6.74", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12649,7 +12649,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2666 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12801,7 +12801,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2667 version bumped", B.VERSION >= "2.6.74", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12947,7 +12947,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13204,7 +13204,7 @@ async def main():
 
 
     # ---- v2.6.69: short group replies, AI sawal band, game invite band ----
-    check("v2669 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2669 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     _long69 = ("arre waah ye to bahut hi mazedaar baat hai yaar sach me. "
                "tum hamesha aisi hi funny baatein karte ho group me. "
                "mujhe to hasi aa gayi sunke sach me bahut zyada.")
@@ -13303,7 +13303,7 @@ async def main():
     B._ai_key_for = _real_key69
 
     # ---- v2.6.70: auto math wapas, challenge band hi rahega ----
-    check("v2670 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2670 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     check("v2670 blank data auto math on, challenge off",
           B._blank_data()["toggles"]["auto_math"] is True
           and B._blank_data()["toggles"]["auto_challenge"] is False)
@@ -13361,7 +13361,7 @@ async def main():
     B.DATA["recent"] = {}
 
     # --- v2.6.71: kata reply + punctuation + seedha gaali (Sanji live) ---
-    check("v2671 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2671 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     check("v2671 exact live fragment fixed",
           B._fix_truncated_tail("wahi jo tune suna, d") == "wahi jo tune suna",
           B._fix_truncated_tail("wahi jo tune suna, d"))
@@ -13439,7 +13439,7 @@ async def main():
 
 
     # --- v2.6.72: pehle last chats padho fir reply (Sanji Prince case) ---
-    check("v2672 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2672 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     check("v2672 short msg detection",
           B._is_short_context_msg("??") and B._is_short_context_msg("haa")
           and B._is_short_context_msg("kyu")
@@ -13645,7 +13645,7 @@ async def main():
     # Fix: raw handler ContinuePropagation raise karta hai. Ye test
     # handler ko seedha NAHI bulata — poori dispatcher chain (asli
     # groups, asli order, asli regex filters) simulate karta hai.
-    check("v2673 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2673 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     from pyrogram.handlers import (CallbackQueryHandler as _CBH73,
                                    RawUpdateHandler as _RUH73)
     from pyrogram.types import CallbackQuery as _CQ73, User as _User73
@@ -13727,7 +13727,7 @@ async def main():
     # Sanji live 2026-12-18: "dm me batane ka kya shauk hai yahan
     # sabke samne bol na agar dam hai" — bahut rude, DM se hi users
     # aate hain.
-    check("v2674 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    check("v2674 version bumped", B.VERSION >= "2.6.74", B.VERSION)
     _dm_taunts74 = [
         "dm me batane ka kya shauk hai yahan sabke samne bol na agar dam hai 😏",
         "sabke samne bol na, dm me kyu chhup raha hai",
@@ -13774,6 +13774,30 @@ async def main():
     check("v2674 normal sweet reply pass",
           B._ai_reply_ok("arre waah, tumse baat karke mood achha ho gaya",
                          "hello", chat_type="group"))
+
+    # --- v2.6.75: coins limit (saikdo-digit number crash fix) ---
+    check("v2675 version", B.VERSION == "2.6.75", B.VERSION)
+    _huge = int("9" * 500)
+    _u75 = {"coins": 1000, "bank": 0}
+    check("v2675 add_coins huge amount clamp",
+          B.add_coins(_u75, _huge) == B.MAX_COINS)
+    check("v2675 add_coins huge negative floor 0",
+          B.add_coins(_u75, -_huge) == 0)
+    check("v2675 clamp huge str/int/float",
+          B.clamp_coins("9" * 500) == B.MAX_COINS
+          and B.clamp_coins(_huge) == B.MAX_COINS
+          and B.clamp_coins(float("inf")) == B.MAX_COINS
+          and B.clamp_coins(-5) == 0 and B.clamp_coins("abc") == 0)
+    check("v2675 fmt huge safe chhota",
+          B.fmt_coins(_huge) == "$999,999,999"
+          and len(B.fmt_coins(_huge)) < 20)
+    _u75b = {"coins": _huge, "bank": _huge}
+    B._clamp_user_economy(_u75b)
+    check("v2675 purana bada balance load-clamp",
+          _u75b == {"coins": B.MAX_COINS, "bank": B.MAX_COINS})
+    check("v2675 normal coins waisa hi",
+          B.add_coins({"coins": 100}, 50) == 150)
+
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
