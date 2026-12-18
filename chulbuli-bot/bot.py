@@ -52,6 +52,11 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+# v2.6.76: coins par koi limit nahi (Sanji) — saikdo/hazaaro digit wale
+# number bhi int<->str aur JSON me bina Python ki digit-limit ke chalein.
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
+
 # ---------------------------------------------------------------------------
 # In-bot log buffer (v2.6.57 Owner Panel 📜 Logs; v2.6.63 — Sanji:
 # "logs wale me sabhi logs dikhne chahiye, jo jo railway par dikhta
@@ -405,7 +410,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.75"
+VERSION = "2.6.76"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -477,39 +482,33 @@ DEFAULT_USER = {
 }
 
 
-# v2.6.75: coins ki upar wali limit. Sanji ne owner panel se saikdo
-# digit wala number de diya tha — itna bada int data/display/JSON me
-# ghus ke bot ko gira raha tha. Ab har jagah clamp: add, load, display.
-MAX_COINS = 999_999_999
+# v2.6.76 (Sanji: "coins me limit mat lagao"): coins/bank par upar ki
+# koi limit NAHI — jitna bada number diya, utna hi rahega (add/set/
+# bank/load sab jagah). Crash asal me display se tha: saikdo-digit
+# balance message me ghus ke Telegram MESSAGE_TOO_LONG kar raha tha.
+# Isliye suraksha sirf display/message par hai (fmt_coins chhota
+# scientific style, safe_reply lambai kata hua) — balance par nahi.
+def normalize_coins(value) -> int:
+    """Coins/bank value ko int banao, bina kisi upar ki limit ke.
 
-
-def clamp_coins(value) -> int:
-    """Kisi bhi coins/bank value ko 0..MAX_COINS ke andar rakho.
-
-    Bahut bade int/str/float bhi safe hain — pehle digit-length dekho,
-    taaki saikdo-digit number par int() conversion hi na atke.
+    Sirf negative/garbage ko 0 rakho; bada number jaisa hai waisa.
     """
     try:
-        if isinstance(value, str):
-            text = value.strip().lstrip("+-").lstrip("0")
-            if len(text) > 9:
-                return MAX_COINS if not value.strip().startswith("-") else 0
-            value = int(value or 0)
-        elif isinstance(value, float):
+        if isinstance(value, float):
             if value != value or value in (float("inf"), float("-inf")):
-                return MAX_COINS if value > 0 else 0
+                return 0
             value = int(value)
         else:
             value = int(value or 0)
     except (TypeError, ValueError, OverflowError):
         return 0
-    return max(0, min(MAX_COINS, value))
+    return max(0, value)
 
 
-def _clamp_user_economy(user: dict) -> None:
+def _normalize_user_economy(user: dict) -> None:
     if isinstance(user, dict):
-        user["coins"] = clamp_coins(user.get("coins", 0))
-        user["bank"] = clamp_coins(user.get("bank", 0))
+        user["coins"] = normalize_coins(user.get("coins", 0))
+        user["bank"] = normalize_coins(user.get("bank", 0))
 
 
 def _blank_data() -> dict:
@@ -588,12 +587,12 @@ def load_data() -> dict:
         data.setdefault("bet_luck", 0)
         if not isinstance(data.get("deleted_group_ids"), list):
             data["deleted_group_ids"] = []
-        # v2.6.75: purana bahut bada coins number (owner panel se gaya
-        # tha) load par hi clamp — warna har start par bot wahi number
-        # leke phir girta. Baaki data jaisa hai waisa rehta hai.
+        # v2.6.76: purana bahut bada coins number load par jaisa hai
+        # waisa hi rahega (koi limit nahi) — display safe hai, isliye
+        # bot us number se nahi girega.
         if isinstance(data.get("users"), dict):
             for _u in data["users"].values():
-                _clamp_user_economy(_u)
+                _normalize_user_economy(_u)
         return data
     except FileNotFoundError:
         return _blank_data()
@@ -654,7 +653,7 @@ def get_user(uid: int, name: str = "") -> dict:
         return user
     for k, v in DEFAULT_USER.items():
         user.setdefault(k, v)
-    _clamp_user_economy(user)
+    _normalize_user_economy(user)
     if name:
         user["name"] = name
     return user
@@ -682,13 +681,12 @@ def add_xp(user: dict, amount: int) -> None:
 
 
 def add_coins(user: dict, amount: int) -> int:
-    # Amount bhi clamp: saikdo-digit amount seedha jodna hi crash tha.
+    # Amount par bhi koi limit nahi — bada number seedha judta hai.
     try:
         amt = int(amount)
     except (TypeError, ValueError, OverflowError):
         amt = 0
-    amt = max(-MAX_COINS, min(MAX_COINS, amt))
-    user["coins"] = clamp_coins(clamp_coins(user.get("coins", 0)) + amt)
+    user["coins"] = max(0, normalize_coins(user.get("coins", 0)) + amt)
     return user["coins"]
 
 
@@ -703,7 +701,16 @@ def coin_rank(uid: int) -> int:
 
 
 def fmt_coins(n: int) -> str:
-    return f"${clamp_coins(n):,}"
+    """Balance dikhao — chhota number pura, bada number scientific.
+
+    Balance kitna bhi bada ho, display hamesha chhota rahega taaki
+    Telegram MESSAGE_TOO_LONG kabhi na aaye (v2.6.76).
+    """
+    value = normalize_coins(n)
+    text = str(value)
+    if len(text) <= 15:
+        return f"${value:,}"
+    return f"${text[0]}.{text[1:3]}e+{len(text) - 1}"
 
 
 # ---------------------------------------------------------------------------
@@ -1242,7 +1249,20 @@ app = Client(
 )
 
 
+def _safe_message_text(text, limit: int = 4000) -> str:
+    """Telegram ki 4096-char limit se pehle message kaat do (v2.6.76).
+
+    Bada coins number ya lamba text kabhi MESSAGE_TOO_LONG se bot ko
+    na roke — kata hua message jayega, bot chalta rahega.
+    """
+    text = "" if text is None else str(text)
+    if len(text) <= limit:
+        return text
+    return text[:limit - 1].rstrip() + "…"
+
+
 async def safe_reply(message: Message, text: str, **kwargs):
+    text = _safe_message_text(text)
     markup = kwargs.get("reply_markup")
     if _markup_has_web_app(markup):
         # v2.4.1 — a web_app button is rejected over Pyrogram MTProto
@@ -1403,7 +1423,7 @@ def _botapi_call_sync(method: str, params: dict) -> dict:
 async def _botapi_send_message(chat_id: int, text: str, reply_markup=None,
                                reply_to_message_id: int | None = None) -> dict:
     """Send via Bot API HTTP. Returns the result dict (has message_id)."""
-    params = {"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}
+    params = {"chat_id": chat_id, "text": _safe_message_text(text), "parse_mode": "Markdown"}
     if reply_markup is not None:
         params["reply_markup"] = _markup_to_botapi(reply_markup)
     if reply_to_message_id is not None:
@@ -1426,7 +1446,7 @@ async def _botapi_send_message(chat_id: int, text: str, reply_markup=None,
 async def _botapi_edit_message_text(chat_id: int, message_id: int, text: str,
                                     reply_markup=None) -> dict:
     """Edit via Bot API HTTP. Returns the result dict."""
-    params = {"chat_id": chat_id, "message_id": message_id, "text": text,
+    params = {"chat_id": chat_id, "message_id": message_id, "text": _safe_message_text(text),
               "parse_mode": "Markdown"}
     if reply_markup is not None:
         params["reply_markup"] = _markup_to_botapi(reply_markup)
@@ -1444,6 +1464,7 @@ async def _botapi_edit_message_text(chat_id: int, message_id: int, text: str,
 
 async def _safe_edit(message, text: str, **kwargs):
     """Edit a bot message, routing web_app markups via the Bot API (v2.4.1)."""
+    text = _safe_message_text(text)
     markup = kwargs.get("reply_markup")
     if _markup_has_web_app(markup):
         try:
@@ -2503,7 +2524,7 @@ async def cmd_deposit(client: Client, message: Message):
         await safe_reply(message, "Wallet me itne coins nahi hain 😅")
         return
     add_coins(user, -amount)
-    user["bank"] = clamp_coins(clamp_coins(user.get("bank", 0)) + clamp_coins(amount))
+    user["bank"] = normalize_coins(user.get("bank", 0)) + normalize_coins(amount)
     save_data()
     await safe_reply(message, f"🏦 Bank me **{fmt_coins(amount)}** jama ho gaye! Bank balance: {fmt_coins(user['bank'])}")
 
@@ -2528,7 +2549,7 @@ async def cmd_withdraw(client: Client, message: Message):
     if int(user.get("bank", 0)) < amount:
         await safe_reply(message, "Bank me itne paise nahi hain 😅")
         return
-    user["bank"] = clamp_coins(clamp_coins(user.get("bank", 0)) - clamp_coins(amount))
+    user["bank"] = max(0, normalize_coins(user.get("bank", 0)) - normalize_coins(amount))
     add_coins(user, amount)
     save_data()
     await safe_reply(message, f"🏦 Bank se **{fmt_coins(amount)}** nikaal liye! Wallet: {fmt_coins(user['coins'])}")
@@ -19240,7 +19261,6 @@ async def handle_owner_pending(message: Message) -> bool:
             await safe_reply(message, "Format: `<user_id> <amount>` — jaise `123456789 500` 🙂")
             return True
         OWNER_PENDING.pop(OWNER_ID, None)
-        amount = max(-MAX_COINS, min(MAX_COINS, amount))
         u = get_user(uid)
         new_bal = add_coins(u, amount)
         save_data()

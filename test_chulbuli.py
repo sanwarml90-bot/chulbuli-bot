@@ -12947,7 +12947,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13775,29 +13775,31 @@ async def main():
           B._ai_reply_ok("arre waah, tumse baat karke mood achha ho gaya",
                          "hello", chat_type="group"))
 
-    # --- v2.6.75: coins limit (saikdo-digit number crash fix) ---
-    check("v2675 version", B.VERSION == "2.6.75", B.VERSION)
+    # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
+    check("v2676 version", B.VERSION == "2.6.76", B.VERSION)
     _huge = int("9" * 500)
-    _u75 = {"coins": 1000, "bank": 0}
-    check("v2675 add_coins huge amount clamp",
-          B.add_coins(_u75, _huge) == B.MAX_COINS)
-    check("v2675 add_coins huge negative floor 0",
-          B.add_coins(_u75, -_huge) == 0)
-    check("v2675 clamp huge str/int/float",
-          B.clamp_coins("9" * 500) == B.MAX_COINS
-          and B.clamp_coins(_huge) == B.MAX_COINS
-          and B.clamp_coins(float("inf")) == B.MAX_COINS
-          and B.clamp_coins(-5) == 0 and B.clamp_coins("abc") == 0)
-    check("v2675 fmt huge safe chhota",
-          B.fmt_coins(_huge) == "$999,999,999"
-          and len(B.fmt_coins(_huge)) < 20)
-    _u75b = {"coins": _huge, "bank": _huge}
-    B._clamp_user_economy(_u75b)
-    check("v2675 purana bada balance load-clamp",
-          _u75b == {"coins": B.MAX_COINS, "bank": B.MAX_COINS})
-    check("v2675 normal coins waisa hi",
+    _u76 = {"coins": 1000, "bank": 0}
+    check("v2676 add_coins huge amount pura judta hai",
+          B.add_coins(_u76, _huge) == 1000 + _huge)
+    check("v2676 add_coins huge negative floor 0",
+          B.add_coins(_u76, -_huge * 2) == 0)
+    check("v2676 normalize huge str/int bina limit",
+          B.normalize_coins("9" * 500) == _huge
+          and B.normalize_coins(_huge) == _huge
+          and B.normalize_coins(-5) == 0 and B.normalize_coins("abc") == 0)
+    check("v2676 fmt huge scientific chhota",
+          B.fmt_coins(_huge) == "$9.99e+499"
+          and len(B.fmt_coins(_huge)) < 20
+          and B.fmt_coins(1234567) == "$1,234,567")
+    _u76b = {"coins": _huge, "bank": _huge}
+    B._normalize_user_economy(_u76b)
+    check("v2676 purana bada balance load par waisa hi",
+          _u76b == {"coins": _huge, "bank": _huge})
+    check("v2676 safe message lambai kata hua",
+          len(B._safe_message_text("9" * 10000)) <= 4000
+          and B._safe_message_text("chhota") == "chhota")
+    check("v2676 normal coins waisa hi",
           B.add_coins({"coins": 100}, 50) == 150)
-
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
