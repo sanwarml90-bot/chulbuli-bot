@@ -9571,7 +9571,7 @@ async def main():
     # ---- v2.6.48: groups fix, bot-added DM, DM-only visibility, 12h check ----
     from pyrogram.enums import ChatMemberStatus as _CMS48, ChatType as _CT48
     from types import SimpleNamespace as _NS48
-    check("v2665 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2665 version bumped", B.VERSION == "2.6.74", B.VERSION)
     # (a) status classification: enum (live Pyrogram) + Bot API strings
     check("classify enum statuses",
           B._classify_member_status(_CMS48.ADMINISTRATOR) == "admin"
@@ -12389,7 +12389,7 @@ async def main():
     _saved_mem63 = json.loads(json.dumps(B.DATA.get("memory", {})))
     _saved_users63 = json.loads(json.dumps(B.DATA.get("users", {})))
     try:
-        check("v2663 logs section (version v2665)", B.VERSION == "2.6.73", B.VERSION)
+        check("v2663 logs section (version v2665)", B.VERSION == "2.6.74", B.VERSION)
         # capture: print + stderr + logging + structured, duplicate nahi
         B._LOG_BUFFER.clear()
         print("[chulbuli] v2663 print capture line")
@@ -12517,7 +12517,7 @@ async def main():
     # (Sanji live feedback: "jyada hi rude baate kar rahi hai or jyada
     # emojis use kar rahi hai, sahi kro ise. Or iska fake details do
     # taki har bar galat na bataye jese address ect.")
-    check("v2664 section (version v2665)", B.VERSION == "2.6.73", B.VERSION)
+    check("v2664 section (version v2665)", B.VERSION == "2.6.74", B.VERSION)
     # gate: normal mode rude/gaali reject, sweet pass
     check("v2664 gate rejects rude normal",
           not B._ai_reply_ok("chal nikal, pehle khud ko program kar le", "hi")
@@ -12572,7 +12572,7 @@ async def main():
 
 
     # ---- v2.6.65: greeting auto-reply + bigger memory + cross DM/group ----
-    check("v2665 version", B.VERSION == "2.6.73", B.VERSION)
+    check("v2665 version", B.VERSION == "2.6.74", B.VERSION)
     _greet_yes65 = ["hii", "hi", "helo", "hello", "helloo", "hey", "hlo",
                     "hiii chulbuli", "hello guys", "namaste", "namaste ji",
                     "good morning", "good night sabko", "ram ram", "gm",
@@ -12649,7 +12649,7 @@ async def main():
           and B._cross_context_block(None, "group", "X") == "")
 
     # ---- v2.6.66: music multi-source chain + fixes ----
-    check("v2666 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2666 version bumped", B.VERSION == "2.6.74", B.VERSION)
     check("v2666 chain order",
           B.MUSIC_SOURCE_CHAIN == ("youtube", "jiosaavn", "soundcloud", "archive"),
           str(B.MUSIC_SOURCE_CHAIN))
@@ -12801,7 +12801,7 @@ async def main():
     # yet owner DM said youtube_blocked — the VC error was swallowed by
     # the download-fallback retry. Now classified assistant_not_in_group /
     # vc_join_failed, never a source label, no next-source retry.
-    check("v2667 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2667 version bumped", B.VERSION == "2.6.74", B.VERSION)
 
     class ChannelPrivate(Exception):
         pass
@@ -12947,7 +12947,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13204,7 +13204,7 @@ async def main():
 
 
     # ---- v2.6.69: short group replies, AI sawal band, game invite band ----
-    check("v2669 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2669 version bumped", B.VERSION == "2.6.74", B.VERSION)
     _long69 = ("arre waah ye to bahut hi mazedaar baat hai yaar sach me. "
                "tum hamesha aisi hi funny baatein karte ho group me. "
                "mujhe to hasi aa gayi sunke sach me bahut zyada.")
@@ -13303,7 +13303,7 @@ async def main():
     B._ai_key_for = _real_key69
 
     # ---- v2.6.70: auto math wapas, challenge band hi rahega ----
-    check("v2670 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2670 version bumped", B.VERSION == "2.6.74", B.VERSION)
     check("v2670 blank data auto math on, challenge off",
           B._blank_data()["toggles"]["auto_math"] is True
           and B._blank_data()["toggles"]["auto_challenge"] is False)
@@ -13361,7 +13361,7 @@ async def main():
     B.DATA["recent"] = {}
 
     # --- v2.6.71: kata reply + punctuation + seedha gaali (Sanji live) ---
-    check("v2671 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2671 version bumped", B.VERSION == "2.6.74", B.VERSION)
     check("v2671 exact live fragment fixed",
           B._fix_truncated_tail("wahi jo tune suna, d") == "wahi jo tune suna",
           B._fix_truncated_tail("wahi jo tune suna, d"))
@@ -13439,7 +13439,7 @@ async def main():
 
 
     # --- v2.6.72: pehle last chats padho fir reply (Sanji Prince case) ---
-    check("v2672 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2672 version bumped", B.VERSION == "2.6.74", B.VERSION)
     check("v2672 short msg detection",
           B._is_short_context_msg("??") and B._is_short_context_msg("haa")
           and B._is_short_context_msg("kyu")
@@ -13645,7 +13645,7 @@ async def main():
     # Fix: raw handler ContinuePropagation raise karta hai. Ye test
     # handler ko seedha NAHI bulata — poori dispatcher chain (asli
     # groups, asli order, asli regex filters) simulate karta hai.
-    check("v2673 version bumped", B.VERSION == "2.6.73", B.VERSION)
+    check("v2673 version bumped", B.VERSION == "2.6.74", B.VERSION)
     from pyrogram.handlers import (CallbackQueryHandler as _CBH73,
                                    RawUpdateHandler as _RUH73)
     from pyrogram.types import CallbackQuery as _CQ73, User as _User73
@@ -13721,6 +13721,59 @@ async def main():
         _raw_cont73 = True
     check("v2673 raw handler ContinuePropagation raise karta hai",
           _raw_cont73)
+
+
+    # --- v2.6.74: DM pe chid/taunt band, sweet tone aur strong ---
+    # Sanji live 2026-12-18: "dm me batane ka kya shauk hai yahan
+    # sabke samne bol na agar dam hai" — bahut rude, DM se hi users
+    # aate hain.
+    check("v2674 version bumped", B.VERSION == "2.6.74", B.VERSION)
+    _dm_taunts74 = [
+        "dm me batane ka kya shauk hai yahan sabke samne bol na agar dam hai 😏",
+        "sabke samne bol na, dm me kyu chhup raha hai",
+        "himmat hai to yahan bol, dm ka shauk kyu hai",
+        "dm me bolne ka kya shauk hai tumhe",
+    ]
+    check("v2674 dm taunt gate exact live line + variants",
+          all(B._is_dm_taunt(x) for x in _dm_taunts74)
+          and all(not B._ai_reply_ok(x, "dm me baat karte hai",
+                                     chat_type="group")
+                  for x in _dm_taunts74))
+    check("v2674 dm taunt gaali mode me bhi reject",
+          not B._ai_reply_ok(_dm_taunts74[0], "abe saale",
+                             chat_type="group", roast_back=True))
+    check("v2674 challenge lines normal chat me rude gate",
+          B._reply_too_rude("agar dam hai to bol ke dikha")
+          and not B._ai_reply_ok("himmat hai to yahan bol na",
+                                 "hello", chat_type="group"))
+    _dm_sweet74 = [B.chat_reply_text(x) for x in (
+        "dm me baat karte hai", "tumse dm me kuch batana hai",
+        "chulbuli dm me aaja", "inbox me baat karein")]
+    check("v2674 dm mention pe sweet canned jawab, taunt nahi",
+          all(x in B.CHAT_DM for x in _dm_sweet74)
+          and all(not B._is_dm_taunt(x) and not B._reply_too_rude(x)
+                  for x in _dm_sweet74), str(_dm_sweet74))
+    check("v2674 sweet dm AI reply gate pass",
+          B._ai_reply_ok("haa aaja DM me, wahan aaram se baat karte hain",
+                         "dm me baat karte hai", chat_type="group"))
+    _pools74 = (B.CHAT_DM + B.CHAT_DEFAULT + B.CHAT_HOW + B.CHAT_GREET
+                + B.DM_INVITE_LINES)
+    check("v2674 canned pools dm-taunt/challenge clean",
+          all(not B._is_dm_taunt(x) for x in _pools74),
+          str([x for x in _pools74 if B._is_dm_taunt(x)]))
+    check("v2674 prompt DM positive + taunt band",
+          "DM HAMESHA POSITIVE" in B.AI_SYSTEM
+          and "haa aaja DM me" in B.AI_SYSTEM
+          and "DM pe chidna" in B.HUMAN_IDENTITY_RULES
+          and "DM hamesha positive" in B.CHARACTER_CARD)
+    check("v2674 gaali-back ab bhi gaali ke saath pass",
+          B._ai_reply_ok("abe saale bakchod, gaali deke hero ban raha hai",
+                         "abe chutiye", chat_type="group",
+                         roast_back=True)
+          and B.is_gaali_text(B.chat_reply_text("abe saale chutiye")))
+    check("v2674 normal sweet reply pass",
+          B._ai_reply_ok("arre waah, tumse baat karke mood achha ho gaya",
+                         "hello", chat_type="group"))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

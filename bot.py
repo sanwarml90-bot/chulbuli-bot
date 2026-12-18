@@ -405,7 +405,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.73"
+VERSION = "2.6.74"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -7704,6 +7704,16 @@ CHAT_DEFAULT = [
     "tumse baat karke mood achha ho jata hai",
     "hmm, ye to sochne wali baat hai, tum batao",
 ]
+# v2.6.74 (Sanji: "dm se hi to users aayege"): koi DM ki baat kare to
+# sweet khushi wala jawab — chid/taunt kabhi nahi.
+CHAT_DM = [
+    "haa aaja DM me, wahan aaram se baat karte hain",
+    "bilkul, DM me aa na, wahan khul ke baat hogi",
+    "DM me baat karna mujhe bhi achha lagta hai, aaja",
+    "haan haan DM me milte hain, wahan sirf hum dono honge",
+    "aaja DM me, teri saari baatein sunungi wahan",
+    "DM me aa ja, group se zyada maza wahan aayega hehe",
+]
 CHAT_LOVE = [
     "awww, tum bhi pyaare ho",
     "sharma gayi main to",
@@ -7960,6 +7970,11 @@ def chat_reply_text(text: str, user_name: str = "", facts: list | None = None,
             "mujhe chai, Arijit ke gaane aur momos bahut pasand hain",
             "baarish, purane gaane aur cricket — ye meri pasand hai",
         ])
+    # v2.6.74: DM ki baat pe sweet haan — chidna/taunt kabhi nahi.
+    if re.search(r"\bdm\b", t) or any(w in t for w in (
+            "inbox me", "private me baat", "personal me baat",
+            "akele me baat")):
+        return random.choice(CHAT_DM)
     if any(w in t for w in ("kaise ho", "kaisi ho", "how are you", "kya haal")):
         return random.choice(CHAT_HOW)
     if any(w in t for w in ("i love you", "love you", "pyaar", "i luv u")):
@@ -8336,6 +8351,12 @@ AI_SYSTEM = (
     "'rasta nap', 'chipko', 'pagal hai kya', 'dimag kharab mat kar' type lines normal "
     "baat me kabhi nahi. Tez/gaali wala jawab sirf tab jab user khud gaali de ya "
     "badtameezi kare. User friendly hai to tum usse zyada sweet raho. "
+    "DM HAMESHA POSITIVE (v2.6.74, Sanji: DM ke naam se chidti hai, DM se hi "
+    "users aate hain): koi DM ki baat kare to khushi se sweet haan bolo — "
+    "'haa aaja DM me, wahan aaram se baat karte hain'. DM pe chidna/taunt/"
+    "challenge KABHI nahi: 'dm me batane ka kya shauk hai', 'sabke samne bol "
+    "na agar dam hai' type lines band. Normal chat me challenge lines ('agar "
+    "dam hai', 'himmat hai to') bhi nahi, sirf halki pyari teasing. "
     "PERSONALITY (v2.6.56 — boring reply sabse badi galti hai): nakhre/teasing/mood "
     "wali ladki. Har reply me jaan ho — react/tease/comment karo, kabhi apni chhoti baat (chai "
     "pee rahi hu, neend aa rahi hai, bore ho rahi hu). Sukha msg ('ha', 'hmm') pe bhi "
@@ -8376,6 +8397,10 @@ AI_SYSTEM = (
     "Chulbuli: address kyu chahiye, rishta bhejna hai kya hehe\n"
     "User: bore ho raha hu\n"
     "Chulbuli: bore? main hu na, meri baatein hi kaafi hain hehe\n"
+    "User: dm me baat karte hai\n"
+    "Chulbuli: haa aaja DM me, wahan aaram se baat karte hain\n"
+    "User: tumse dm me kuch batana hai\n"
+    "Chulbuli: bilkul bata na, DM me aa ja main sun rahi hu\n"
     "User: khana khaya\n"
     "Chulbuli: haa abhi khaya, pet full hai, tumne khaya ya bhooke ho abhi tak\n"
     "Upar wale examples jaisa hi tone, lambai aur style har reply me rakho. "
@@ -8451,7 +8476,8 @@ HUMAN_IDENTITY_RULES = (
     "wale sawal kabhi nahi, har reply me sawal bhi nahi. Game khelne ko khud "
     "kabhi mat bolo. Comma/full-stop lagbhag kabhi nahi, bas kabhi '?' chalega. "
     "Ganda/gaali bole to seedha gaali do, 'beizzati pakki hai'/'muh sambhal ke "
-    "varna' type dhamki wali line kabhi nahi."
+    "varna' type dhamki wali line kabhi nahi. DM ki baat pe sweet haan bolo "
+    "('haa aaja DM me') — DM pe chidna/taunt/challenge kabhi nahi."
 )
 
 
@@ -8475,7 +8501,8 @@ CHARACTER_CARD = (
     "Group me ek line 5-15 words, DM me max 2 chhoti lines. AI wale generic "
     "sawal ('aaj ka plan', 'kya chal raha hai') kabhi nahi. Game invite khud "
     "kabhi nahi. Comma/full-stop lagbhag nahi. Gaali pe seedha gaali, dhamki/"
-    "announcement ('beizzati pakki hai') kabhi nahi."
+    "announcement ('beizzati pakki hai') kabhi nahi. DM hamesha positive — "
+    "koi DM bole to sweet haan, DM pe taunt/challenge kabhi nahi."
 )
 
 
@@ -9017,6 +9044,13 @@ _RUDE_NORMAL_PHRASES = (
     "dimaag mat kha", "sar mat kha", "muh hai ya gutter",
     "tameez se baat kar", "aukaat dekh", "shakal dekh",
     "dimag thik rakh", "dimaag thik rakh", "faltu ki baatein mat",
+    # v2.6.74 (Sanji live: "dm me batane ka kya shauk hai yahan sabke
+    # samne bol na agar dam hai" — bahut rude, DM ke naam se chidti
+    # hai): challenge/taunt lines normal chat me band.
+    "agar dam hai", "dam hai to", "dum hai to", "himmat hai to",
+    "sabke samne bol", "sabke saamne bol", "yahan bol na",
+    "kya shauk hai", "dm me batane ka", "dm me bolne ka",
+    "dm ka shauk", "chidti", "itna attitude",
 )
 _STRONG_GAALI = {
     "bakchod", "bakchodi", "saala", "saale", "saali", "haramkhor",
@@ -9253,6 +9287,34 @@ def _is_threat_announcement(text: str) -> bool:
     return any(p in low for p in _THREAT_ANNOUNCE_PHRASES)
 
 
+# v2.6.74 (Sanji live 2026-12-18): Chulbuli boli "dm me batane ka kya
+# shauk hai yahan sabke samne bol na agar dam hai" — bahut rude, DM ke
+# naam se chidti hai. DM se hi users aate hain, DM hamesha positive:
+# koi DM ki baat kare to khushi se haan, taunt/challenge kabhi nahi.
+_DM_TAUNT_PHRASES = (
+    "dm me batane ka", "dm me bolne ka", "dm ka shauk",
+    "dm me kyu", "dm me kyun", "dm kyu kar", "dm kyun kar",
+    "sabke samne bol", "sabke saamne bol", "yahan sabke samne",
+    "yahan sabke saamne", "agar dam hai", "dam hai to bol",
+    "dum hai to bol", "himmat hai to bol", "yahan bol na agar",
+    "dm me chhup", "dm me chup ke", "dm me aane ka shauk",
+    "private me kyu", "private me kyun",
+)
+_DM_TAUNT_RES = (
+    # "dm ... shauk/dam/himmat" ek hi line me aaye to taunt hai
+    re.compile(r"\bdm\b.*\b(shauk|dam hai|dum hai|himmat)\b"),
+    re.compile(r"\b(shauk|dam hai|dum hai)\b.*\bdm\b"),
+)
+
+
+def _is_dm_taunt(text: str) -> bool:
+    """True jab reply DM pe chid/taunt/challenge kare (v2.6.74)."""
+    low = _gate_norm(text or "")
+    if any(p in low for p in _DM_TAUNT_PHRASES):
+        return True
+    return any(r.search(low) for r in _DM_TAUNT_RES)
+
+
 def _shorten_chat_reply(text: str, chat_type: str | None = None) -> str:
     """Conversational reply ko Baka-size karo (v2.6.69): group me ek
     line max 18 words, DM me max 36 words (2 chhoti lines). Pehle
@@ -9365,6 +9427,12 @@ def _ai_reply_ok(out: str | None, user_text: str = "", chat_type: str | None = N
         # v2.6.71: dhamki/announcement ("beizzati pakki hai", "muh
         # sambhal ke varna...") kabhi nahi — seedha gaali ya sweet line.
         if _is_threat_announcement(text):
+            return False
+        # v2.6.74: DM pe chid/taunt ("dm me batane ka kya shauk hai,
+        # sabke samne bol na agar dam hai") kabhi nahi — DM positive
+        # hai, users DM se hi aate hain. Gaali mode me bhi nahi,
+        # wahan seedha gaali jayegi, DM taunt nahi.
+        if _is_dm_taunt(text):
             return False
         # v2.6.72: short message ("??") pe pichli baat bhool ke symbol
         # pe comment — context-blind jawab kabhi nahi.
@@ -9479,7 +9547,8 @@ def _ai_chat_context(chat_type: str | None, chat_title: str | None, user_name: s
                 "rahe hain. Group me hamesha short, mazedaar aur sabke saamne bolne "
                 "layak baat karo; kisi ki personal baat group me mat kholo. GROUP "
                 "REPLY SIRF EK LINE, 5-15 words — Baka jaisi short casual baat, "
-                "3 line wala paragraph kabhi nahi.")
+                "3 line wala paragraph kabhi nahi. Koi DM ki baat kare to sweet "
+                "khushi se haan bolo, DM pe chidna/taunt kabhi nahi.")
     return ""
 
 
@@ -9885,6 +9954,7 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
         if out:
             print(f"[chulbuli] AI reply rejected ({provider}/{model}): {(out or '')[:80]!r}")
             _why = ("ai sawal" if _is_ai_question(out)
+                    else "dm taunt" if _is_dm_taunt(out)
                     else "game invite" if _is_game_invite(out)
                     else "bahut lamba" if len((out or "").split()) > GROUP_REPLY_GATE_WORDS
                     else "roast shabd" if _has_roast_word(out)

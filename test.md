@@ -687,3 +687,9 @@ ROOT CAUSE (evidence ke saath reproduce kiya): v2.6.68 ka _music_bot_raw_update 
 FIX: bot raw handler + assistant _vc_end_raw dono VC-end check ke baad ContinuePropagation raise karte hain — chain aage badhti hai, VC auto-off waisa hi.
 Tests: full suite direct tail + exit: 1783 passed, 0 failed (TEST_EXIT=0) — baseline 1779 + 4 naye v2673 checks (version, har own button full-chain dispatch se owner_callbacks + edit, baaki 14 callbacks apne handler tak, raw ContinuePropagation). Updated: version checks v2.6.73, startup DM version dynamic.
 LIVE test: /start -> Owner Panel -> Stats/Groups/Toggles dabao, sab khulne chahiye; music player buttons, duel, force-join check button bhi ab chalenge.
+
+## v2.6.74 — DM pe chid/taunt band, sweet tone aur strong (2026-12-18)
+Sanji live 12:36 IST: Chulbuli boli "dm me batane ka kya shauk hai yahan sabke samne bol na agar dam hai" — bahut rude, DM ke naam se chidti hai, DM se hi users aayenge.
+FIX: (1) _is_dm_taunt gate — DM taunt/challenge lines AI reply me reject (gaali mode me bhi, wahan seedha gaali jayegi); (2) challenge lines ("agar dam hai", "himmat hai to", "sabke samne bol") normal-chat rude gate me; (3) CHAT_DM sweet canned pool — DM mention pe khushi se haan ("haa aaja DM me, wahan aaram se baat karte hain"); (4) prompt AI_SYSTEM + HUMAN_IDENTITY_RULES + CHARACTER_CARD + group context: DM hamesha positive, DM invite sweet natural (10-15 chats, words only no button waisa hi).
+Tests: full suite direct tail + exit: 1793 passed, 0 failed (TEST_EXIT=0) — baseline 1783 + 10 naye v2674 checks. Ek purana v2672 prompt-cap test pehle fail hua (18209 > 18000), prompt trim karke pass — transcript reserve waisa hi.
+LIVE test: group me "dm me baat karte hai" bolo — sweet haan aaye, taunt nahi; normal baat me challenge/rude line na aaye; gaali pe seedha gaali waisa hi.
