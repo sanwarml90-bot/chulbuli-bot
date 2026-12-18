@@ -1077,10 +1077,10 @@ async def main():
     check("no robot emoji user-visible", not any("🤖" in s for s in _visible), "")
     check("owner panel says Baatein", "💬 Baatein:" in B.owner_panel_text()
           and "🤖 AI Model:" in B.owner_panel_text(), B.owner_panel_text())
-    check("ai system never-ai rule", "AI/bot/program bilkul nahi" in B.AI_SYSTEM and "kabhi admit" in B.AI_SYSTEM
+    check("ai system never-ai rule", "NOT an AI/bot/program" in B.AI_SYSTEM and "admission NEVER" in B.AI_SYSTEM
           and "unless asked" not in B.AI_SYSTEM, "")
     check("ai system memory instruction", "yaad rakho" in B.AI_SYSTEM, "")
-    check("ai system deflects identity", "Tum Chulbuli ho" in B.AI_SYSTEM, "")
+    check("ai system deflects identity", "You are Chulbuli" in B.AI_SYSTEM, "")
     check("rule-based deflects identity",
           B.chat_reply_text("tum AI ho?", "Tester") in B.CHAT_REAL
           and B.chat_reply_text("are you a bot?", "Tester") in B.CHAT_REAL, "")
@@ -1228,8 +1228,8 @@ async def main():
     check("daizy all short", all(len(s) <= 60 for s in _all_chat),
           str([s for s in _all_chat if len(s) > 60]))
     check("daizy system lowercase", "lowercase" in B.AI_SYSTEM.lower(), "")
-    check("daizy system daizy", "sweet desi ladki" in B.AI_SYSTEM, "")
-    check("daizy system one line", "EK chhoti line" in B.AI_SYSTEM, "")
+    check("daizy system daizy", "sweet desi girl" in B.AI_SYSTEM, "")
+    check("daizy system one line", "EK line" in B.AI_SYSTEM, "")
     _g = B._greet("")
     check("daizy greet lowercase", _g.startswith(("hiee", "hlooo", "haan")), _g)
     check("daizy start lowercase", B.START_TEXT.startswith("hiee"), B.START_TEXT[:20])
@@ -1360,10 +1360,10 @@ async def main():
     finally:
         if _saved_key is not None:
             os.environ["OPENROUTER_API_KEY"] = _saved_key
-    check("ai system girl persona", "sweet desi ladki" in B.AI_SYSTEM
+    check("ai system girl persona", "sweet desi girl" in B.AI_SYSTEM
           and "yaar" in B.AI_SYSTEM and "arre" in B.AI_SYSTEM, "")
     check("ai system memory use", "yaad rakho" in B.AI_SYSTEM, "")
-    check("ai system never robotic", "assistant bhasha kabhi nahi" in B.AI_SYSTEM and "essay" in B.AI_SYSTEM, "")
+    check("ai system never robotic", "AI WALI BHAASHA BILKUL NAHI" in B.AI_SYSTEM and "essay" in B.AI_SYSTEM, "")
     # rule-based fallback still greets by the remembered name
     B.extract_facts(889777, "mera naam Arjun hai")
     _fb_greet = await B.chat_reply_ai("hii", "Tester", chat_id=889777, user_id=889777)
@@ -2229,14 +2229,14 @@ async def main():
           f"{_clean}/{len(_all_chat_v23)} clean")
     check("fewer emojis max one per line", all(_emoji_count(s) <= 1 for s in _all_chat_v23),
           str([s for s in _all_chat_v23 if _emoji_count(s) > 1]))
-    check("ai system rare emojis", "emoji" in B.AI_SYSTEM.lower()
-          and "sirf ek" in B.AI_SYSTEM.lower()
-          and "do kabhi nahi" in B.AI_SYSTEM.lower())
-    check("ai system no re-greet", "dobara greet mat karo" in B.AI_SYSTEM.lower())
+    check("ai system rare emojis", "emojis bahut kam" in B.AI_SYSTEM.lower()
+          and "sirf ek emoji" in B.AI_SYSTEM.lower()
+          and "do emoji kabhi nahi" in B.AI_SYSTEM.lower())
+    check("ai system no re-greet", "never greet them again" in B.AI_SYSTEM.lower())
     # v2.5.8: Sanji — "reply bahut long hai" — the old "3-4 lines is fine"
     # allowance is GONE; the prompt now demands 1-2 lines, max 25-30 words.
     # v2.6.69: group ek line 5-15 words, DM max 2 chhoti lines.
-    check("ai system length variety", "5-15 shabd" in B.AI_SYSTEM
+    check("ai system length variety", "5-15 words" in B.AI_SYSTEM
           and "2 chhoti lines" in B.AI_SYSTEM and "25-30 words" not in B.AI_SYSTEM)
     check("chat default longer lines", any(len(s) > 40 for s in B.CHAT_DEFAULT))
     check("continue lines never greet",
@@ -3260,7 +3260,7 @@ async def main():
           not any("lyria" in m for m in B.AI_MODELS))
     check("ai models unique", len(B.AI_MODELS) == len(set(B.AI_MODELS)))
     check("ai system bans echo/confusion",
-          "repeat mat karo" in B.AI_SYSTEM and "confuse hone" in B.AI_SYSTEM)
+          "NEVER repeat back" in B.AI_SYSTEM and "do NOT say you are confused" in B.AI_SYSTEM)
     # (b) the reply filter rejects exactly the failures Sanji saw
     check("ai filter ok normal",
           B._ai_reply_ok("hiee yaar, kya kar rahe ho", "kya kar rahe ho"))
@@ -3578,7 +3578,7 @@ async def main():
     # nahi hai gali chalegi bezati bhi bura lagne wala bhi chalega") ----
     # v2.6.64: tez jawab sirf gaali pe, tab koi limit nahi; normal sweet.
     check("v267 system roast no limits", "seedhi gaali" in B.AI_SYSTEM.lower()
-          and "sirf jab user khud gaali" in B.AI_SYSTEM.lower()
+          and "sirf tab jab user khud gaali" in B.AI_SYSTEM.lower()
           and "sweet" in B.AI_SYSTEM.lower())
     check("v267 old bans gone", "kabhi gaali nahi" not in B.AI_SYSTEM.lower()
           and "kabhi beizzati nahi" not in B.AI_SYSTEM.lower()
@@ -3586,8 +3586,8 @@ async def main():
     check("v267 attitude still halka", "halki teasing" in B.AI_SYSTEM.lower())
     check("v267 fallback sweet lines", not any("bakwas" in s for s in B.CHAT_DEFAULT)
           and any("mood achha" in s for s in B.CHAT_DEFAULT))
-    check("v266 system still ladki bhasha", "Ladki wali bhasha" in B.AI_SYSTEM
-          and "btati hun" in B.AI_SYSTEM and "5-15 shabd" in B.AI_SYSTEM)
+    check("v266 system still ladki bhasha", "LADKI BHASHA" in B.AI_SYSTEM
+          and "btati hun" in B.AI_SYSTEM and "5-15 words" in B.AI_SYSTEM)
     check("v266 fallback sweet lines", any("smart lag rahe ho" in s for s in B.CHAT_DEFAULT)
           and not any("queen" in s for s in B.CHAT_DEFAULT))
     check("v266 sweet lines pass gate",
@@ -4057,7 +4057,7 @@ async def main():
     # (3) The system prompt itself teaches the feminine + short rules.
     check("system prompt ladki bhasha",
           "btati hun" in B.AI_SYSTEM and "karungi" in B.AI_SYSTEM
-          and "batata" in B.AI_SYSTEM and "5-15 shabd" in B.AI_SYSTEM)
+          and "batata" in B.AI_SYSTEM and "5-15 words" in B.AI_SYSTEM)
     # (4) max_tokens 400 (v2.6.71) — 150 pe thinking models ka jawab mid-word kat jata tha.
     check("ai max_tokens 400", '"max_tokens": 400' in _src253)
     # (5) Typing is slower + human: 2-6 s, scales with length.
@@ -5382,11 +5382,11 @@ async def main():
     check("v2619 dispatch map big", len(DISPATCH_MAP) > 200, f"size={len(DISPATCH_MAP)}")
     # (b) AI_SYSTEM keeps every old rule + gains the new ones
     check("v2619 system group vs dm", "GROUP" in B.AI_SYSTEM and "DM" in B.AI_SYSTEM)
-    check("v2619 system no-beg rule", "maango mat" in B.AI_SYSTEM)
+    check("v2619 system no-beg rule", "KABHI KUCH MAANGO MAT" in B.AI_SYSTEM)
     check("v2619 system owner sanji", "Sanji" in B.AI_SYSTEM)
     check("v2619 system knows commands", "/play" in B.AI_SYSTEM and "/help" in B.AI_SYSTEM)
-    check("v2619 system old rules kept", "AI/bot/program bilkul nahi" in B.AI_SYSTEM and "unless asked" not in B.AI_SYSTEM
-          and "sweet desi ladki" in B.AI_SYSTEM and "Tum Chulbuli ho" in B.AI_SYSTEM)
+    check("v2619 system old rules kept", "NOT an AI/bot/program" in B.AI_SYSTEM and "unless asked" not in B.AI_SYSTEM
+          and "sweet desi girl" in B.AI_SYSTEM and "You are Chulbuli" in B.AI_SYSTEM)
     # (c) context helpers
     check("v2619 ctx group", "GROUP" in B._ai_chat_context("group", "moonlight", "Ravi")
           and "moonlight" in B._ai_chat_context("group", "moonlight", "Ravi"))
@@ -5519,7 +5519,7 @@ async def main():
     # daava + har reply me apna naam, dono bot jaise lage. Prompt + gate fix.
     check("v2619 system no alone in group", "sab dekh rahe hain" in B.AI_SYSTEM
           and "yahan sirf main hun" in B.AI_SYSTEM)
-    check("v2619 system no name every msg", "har message me mat bolo" in B.AI_SYSTEM)
+    check("v2619 system no name every msg", "APNA NAAM HAR MESSAGE ME MAT BOLO" in B.AI_SYSTEM)
     _bad2619 = "arre guys? yahan sirf main hun, chulbuli 😏 kisse baat kar raha hai?"
     check("v2619 gate rejects live bug", B._ai_reply_ok(_bad2619, "hello guys", "group") is False)
     check("v2619 gate dm untouched", B._ai_reply_ok(_bad2619, "hello guys", "private") is True)
@@ -10972,7 +10972,7 @@ async def main():
           and "wo tumhara owner hai" not in B.AI_SYSTEM)
     # (b) prompt: human texting style + few-shot examples
     check("v2654 prompt human style + few-shot examples",
-          "phone chat jaisi" in B.AI_SYSTEM
+          "phone pe chat hai" in B.AI_SYSTEM
           and "pta nhi" in B.AI_SYSTEM and "koi ni" in B.AI_SYSTEM
           and "AISE BAAT KARO" in B.AI_SYSTEM
           and B.AI_SYSTEM.count("\nUser:") >= 10
@@ -11352,9 +11352,9 @@ async def main():
     # (a) persona: lively examples + personality + anti-repetition rules
     check("v2656 persona lively examples",
           "chai pee rahi thi" in B.AI_SYSTEM
-          and "bas ha?" in B.AI_SYSTEM
+          and "bas 'ha'?" in B.AI_SYSTEM
           and "arre kya hua, bata na mujhe" in B.AI_SYSTEM
-          and "nakhre wali" in B.AI_SYSTEM
+          and "nakhre/teasing" in B.AI_SYSTEM
           and "energy match" in B.AI_SYSTEM
           and "kuch nhi, leti hui hu" not in B.AI_SYSTEM)
     check("v2656 character card + continuity fn",
@@ -11574,7 +11574,7 @@ async def main():
           not any(B._has_roast_word(ln) for ln in _pools57),
           str([ln for ln in _pools57 if B._has_roast_word(ln)]))
     check("v2657 prompt bans roast word",
-          "'roast' shabd jawab me kabhi mat bolo" in B.AI_SYSTEM
+          "'roast' shabd apne jawab me" in B.AI_SYSTEM
           and "'ROAST' SHABD JAWAB ME KABHI MAT BOLO"
           in B._roast_back_context("Ravi")
           and "'roast' shabd kabhi nahi" in B.CHARACTER_CARD)
@@ -11583,7 +11583,7 @@ async def main():
           "allam-2-7b" not in B.AI_PROVIDERS["groq"]["models"]
           and B.AI_HISTORY_SEND_DM == 30
           and B.MEMORY_FACTS_SEND == 25
-          and B.AI_PROMPT_MAX_CHARS == 18000)
+          and B.AI_PROMPT_MAX_CHARS == 20500)
     # (d) logs buffer + summary + panel button, owner-only
     _saved_buf57 = list(B._LOG_BUFFER)
     _saved_stats57 = {k: dict(v) for k, v in B._AI_STATS.items()}
@@ -12944,7 +12944,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13254,8 +13254,8 @@ async def main():
           B._ai_reply_ok("chalo /wordguess khelte hain, main ready hu",
                          "game khelna hai", "group") is True)
     check("v2669 prompt bans ai questions + game invite",
-          "generic sawal kabhi nahi" in B.AI_SYSTEM
-          and "Game khelne ko khud kabhi mat bolo" in B.AI_SYSTEM
+          "AI WALE SAWAL BAND" in B.AI_SYSTEM
+          and "GAME KHELNE KO KHUD KABHI MAT BOLO" in B.AI_SYSTEM
           and "chalo kuch khelte hain" not in B.AI_SYSTEM)
     # auto game default OFF: challenge + math poster dono band
     B.DATA.setdefault("toggles", {})["auto_challenge"] = False
@@ -13400,7 +13400,7 @@ async def main():
           str([x for x in B.CHAT_ROAST_BACK + B.EXPLICIT_DEFLECTS
                if B._is_threat_announcement(x)]))
     check("v2671 prompt punctuation+seedha gaali",
-          "Punctuation lagbhag nahi" in B.AI_SYSTEM
+          "PUNCTUATION BAHUT KAM" in B.AI_SYSTEM
           and "seedhi gaali" in B.AI_SYSTEM
           and "beizzati pakki hai" in B.HUMAN_IDENTITY_RULES)
     # gaali input -> jawab me gaali hi (Sanji: bot gaaliyan use nahi kar rahi)
@@ -13773,7 +13773,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13797,6 +13797,57 @@ async def main():
           and B._safe_message_text("chhota") == "chhota")
     check("v2676 normal coins waisa hi",
           B.add_coins({"coins": 100}, 50) == 150)
+
+
+    # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
+    check("v2678 version", B.VERSION == "2.6.78", B.VERSION)
+    check("v2678 purana prompt wapas, naya gaya",
+          "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
+          and "TONE KA SWITCH" not in B.AI_SYSTEM
+          and len(B.AI_SYSTEM) > 9000, str(len(B.AI_SYSTEM)))
+    check("v2678 prompt gaali examples maa-behen",
+          "apni maa se mang jaake" in B.AI_SYSTEM
+          and "apni behen ko bol jaake" in B.AI_SYSTEM
+          and "GAALI KA JAWAB GAALI SE HI" in B.AI_SYSTEM
+          and "warning, lecture ya AI jaisa jawab" in B.AI_SYSTEM)
+    check("v2678 roast context warning band + examples",
+          "WARNING AI JAISE JAWAB BILKUL NAHI" in B._roast_back_context("Ravi")
+          and "apni maa se mang jaake" in B._roast_back_context("Ravi")
+          and "maa-behen wali sexual gaali" not in B._roast_back_context("Ravi"))
+    _warn78 = ["aisi baat mat karo, tameez se baat karo",
+               "sharam nahi aati tumhe, ye galat hai",
+               "main aisi baat nahi karti, please respect karo",
+               "gaali mat do yaar, shant ho jao"]
+    check("v2678 warning line gate reject gaali mode me",
+          all(not B._ai_reply_ok(x, "abe madarchod", chat_type="group",
+                                 roast_back=True) for x in _warn78))
+    _gaali78 = ["abe saale chutiye, apni maa se mang jaake, mere saamne bakchodi mat kar",
+                "abe bhenchod, ye sab apni maa ko bol, mujhe gaali dega to dugni milegi saale",
+                "abe haramkhor, ye apni behen ko bol jaake, saale teri aukaat yahi hai",
+                "abe bsdk tu chup kar saale, gaali me mujhse jeetega kya bakchod"]
+    check("v2678 maa-behen gaali jawab gate pass",
+          all(B._ai_reply_ok(x, "abe madarchod", chat_type="group",
+                             roast_back=True) for x in _gaali78),
+          str([x for x in _gaali78 if not B._ai_reply_ok(
+              x, "abe madarchod", chat_type="group", roast_back=True)]))
+    check("v2678 crude gaali shabd jawab me gate pass, proposition reject",
+          B._ai_reply_ok("abe chutiye, apni chut apni maa ko dikha jaake saale",
+                         "chut de", chat_type="group", roast_back=True)
+          and not B._ai_reply_ok("abe saale, sex karte hain chal",
+                                 "abe madarchod", chat_type="group",
+                                 roast_back=True))
+    check("v2678 explicit deflects seedhi gaali, warning nahi",
+          all(B.is_gaali_text(x) and not B.is_explicit_text(x)
+              for x in B.EXPLICIT_DEFLECTS)
+          and any("apni maa se mang" in x for x in B.EXPLICIT_DEFLECTS)
+          and not any(w in " ".join(B.EXPLICIT_DEFLECTS).lower()
+                      for w in ("tameez", "sharam", "gutter", "respect")))
+    check("v2678 normal sweet chat par gaali gate ab bhi band",
+          not B._ai_reply_ok("abe saale chutiye bakchod", "hello",
+                             chat_type="group")
+          and B._ai_reply_ok("arre waah, tumse baat karke mood achha ho gaya",
+                             "hello", chat_type="group"))
+
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
