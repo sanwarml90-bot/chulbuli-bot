@@ -411,7 +411,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.82"
+VERSION = "2.6.83"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1074,7 +1074,8 @@ DM_INVITE_LINES = [
 
 
 def dm_invite_on() -> bool:
-    return bool(DATA.get("toggles", {}).get("dm_invite", True))
+    return (bool(DATA.get("toggles", {}).get("dm_invite", True))
+            and _clone_feature_on("dm_invite"))
 
 
 def _dm_invite_target(uid: int) -> int:
@@ -1443,6 +1444,191 @@ def _credit_button_row() -> list:
         url=f"https://t.me/{MAIN_BOT_USERNAME}")]
 
 
+# --- Clone naam + features (v2.6.83, Sanji) ---
+# Clone owner apne bot ka naam badal sakta hai (Chulbuli se kuch aur) —
+# naam start/help/menu/replies/persona har jagah badal jata hai, baaki
+# kuch nahi badalta. Main bot ka naam kabhi nahi badalta aur credit
+# (Main bot @ChulbuliGameBot) hamesha waisa hi rehta hai.
+# Features bhi clone owner chunta hai: jo chahe rakhe, jo nahi chahiye
+# band kar de. Default sab ON. Band feature ke commands/buttons us
+# clone me nahi dikhte aur kaam bhi nahi karte.
+CLONE_FEATURES = {
+    "economy": ("💰 Economy / Coins", {
+        "bal", "balance", "acc", "pfp", "daily", "give", "send",
+        "deposit", "withdraw", "toprich", "leaderboard", "rank",
+        "toprank", "mystats", "gems", "convert", "rob", "steal", "atk",
+        "kill", "protect", "shield", "protection", "revive", "topkill",
+        "toprob", "powers", "pinfo", "act", "activate", "mypowers",
+        "mp", "ph", "extend", "vault", "shop", "inv", "profile",
+        "free", "bbet", "bet", "duel", "slot", "roulette", "mines",
+        "crash", "bingo", "tap"}),
+    "games": ("🎮 Games", {
+        "games", "wordguess", "wg", "wordgrid", "grid", "new", "guess",
+        "hint", "gend", "wordchain", "wc", "join", "forcestart", "rps",
+        "joinrps", "throw", "cricket", "startsolo", "startcricket",
+        "num", "math", "math_easy", "math_medium", "math_hard", "card",
+        "joincard", "number", "uno", "draw", "pass", "chess",
+        "joinchess", "move", "board", "resign", "elo", "chesstop",
+        "pick", "cashout", "jointap", "joincrash", "jumble", "jum",
+        "wordly", "wl", "charades", "describe", "joinbingo", "xoxo",
+        "joinxoxo", "place", "mafia", "game", "vote", "myrole",
+        "mafiakill", "save", "check", "hack", "hackguess", "bomb",
+        "topweek", "story", "mathquiz", "challenge", "bluff", "call",
+        "claim", "subway", "jump", "slide", "dodge", "subwaytop",
+        "scribble", "revealgrid", "checkgrid", "startclassic",
+        "starthard", "startchaos", "startcfl", "startelim", "flee",
+        "runinfo", "wcstats", "gridtop", "bbet", "bet", "duel",
+        "slot", "roulette", "mines", "crash", "bingo", "tap"}),
+    "music": ("🎵 Music", {
+        "play", "queue", "skip", "pause", "resume", "stop", "clear",
+        "playlist", "autoplay"}),
+    "romance": ("💕 Romance / Fun", {
+        "propose", "accept", "reject", "marry", "married", "marriage",
+        "ship", "shippering", "st", "divorce", "hug", "kiss", "slap",
+        "couple", "love", "streak", "crush", "crushhint", "dailymsg",
+        "roleplay", "mode", "secretmsg"}),
+    "moderation": ("🛡️ Moderation", {
+        "warn", "unwarn", "warns", "mute", "unmute", "ban", "unban",
+        "kick", "pin", "unpin", "purge", "del", "tmute", "tban",
+        "lock", "unlock", "slowmode", "zombies", "link", "ginfo",
+        "staff", "nolinks", "lockurl", "blacklist", "blacklist_add",
+        "blacklist_remove", "blacklist_clear", "utag", "atag",
+        "reload", "promote", "demote", "title", "auth", "unauth",
+        "authlist", "rules", "setrules", "note", "get", "notes",
+        "delnote", "report", "runs", "limits", "approve", "unapprove",
+        "filter", "filters", "stopfilter", "antiflood", "joining",
+        "setwelcome", "delwelcome", "setgoodbye", "delgoodbye",
+        "addword", "delword", "words", "profanity", "whitelist_add",
+        "whitelist_remove", "whitelist_clear", "noforwards",
+        "antispam", "autoengage"}),
+    "redeem": ("🎟️ Redeem Codes", {
+        "redeem", "gencode", "delcode", "cinfo"}),
+    "broadcast": ("📢 Broadcast", set()),
+    "dm_invite": ("💌 DM Invite", set()),
+}
+# Feature -> clone data toggle (purane checks bhi wahi padhte hain).
+_FEATURE_TOGGLE = {"economy": "economy", "games": "games",
+                   "music": "music", "dm_invite": "dm_invite"}
+
+
+def _clone_display_name(entry: dict | None = None) -> str:
+    """Clone ka apna naam; na rakha ho to Chulbuli."""
+    if entry is None:
+        if not cur_ctx().is_clone:
+            return "Chulbuli"
+        entry = _clone_entry()
+    name = str((entry or {}).get("display_name") or "").strip()
+    return name or "Chulbuli"
+
+
+def _bot_name() -> str:
+    """Current bot ka naam — main hamesha Chulbuli, clone apna wala."""
+    if not cur_ctx().is_clone:
+        return "Chulbuli"
+    return _clone_display_name()
+
+
+def _apply_bot_name(text):
+    """Clone par Chulbuli naam har jagah naye naam se badal do.
+    Credit (@ChulbuliGameBot) kabhi nahi badalta."""
+    if not isinstance(text, str) or not text:
+        return text
+    name = _bot_name()
+    if name == "Chulbuli":
+        return text
+    text = text.replace(f"@{MAIN_BOT_USERNAME}", "\x00CREDIT\x00")
+    text = text.replace("CHULBULI", name.upper())
+    text = text.replace("Chulbuli", name)
+    text = text.replace("chulbuli", name.lower())
+    return text.replace("\x00CREDIT\x00", f"@{MAIN_BOT_USERNAME}")
+
+
+def _clone_feature_on(key: str, entry: dict | None = None) -> bool:
+    """Feature ON hai? Main bot par sab hamesha ON, clone par owner ki
+    pasand (default sab ON)."""
+    if key not in CLONE_FEATURES:
+        return True
+    if entry is None:
+        if not cur_ctx().is_clone:
+            return True
+        entry = _clone_entry()
+    feats = (entry or {}).get("features") or {}
+    if key in feats:
+        return bool(feats[key])
+    return True
+
+
+def _feature_for_command(cmd: str, message=None) -> str | None:
+    """Command kis feature ka hai; band ho to wahi feature, warna None.
+    Kuch commands do features ke hain (bbet/duel/slot = games+economy)
+    — dono ON hon tabhi chalenge."""
+    cmd = (cmd or "").lower().lstrip("/")
+    if not cur_ctx().is_clone or not cmd:
+        return None
+    if cmd == "play":
+        # /play music ka hai, par UNO game chalu ho to UNO ka hai.
+        try:
+            uno = (game_state(message.chat.id) or {}).get("kind") == "uno" \
+                if message is not None else False
+        except Exception:  # noqa: BLE001
+            uno = False
+        key = "games" if uno else "music"
+        return None if _clone_feature_on(key) else key
+    if cmd == "end":
+        if _clone_feature_on("games") or _clone_feature_on("music"):
+            return None
+        return "games"
+    for key, (_label, cmds) in CLONE_FEATURES.items():
+        if cmd in cmds and not _clone_feature_on(key):
+            return key
+    return None
+
+
+def _feature_off_text(key: str) -> str:
+    label = CLONE_FEATURES.get(key, (key,))[0]
+    return (f"{label} is bot me band hai 🙂 owner ne ye feature "
+            "rakha hi nahi hai")
+
+
+def _feature_filtered_text(text: str) -> str:
+    """Start/help se band features ke hisse hata do (clone par)."""
+    if not cur_ctx().is_clone:
+        return text
+    off = [k for k in CLONE_FEATURES if not _clone_feature_on(k)]
+    if not off:
+        return text
+    section_feature = [
+        ("**💰 Economy**", "economy"), ("**⚔️ Actions**", "economy"),
+        ("**✨ Powers**", "economy"), ("**🎮 Games", "games"),
+        ("**🎵 Music", "music"), ("**💞 Romance**", "romance"),
+        ("**🛡️ Mods", "moderation"),
+    ]
+    off_cmds = set()
+    for k in off:
+        off_cmds |= CLONE_FEATURES[k][1]
+    out, skipping = [], False
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("**"):
+            skipping = any(stripped.startswith(h) and f in off
+                           for h, f in section_feature)
+            if skipping:
+                continue
+        if skipping:
+            if not stripped:
+                skipping = False
+            continue
+        # Start wali ek-line wali feature lines + bache hue commands.
+        first = stripped.split(" ", 1)[0].split("—")[0].strip()
+        if first.startswith("/") and first[1:].split("@")[0] in off_cmds:
+            continue
+        if any(f"/{c}" in line for c in off_cmds) and \
+                stripped[0] in "💰⚔✨🎵🎮💞🛡":
+            continue
+        out.append(line)
+    return "\n".join(out).strip() + "\n"
+
+
 def _safe_message_text(text, limit: int = 4000) -> str:
     """Telegram ki 4096-char limit se pehle message kaat do (v2.6.76).
 
@@ -1456,7 +1642,7 @@ def _safe_message_text(text, limit: int = 4000) -> str:
 
 
 async def safe_reply(message: Message, text: str, **kwargs):
-    text = _safe_message_text(text)
+    text = _safe_message_text(_apply_bot_name(text))
     markup = kwargs.get("reply_markup")
     if _markup_has_web_app(markup):
         # v2.4.1 — a web_app button is rejected over Pyrogram MTProto
@@ -1658,7 +1844,7 @@ async def _botapi_edit_message_text(chat_id: int, message_id: int, text: str,
 
 async def _safe_edit(message, text: str, **kwargs):
     """Edit a bot message, routing web_app markups via the Bot API (v2.4.1)."""
-    text = _safe_message_text(text)
+    text = _safe_message_text(_apply_bot_name(text))
     markup = kwargs.get("reply_markup")
     if _markup_has_web_app(markup):
         try:
@@ -1772,11 +1958,13 @@ async def _mod_fail(message, cmd: str, exc, action: str, target_name: str = ""):
 
 
 def games_on() -> bool:
-    return bool(DATA.get("toggles", {}).get("games", True))
+    return (bool(DATA.get("toggles", {}).get("games", True))
+            and _clone_feature_on("games"))
 
 
 def economy_on() -> bool:
-    return bool(DATA.get("toggles", {}).get("economy", True))
+    return (bool(DATA.get("toggles", {}).get("economy", True))
+            and _clone_feature_on("economy"))
 
 
 def chat_on() -> bool:
@@ -1784,7 +1972,8 @@ def chat_on() -> bool:
 
 
 def music_on() -> bool:
-    return bool(DATA.get("toggles", {}).get("music", True))
+    return (bool(DATA.get("toggles", {}).get("music", True))
+            and _clone_feature_on("music"))
 
 
 def join_request_dm_on() -> bool:
@@ -2222,6 +2411,15 @@ def guarded(fn):
     """Wrap a command handler so its errors become visible, not silent."""
     @functools.wraps(fn)
     async def wrapper(client, message):
+        # v2.6.83: clone par band feature ka command pyar se mana.
+        try:
+            _cmd = (message.command or [""])[0]
+        except Exception:  # noqa: BLE001
+            _cmd = ""
+        _off = _feature_for_command(_cmd, message)
+        if _off:
+            await safe_reply(message, _feature_off_text(_off))
+            return None
         try:
             return await fn(client, message)
         except Exception as exc:  # noqa: BLE001 - chat must never go silent
@@ -2281,19 +2479,19 @@ async def cmd_start_help(client: Client, message: Message):
                 f"hiee {display_name(message.from_user)} 💕 group join request "
                 "se aaye ho na? admins approve kar denge, tab tak mujh se bat "
                 "kar lo — games, music, masti sab hai yahan 🙂\n\n"
-                + START_TEXT.format(name=display_name(message.from_user))
+                + _feature_filtered_text(START_TEXT).format(name=display_name(message.from_user))
                 + _credit_line(),
                 reply_markup=main_menu_keyboard(message.from_user.id))
             return
         # Unknown/empty payload falls back to the normal welcome.
-        await safe_reply(message, START_TEXT.format(name=display_name(message.from_user))
+        await safe_reply(message, _feature_filtered_text(START_TEXT).format(name=display_name(message.from_user))
                          + _credit_line(),
                          reply_markup=main_menu_keyboard(message.from_user.id))
     else:
         # v2.6.45: HELP_TEXT is 4476 chars — over Telegram's 4096 limit,
         # so a single send failed and @guarded showed the error line.
         # Send it in parts; the first part carries the main menu keyboard.
-        _help_parts = _split_long_text(HELP_TEXT + _credit_line())
+        _help_parts = _split_long_text(_feature_filtered_text(HELP_TEXT) + _credit_line())
         await safe_reply(message, _help_parts[0],
                          reply_markup=main_menu_keyboard(message.from_user.id))
         for _part in _help_parts[1:]:
@@ -2355,14 +2553,19 @@ Dil se khelna, dil todna mat 😌💕"""
 
 
 def main_menu_keyboard(uid: int | None = None) -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton("🎮 Mini App — Games khelo", web_app=WebAppInfo(url=MINIAPP_URL))],
-        [InlineKeyboardButton("🎮 Games", callback_data="menu:games"),
-         InlineKeyboardButton("💰 Paise", callback_data="menu:economy")],
-        [InlineKeyboardButton("🎲 Word Guess", callback_data="menu:wordguess"),
-         InlineKeyboardButton("💕 Romance", callback_data="menu:romance")],
-        [InlineKeyboardButton("📊 Balance", callback_data="menu:balance"),
-         InlineKeyboardButton("🏆 Top", callback_data="menu:top")],
+    # v2.6.83: clone par band feature ke buttons menu me nahi dikhte.
+    rows = []
+    if _clone_feature_on("games"):
+        rows.append([InlineKeyboardButton("🎮 Mini App — Games khelo", web_app=WebAppInfo(url=MINIAPP_URL))])
+        rows.append([InlineKeyboardButton("🎮 Games", callback_data="menu:games"),
+                     InlineKeyboardButton("🎲 Word Guess", callback_data="menu:wordguess")])
+    if _clone_feature_on("economy"):
+        rows.append([InlineKeyboardButton("💰 Paise", callback_data="menu:economy"),
+                     InlineKeyboardButton("📊 Balance", callback_data="menu:balance"),
+                     InlineKeyboardButton("🏆 Top", callback_data="menu:top")])
+    if _clone_feature_on("romance"):
+        rows.append([InlineKeyboardButton("💕 Romance", callback_data="menu:romance")])
+    rows += [
         [InlineKeyboardButton("ℹ️ Help", callback_data="menu:help")],
         [InlineKeyboardButton("🤖 Clone Bot", callback_data="clone:new"),
          InlineKeyboardButton("🗂️ Manage My Bots", callback_data="clone:manage")],
@@ -2401,7 +2604,7 @@ async def menu_callbacks(client: Client, query):
     try:
         name = display_name(query.from_user)
         if action == "home":
-            await _safe_edit(query.message, START_TEXT.format(name=name) + _credit_line(),
+            await _safe_edit(query.message, _feature_filtered_text(START_TEXT).format(name=name) + _credit_line(),
                              reply_markup=main_menu_keyboard(query.from_user.id if query.from_user else None))
         elif action == "owner":
             # Owner Panel button — sirf owner use kar sakta hai; baaki
@@ -2414,6 +2617,15 @@ async def menu_callbacks(client: Client, query):
             else:
                 await _safe_edit(query.message, _clone_panel_text(),
                                  reply_markup=_clone_panel_keyboard())
+        elif action in ("games", "wordguess") and not _clone_feature_on("games"):
+            await query.answer(_feature_off_text("games"), show_alert=True)
+            return
+        elif action == "economy" and not _clone_feature_on("economy"):
+            await query.answer(_feature_off_text("economy"), show_alert=True)
+            return
+        elif action == "romance" and not _clone_feature_on("romance"):
+            await query.answer(_feature_off_text("romance"), show_alert=True)
+            return
         elif action == "games":
             await _safe_edit(query.message, MENU_GAMES_TEXT, reply_markup=menu_back_keyboard())
         elif action == "economy":
@@ -2426,7 +2638,7 @@ async def menu_callbacks(client: Client, query):
             # v2.6.45: HELP_TEXT is over Telegram's 4096-char limit, so
             # the edit failed and Help from the menu did nothing. Edit in
             # part 1, then send the rest as new messages.
-            _help_parts = _split_long_text(HELP_TEXT + _credit_line())
+            _help_parts = _split_long_text(_feature_filtered_text(HELP_TEXT) + _credit_line())
             await _safe_edit(query.message, _help_parts[0], reply_markup=menu_back_keyboard())
             for _part in _help_parts[1:]:
                 await safe_reply(query.message, _part)
@@ -8930,7 +9142,8 @@ def ai_system_prompt() -> str:
     Owner Panel, else the built-in Chulbuli persona. Clone bhi main
     wala hi prompt use karta hai — clone owner use dekh/badla nahi sakta."""
     custom = (_main_data().get("ai_system") or "").strip()
-    return custom if custom else AI_SYSTEM
+    # v2.6.83: clone par persona bhi naye naam se bole.
+    return _apply_bot_name(custom if custom else AI_SYSTEM)
 
 
 def _ai_cooldown_model(model: str, secs: float) -> None:
@@ -9512,6 +9725,9 @@ def _clean_chat_reply(text: str) -> str:
         return text
     out = text.strip()
     out = re.sub(r"(?i)^chulbuli\s*:\s*", "", out)
+    _bn = _bot_name()
+    if _bn != "Chulbuli":
+        out = re.sub(r"(?i)^" + re.escape(_bn) + r"\s*:\s*", "", out)
     out = re.sub(r"\*\*(.+?)\*\*", r"\1", out, flags=re.DOTALL)
     lines = []
     for ln in out.splitlines():
@@ -9927,7 +10143,7 @@ def _group_buffer_entries(chat_id: int | None) -> list:
 def _transcript_line(turn: dict) -> str:
     """One transcript line: speaker, reply marker, text. Explicit content
     and model refusals are masked so they cannot poison the reply."""
-    name = turn.get("n") or ("Chulbuli" if turn.get("bot") else "koi")
+    name = turn.get("n") or (_bot_name() if turn.get("bot") else "koi")
     text = " ".join((turn.get("t") or "").strip().split())
     if not text:
         return ""
@@ -10589,7 +10805,7 @@ def _reply_context(message) -> tuple[str, str, int | None]:
         return "", "", None
     sender = getattr(reply, "from_user", None)
     if sender is not None:
-        name = "Chulbuli" if getattr(sender, "is_self", False) \
+        name = _bot_name() if getattr(sender, "is_self", False) \
             else display_name(sender)
         sender_id = getattr(sender, "id", None)
     else:
@@ -10876,6 +11092,7 @@ async def send_chat_reply(client, message: Message, text: str):
     emoji reaction on their message. v2.6.52: kabhi-kabhi voice note me
     (DM ~25%, group ~10%, chhoti replies). ONLY chat replies go through
     here — commands, games, buttons and moderation stay instant text."""
+    text = _apply_bot_name(text)
     sent_parts, voiced = await _deliver_chat_reply_bubbles(
         client, message, text, pause=True, quote=True)
     # v2.6.54: do bubbles gaye to history me bhi dono alag turns.
@@ -10885,7 +11102,7 @@ async def send_chat_reply(client, message: Message, text: str):
         # Groups: remember the bot spoke (proactive anti-spam + continuity)
         _chat_data(message.chat.id)["last_bot_spoke"] = int(time.time())
         for sent, part in sent_parts:
-            record_recent(message.chat.id, 0, "Chulbuli", part,
+            record_recent(message.chat.id, 0, _bot_name(), part,
                           getattr(sent, "id", None), is_bot=True,
                           reply_to_name=display_name(message.from_user),
                           reply_to_text=message.text or "",
@@ -11225,7 +11442,7 @@ BOT_COMMANDS: list[tuple[str, str]] = [
 BOT_COMMANDS_MAX = 100  # Telegram setMyCommands limit
 
 
-def _collect_bot_commands() -> list[tuple[str, str]]:
+def _collect_bot_commands(entry: dict | None = None) -> list[tuple[str, str]]:
     """Menu commands: BOT_COMMANDS filtered to what the dispatcher actually
     routes, capped at Telegram's 100-command limit. A curated command that
     no longer exists is skipped (logged), never registered dead."""
@@ -11238,10 +11455,18 @@ def _collect_bot_commands() -> list[tuple[str, str]]:
     missing = [c for c, _ in BOT_COMMANDS if c not in have]
     if missing:
         print(f"[chulbuli] menu: not in dispatcher, skipped: {missing}")
-    return [(c, d) for c, d in BOT_COMMANDS if c in have][:BOT_COMMANDS_MAX]
+    out = [(c, d) for c, d in BOT_COMMANDS if c in have]
+    if entry is not None:
+        # v2.6.83: clone ke "/" menu me band feature ke commands nahi.
+        def _cmd_ok(c):
+            return all(_clone_feature_on(k, entry)
+                       for k, (_l, cmds) in CLONE_FEATURES.items()
+                       if c in cmds)
+        out = [(c, d) for c, d in out if _cmd_ok(c)]
+    return out[:BOT_COMMANDS_MAX]
 
 
-async def _register_bot_commands(client=None) -> None:
+async def _register_bot_commands(client=None, entry: dict | None = None) -> None:
     """Register the /-menu with Telegram once, after startup (v2.6.43).
     v2.6.81: clone par bhi wahi commands menu (Sanji ne kami pakdi).
     Never breaks the bot: any failure (offline, rate-limit) is logged
@@ -11251,7 +11476,8 @@ async def _register_bot_commands(client=None) -> None:
         # once first — the dispatcher must be fully populated before the
         # menu is collected from it.
         await asyncio.sleep(0.05)
-        commands = [BotCommand(cmd, desc) for cmd, desc in _collect_bot_commands()]
+        commands = [BotCommand(cmd, desc)
+                    for cmd, desc in _collect_bot_commands(entry)]
         await (client or app).set_bot_commands(commands)
         print(f"[chulbuli] menu commands registered: {len(commands)}")
     except Exception as exc:  # noqa: BLE001
@@ -17706,6 +17932,8 @@ PLUS_ACTIONS = {
 
 async def handle_plus_action(message: Message) -> bool:
     """Mimi-style +hug / +kiss / ... on a replied message."""
+    if not _clone_feature_on("romance"):
+        return False
     low = (message.text or "").strip().lower()
     for trigger, (emoji, verb) in PLUS_ACTIONS.items():
         if low == trigger or low.startswith(trigger + " "):
@@ -18229,6 +18457,8 @@ def _parse_schedule_time(raw: str):
 
 async def _scheduled_broadcast_tick() -> None:
     """Send any scheduled broadcasts whose time has come (v2.6.39)."""
+    if cur_ctx().is_clone and not _clone_feature_on("broadcast"):
+        return
     sched = DATA.get("scheduled_broadcasts") or []
     if not sched:
         return
@@ -19453,6 +19683,16 @@ async def owner_callbacks(client: Client, query):
         return
     action = query.data.split(":", 1)[1]
     _ACTOR_VAR.set(query.from_user.id)
+    if cur_ctx().is_clone and (
+            (action == "broadcast" or action.startswith("bc_"))
+            and not _clone_feature_on("broadcast")):
+        await query.answer(_feature_off_text("broadcast"), show_alert=True)
+        return
+    if cur_ctx().is_clone and (
+            action == "redeem" or action.startswith("rc")) \
+            and not _clone_feature_on("redeem"):
+        await query.answer(_feature_off_text("redeem"), show_alert=True)
+        return
     if not _is_main_owner(query.from_user.id) and not _clone_panel_allowed(action):
         # Clone owner ko sirf users/groups/broadcast/redeem — AI keys,
         # prompt, toggles, coins, backup sab main owner ke paas.
@@ -20947,24 +21187,26 @@ async def group_text_handler(client: Client, message: Message):
         message.command = [cmd] + args
         await BARE_COMMANDS[cmd](client, message)
         return
-    # Game inputs (in order)
-    if await handle_wordguess_reply(message):
+    # Game inputs (in order) — v2.6.83 clone par games band hon to nahi.
+    if not _clone_feature_on("games"):
+        pass
+    elif await handle_wordguess_reply(message):
         return
-    if await handle_wordchain_word(message):
+    elif await handle_wordchain_word(message):
         return
-    if await handle_math_answer(message):
+    elif await handle_math_answer(message):
         return
-    if await handle_mathquiz_answer(message):
+    elif await handle_mathquiz_answer(message):
         return
-    if await handle_number_guess(message):
+    elif await handle_number_guess(message):
         return
-    if await handle_jumble_guess(message):
+    elif await handle_jumble_guess(message):
         return
-    if await handle_charades_guess(message):
+    elif await handle_charades_guess(message):
         return
-    if await handle_scribble_guess(message):
+    elif await handle_scribble_guess(message):
         return
-    if await handle_roleplay_message(message):
+    if _clone_feature_on("romance") and await handle_roleplay_message(message):
         return
     # Mimi-style +actions (reply-based: +hug, +kiss, ...)
     if await handle_plus_action(message):
@@ -20980,13 +21222,15 @@ async def group_text_handler(client: Client, message: Message):
     mentioned = False
     if message.reply_to_message and message.reply_to_message.from_user and getattr(message.reply_to_message.from_user, "is_self", False):
         mentioned = True
-    if "chulbuli" in low:
+    if "chulbuli" in low or _bot_name().lower() in low:
         mentioned = True
     if message.entities:
         for ent in message.entities:
             if ent.type == "mention":
                 name = text[ent.offset:ent.offset + ent.length].lower()
-                if "chulbuligamebot" in name:
+                if "chulbuligamebot" in name or (
+                        cur_ctx().username
+                        and cur_ctx().username.lower() in name):
                     mentioned = True
     if mentioned:
         # Diagnostic: log name-calls so Railway logs prove whether the bot
@@ -21058,6 +21302,8 @@ async def private_text_handler(client: Client, message: Message):
     if await handle_clone_pending(message):
         return
     if await handle_clone_key_pending(message):
+        return
+    if await handle_clone_name_pending(message):
         return
     if await handle_owner_pending(message):
         return
@@ -21476,7 +21722,7 @@ async def _start_clone(bot_id) -> tuple:
     _save_main_data()
     # v2.6.81: clone par bhi "/" commands menu, main jaisa.
     try:
-        await _register_bot_commands(client)
+        await _register_bot_commands(client, entry)
     except Exception:  # noqa: BLE001 — menu fail ho to bot chalta rahe
         pass
     print(f"[chulbuli] clone @{ctx.username} ({bid}) chalu ho gaya")
@@ -21541,7 +21787,10 @@ async def _create_clone(owner_uid: int, token: str):
         "enabled": True, "last_error": "",
         # v2.6.81: 4 din free AI (main keys), phir apni key / owner.
         "ai_free_until": _now + CLONE_FREE_AI_DAYS * 86400,
-        "ai_notice_days": CLONE_FREE_AI_DAYS, "ai_keys": {}}
+        "ai_notice_days": CLONE_FREE_AI_DAYS, "ai_keys": {},
+        # v2.6.83: naam default Chulbuli, features default sab ON.
+        "display_name": "",
+        "features": {k: True for k in CLONE_FEATURES}}
     _save_main_data()
     ok, start_err = await _start_clone(bot_id)
     if not ok:
@@ -21729,10 +21978,146 @@ async def handle_clone_key_pending(message: Message) -> bool:
     return True
 
 
+# --- Clone naam + features panel (v2.6.83, Sanji) ---
+_CLONE_NAME_PENDING: dict = {}  # uid -> bot_id str (naye naam ka intezaar)
+
+
+def _clone_name_text(bot_id) -> str:
+    entry = _clone_entry(bot_id)
+    name = _clone_display_name(entry)
+    return (f"✏️ **Bot ka Naam** — @{entry.get('username') or bot_id}\n\n"
+            f"Abhi naam: **{name}**\n\n"
+            "Naya naam bhej do — start, help, menu, replies, har jagah "
+            "wahi naam ho jayega, baaki sab waisa hi rahega 🙂\n"
+            "Naam 2-24 akshar ka rakho. Rukna ho to `cancel` likho.")
+
+
+def _clone_name_keyboard(bot_id) -> InlineKeyboardMarkup:
+    bid = str(int(bot_id))
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("↩️ Naam Chulbuli kar do",
+                              callback_data=f"clone:namereset:{bid}")],
+        [InlineKeyboardButton("⬅️ Back", callback_data=f"clone:info:{bid}")],
+    ])
+
+
+def _valid_clone_name(name: str) -> str:
+    """Sahi naam ho to saaf naam, warna khaali."""
+    name = " ".join((name or "").split()).strip()
+    if not (2 <= len(name) <= 24):
+        return ""
+    if name.startswith("/") or "@" in name or "http" in name.lower():
+        return ""
+    if not any(ch.isalpha() for ch in name):
+        return ""
+    if not all(ch.isalnum() or ch in " -'." for ch in name):
+        return ""
+    return name
+
+
+def _set_clone_name(bot_id, name: str) -> str:
+    entry = _clone_entry(bot_id)
+    if not entry:
+        return ""
+    if name:
+        entry["display_name"] = name
+    else:
+        entry.pop("display_name", None)
+    _save_main_data()
+    return _clone_display_name(entry)
+
+
+def _clone_features_text(bot_id) -> str:
+    entry = _clone_entry(bot_id)
+    name = _clone_display_name(entry)
+    lines = [f"🎛️ **Features** — {name} (@{entry.get('username') or bot_id})\n",
+             "Jo feature chahiye rakho, jo nahi chahiye band kar do. "
+             "Band feature ke commands aur buttons bot me nahi "
+             "dikhenge. Default sab ON hain 🙂\n"]
+    for key, (label, _cmds) in CLONE_FEATURES.items():
+        lines.append(f"{label}: "
+                     f"{'ON ✅' if _clone_feature_on(key, entry) else 'OFF ❌'}")
+    return "\n".join(lines)
+
+
+def _clone_features_keyboard(bot_id) -> InlineKeyboardMarkup:
+    bid = str(int(bot_id))
+    entry = _clone_entry(bid)
+    rows = []
+    for key, (label, _cmds) in CLONE_FEATURES.items():
+        mark = "ON ✅" if _clone_feature_on(key, entry) else "OFF ❌"
+        rows.append([InlineKeyboardButton(
+            f"{label}: {mark}", callback_data=f"clone:feature:{bid}:{key}")])
+    rows.append([InlineKeyboardButton("⬅️ Back",
+                                      callback_data=f"clone:info:{bid}")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _set_clone_feature(bot_id, key: str, on: bool) -> bool:
+    """Feature ON/OFF save karo — registry + clone data toggle sync."""
+    bid = str(int(bot_id))
+    entry = _clone_entry(bid)
+    if not entry or key not in CLONE_FEATURES:
+        return False
+    entry.setdefault("features", {})[key] = bool(on)
+    _save_main_data()
+    toggle = _FEATURE_TOGGLE.get(key)
+    if toggle:
+        ctx = _clone_ctx_for(bid, entry)
+        ctx.data.setdefault("toggles", {})[toggle] = bool(on)
+        _tok = _CTX_VAR.set(ctx)
+        try:
+            save_data()
+        finally:
+            _CTX_VAR.reset(_tok)
+    return True
+
+
+async def handle_clone_name_pending(message: Message) -> bool:
+    """Naam Badlo ke baad owner ka naya naam wala message."""
+    if message.from_user is None:
+        return False
+    uid = message.from_user.id
+    bid = _CLONE_NAME_PENDING.get(uid)
+    if not bid:
+        return False
+    text = (message.text or "").strip()
+    if text.lower() in ("cancel", "/cancel"):
+        _CLONE_NAME_PENDING.pop(uid, None)
+        await safe_reply(message, "Naam badalna rok diya 🙂",
+                         reply_markup=_clone_info_keyboard(bid))
+        return True
+    if text.startswith("/"):
+        return False
+    if not _clone_owned_by(uid, bid):
+        _CLONE_NAME_PENDING.pop(uid, None)
+        return False
+    name = _valid_clone_name(text)
+    if not name:
+        await safe_reply(
+            message,
+            "Ye naam sahi nahi lag raha 🙂 2-24 akshar ka naam bhejo, "
+            "sirf akshar/number/space. Ya `cancel` likho.")
+        return True
+    _CLONE_NAME_PENDING.pop(uid, None)
+    _set_clone_name(bid, name)
+    entry = _clone_entry(bid)
+    await safe_reply(
+        message,
+        f"🎉 **Naam badal gaya!** Ab tumhara bot **{name}** hai "
+        f"(@{entry.get('username') or bid})\n"
+        "Start, help, menu aur replies — har jagah naya naam "
+        "dikhega 🙂\n"
+        f"💕 Main bot: @{MAIN_BOT_USERNAME}",
+        reply_markup=_clone_info_keyboard(bid))
+    return True
+
+
+
 def _clone_panel_text() -> str:
     ctx = cur_ctx()
     dm, groups, _running = _clone_stats(ctx.bot_id) if ctx.is_clone else (0, 0, False)
-    return (f"🛠️ **My Bot Panel** — @{ctx.username}\n\n"
+    return (f"🛠️ **My Bot Panel** — {_bot_name()} (@{ctx.username})\n\n"
             f"💬 DM Users: {dm} | 👥 Groups: {groups}\n"
             f"💕 Version: {VERSION}\n\n"
             "Tum apne bot ke users/groups dekh sakte ho, broadcast bhej "
@@ -21742,18 +22127,33 @@ def _clone_panel_text() -> str:
 
 
 def _clone_panel_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
+    bid = cur_ctx().bot_id
+    rows = [
         [InlineKeyboardButton("📊 Stats", callback_data="own:stats"),
          InlineKeyboardButton("👥 Users", callback_data="own:users")],
         [InlineKeyboardButton("👥 Groups", callback_data="own:groups")],
-        [InlineKeyboardButton("📢 Broadcast", callback_data="own:broadcast"),
-         InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem")],
+    ]
+    manage_row = []
+    if _clone_feature_on("broadcast"):
+        manage_row.append(InlineKeyboardButton(
+            "📢 Broadcast", callback_data="own:broadcast"))
+    if _clone_feature_on("redeem"):
+        manage_row.append(InlineKeyboardButton(
+            "🎟️ Redeem Codes", callback_data="own:redeem"))
+    if manage_row:
+        rows.append(manage_row)
+    rows += [
+        [InlineKeyboardButton("✏️ Naam Badlo",
+                              callback_data=f"clone:name:{bid}"),
+         InlineKeyboardButton("🎛️ Features",
+                              callback_data=f"clone:features:{bid}")],
         [InlineKeyboardButton(
             "🔑 Add Your Own API Keys",
-            callback_data=f"clone:keys:{cur_ctx().bot_id}")],
+            callback_data=f"clone:keys:{bid}")],
         _credit_button_row(),
         [InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
-    ])
+    ]
+    return InlineKeyboardMarkup(rows)
 
 
 def _manage_text(uid: int) -> str:
@@ -21768,7 +22168,8 @@ def _manage_text(uid: int) -> str:
         status = "🟢 chalu" if running else "🔴 band"
         owner_note = (f" • owner `{entry.get('owner_id')}`"
                       if _is_main_owner(uid) else "")
-        lines.append(f"• @{entry.get('username') or bid} — {status}, "
+        lines.append(f"• {_clone_display_name(entry)} "
+                     f"(@{entry.get('username') or bid}) — {status}, "
                      f"💬 {dm} DM users, 👥 {groups} groups{owner_note}")
         lines.append(f"   {_clone_ai_status_text(entry)}")
     lines.append(f"\n💕 Main bot: @{MAIN_BOT_USERNAME}")
@@ -21792,7 +22193,8 @@ def _clone_info_text(bot_id) -> str:
     created = entry.get("created") or 0
     when = (datetime.fromtimestamp(int(created)).strftime("%d %b %Y")
             if created else "?")
-    return (f"🤖 **@{entry.get('username') or bid}**\n\n"
+    return (f"🤖 **{_clone_display_name(entry)}** "
+            f"(@{entry.get('username') or bid})\n\n"
             f"Status: {'🟢 chalu hai' if running else '🔴 band hai'}\n"
             f"💬 DM Users: {dm}\n👥 Groups: {groups}\n"
             f"📅 Clone bana: {when}\n💕 Version: {VERSION}\n"
@@ -21811,6 +22213,10 @@ def _clone_info_keyboard(bot_id) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [toggle,
          InlineKeyboardButton("🗑️ Delete", callback_data=f"clone:delq:{bid}")],
+        [InlineKeyboardButton("✏️ Naam Badlo",
+                              callback_data=f"clone:name:{bid}"),
+         InlineKeyboardButton("🎛️ Features",
+                              callback_data=f"clone:features:{bid}")],
         [InlineKeyboardButton("🔑 Add Your Own API Keys",
                               callback_data=f"clone:keys:{bid}")],
         [InlineKeyboardButton("⬅️ Manage My Bots", callback_data="clone:manage")],
@@ -21902,6 +22308,51 @@ async def clone_callbacks(client: Client, query):
                     show_alert=True)
                 await _safe_edit(query.message, _clone_keys_text(bid),
                                  reply_markup=_clone_keys_keyboard(bid))
+        elif action.startswith(("name:", "namereset:", "features:",
+                                "feature:")):
+            # v2.6.83 Naam Badlo + Features — sirf clone owner (ya Sanji).
+            parts = action.split(":")
+            kind, bid = parts[0], parts[1] if len(parts) > 1 else ""
+            if not bid.isdigit() or not _clone_owned_by(uid, bid):
+                await query.answer("Ye bot tumhara nahi hai 🙂",
+                                   show_alert=True)
+                return
+            if kind == "name":
+                _CLONE_NAME_PENDING[uid] = bid
+                await _safe_edit(query.message, _clone_name_text(bid),
+                                 reply_markup=_clone_name_keyboard(bid))
+            elif kind == "namereset":
+                _CLONE_NAME_PENDING.pop(uid, None)
+                _set_clone_name(bid, "")
+                await query.answer("Naam wapas Chulbuli ho gaya 💕",
+                                   show_alert=True)
+                await _safe_edit(query.message, _clone_info_text(bid),
+                                 reply_markup=_clone_info_keyboard(bid))
+            elif kind == "features":
+                await _safe_edit(query.message, _clone_features_text(bid),
+                                 reply_markup=_clone_features_keyboard(bid))
+            else:  # feature toggle
+                key = parts[2] if len(parts) > 2 else ""
+                if key not in CLONE_FEATURES:
+                    await query.answer("Ye feature nahi hai 🙂",
+                                       show_alert=True)
+                    return
+                entry = _clone_entry(bid)
+                now_on = not _clone_feature_on(key, entry)
+                _set_clone_feature(bid, key, now_on)
+                label = CLONE_FEATURES[key][0]
+                await query.answer(
+                    f"{label}: {'ON ✅' if now_on else 'OFF ❌'}",
+                    show_alert=True)
+                # "/" commands menu bhi turant badle.
+                ctx = _CLONE_CTXS.get(bid)
+                if ctx is not None and ctx.running and ctx.client is not None:
+                    try:
+                        await _register_bot_commands(ctx.client, entry)
+                    except Exception:  # noqa: BLE001
+                        pass
+                await _safe_edit(query.message, _clone_features_text(bid),
+                                 reply_markup=_clone_features_keyboard(bid))
         elif action.startswith(("info:", "start:", "stop:", "delq:", "delok:")):
             kind, _sep, bid = action.partition(":")
             if not bid.isdigit() or not _clone_owned_by(uid, bid):
@@ -22000,6 +22451,8 @@ async def handle_clone_pending(message: Message) -> bool:
         "Uske baad Manage My Bots → 🔑 Add Your Own API Keys se apni "
         "key dalna, ya Owner se contact karna\n"
         "👥 Bot ko apne group me add karo, wahan bhi Chulbuli bolegi\n"
+        "✏️ Naam badalna ho ya features chunne hon to Manage My Bots "
+        "me bot kholo — Naam Badlo aur Features button milenge\n"
         f"💕 Main bot: @{MAIN_BOT_USERNAME}",
         reply_markup=_manage_keyboard(uid))
     if not _is_main_owner(uid):

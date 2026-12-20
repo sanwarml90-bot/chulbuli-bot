@@ -12994,7 +12994,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13823,7 +13823,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13850,7 +13850,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13901,7 +13901,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.82", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.83", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14022,7 +14022,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.82", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.83", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14192,7 +14192,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.82", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.83", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14396,6 +14396,159 @@ async def main():
               _fcmd81.commands and len(_fcmd81.commands) > 10
               and any(c.command == "start" for c in _fcmd81.commands),
               str([c.command for c in (_fcmd81.commands or [])][:5]))
+
+        # --- v2.6.83: clone naam badalna + features chunna ---
+        check("v2683 version", B.VERSION == "2.6.83", B.VERSION)
+        _e83 = B._clone_registry()["8001001"]
+        check("v2683 default naam Chulbuli, features sab ON",
+              B._clone_display_name(_e83) == "Chulbuli"
+              and all(B._clone_feature_on(k, _e83)
+                      for k in B.CLONE_FEATURES),
+              str(_e83.get("features")))
+        # naam pending flow: button -> galat naam roka -> sahi naam laga
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:name:8001001", uid=8001,
+            message=FakeMessage("panel", uid=8001, chat_id=8001,
+                                ctype="private")))
+        check("v2683 naam button pending",
+              B._CLONE_NAME_PENDING.get(8001) == "8001001"
+              and any("Bot ka Naam" in t for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
+        FakeMessage.outbox.clear()
+        await B.handle_clone_name_pending(FakeMessage(
+            "@bad/name!", uid=8001, chat_id=8001, ctype="private"))
+        check("v2683 galat naam roka",
+              B._clone_display_name(_e83) == "Chulbuli"
+              and B._CLONE_NAME_PENDING.get(8001) == "8001001",
+              str(FakeMessage.outbox)[:150])
+        FakeMessage.outbox.clear()
+        await B.handle_clone_name_pending(FakeMessage(
+            "Priya", uid=8001, chat_id=8001, ctype="private"))
+        check("v2683 naam badal gaya",
+              _e83.get("display_name") == "Priya"
+              and any("Priya" in t and "Main bot: @ChulbuliGameBot" in t
+                      for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox)[:200])
+        check("v2683 dusra user naam nahi badal sakta",
+              B._clone_owned_by(8999, 8001001) is False)
+        _ctx83 = B._clone_ctx_for(8001001, _e83)
+        _tok83 = B._CTX_VAR.set(_ctx83)
+        try:
+            check("v2683 clone naam har jagah, credit same",
+                  B._bot_name() == "Priya"
+                  and "main Priya hun" in B._apply_bot_name(
+                      "main Chulbuli hun")
+                  and "priya likho" in B._apply_bot_name("chulbuli likho")
+                  and "@ChulbuliGameBot" in B._apply_bot_name(
+                      "💕 Main bot: @ChulbuliGameBot")
+                  and "Priya" in B.ai_system_prompt()
+                  and "You are Chulbuli" not in B.ai_system_prompt())
+            FakeMessage.outbox.clear()
+            await B.cmd_start_help(client, FakeMessage(
+                "/start", uid=8005, chat_id=8005, ctype="private"))
+            check("v2683 clone start naya naam + credit",
+                  any("main Priya hun" in t
+                      and "Main bot: @ChulbuliGameBot" in t
+                      for _, t in FakeMessage.outbox)
+                  and not any("main Chulbuli hun" in t
+                              for _, t in FakeMessage.outbox),
+                  str(FakeMessage.outbox)[:250])
+            _panel83 = [b.callback_data
+                        for row in B._clone_panel_keyboard().inline_keyboard
+                        for b in row if b.callback_data]
+            check("v2683 my bot panel naam/features buttons",
+                  "clone:name:8001001" in _panel83
+                  and "clone:features:8001001" in _panel83, str(_panel83))
+            # games OFF: menu se gaya, command band, help se gaya
+            B._set_clone_feature(8001001, "games", False)
+            _menu83 = [b.text for row in
+                       B.main_menu_keyboard(8005).inline_keyboard
+                       for b in row]
+            check("v2683 games OFF menu se gaya",
+                  not any("Games" in t or "Word Guess" in t
+                          for t in _menu83)
+                  and any("Paise" in t for t in _menu83), str(_menu83))
+            FakeMessage.outbox.clear()
+            await B.cmd_wordguess(client, FakeMessage(
+                "/wordguess", uid=8005, chat_id=-100123))
+            check("v2683 games OFF command band pyar se",
+                  any("band hai" in t for _, t in FakeMessage.outbox),
+                  str(FakeMessage.outbox)[:150])
+            check("v2683 games OFF help/start se gaya",
+                  "/wordguess" not in B._feature_filtered_text(B.HELP_TEXT)
+                  and "/bal" in B._feature_filtered_text(B.HELP_TEXT)
+                  and "/wordguess" not in
+                  B._feature_filtered_text(B.START_TEXT))
+            _cmds83 = [c for c, _d in B._collect_bot_commands(_e83)]
+            check("v2683 games OFF commands menu se gaya",
+                  "wordguess" not in _cmds83 and "bal" in _cmds83,
+                  str(_cmds83[:10]))
+            # games wapas ON callback se
+            FakeMessage.edits.clear()
+            await B.clone_callbacks(client, FakeCallbackQuery(
+                "clone:feature:8001001:games", uid=8001,
+                message=FakeMessage("panel", uid=8001, chat_id=8001,
+                                    ctype="private")))
+            _menu83b = [b.text for row in
+                        B.main_menu_keyboard(8005).inline_keyboard
+                        for b in row]
+            check("v2683 games ON wapas menu me",
+                  B._clone_feature_on("games")
+                  and any("Games" in t for t in _menu83b)
+                  and any("Features" in t for _, t, _ in FakeMessage.edits),
+                  str(_menu83b))
+            # economy + music + redeem + broadcast OFF gate
+            B._set_clone_feature(8001001, "economy", False)
+            FakeMessage.outbox.clear()
+            await B.cmd_bal(client, FakeMessage(
+                "/bal", uid=8005, chat_id=8005, ctype="private"))
+            check("v2683 economy OFF /bal band",
+                  any("band hai" in t for _, t in FakeMessage.outbox),
+                  str(FakeMessage.outbox)[:150])
+            B._set_clone_feature(8001001, "economy", True)
+            B._set_clone_feature(8001001, "music", False)
+            FakeMessage.outbox.clear()
+            await B.cmd_music(client, FakeMessage(
+                "/play test", uid=8005, chat_id=-100123))
+            check("v2683 music OFF /play band",
+                  any("band hai" in t for _, t in FakeMessage.outbox),
+                  str(FakeMessage.outbox)[:150])
+            B._set_clone_feature(8001001, "music", True)
+            B._set_clone_feature(8001001, "redeem", False)
+            B._set_clone_feature(8001001, "broadcast", False)
+            _panel83b = [b.callback_data
+                         for row in B._clone_panel_keyboard().inline_keyboard
+                         for b in row if b.callback_data]
+            check("v2683 redeem/broadcast OFF panel se gaye",
+                  "own:redeem" not in _panel83b
+                  and "own:broadcast" not in _panel83b
+                  and "clone:features:8001001" in _panel83b, str(_panel83b))
+            _q83 = FakeCallbackQuery(
+                "own:broadcast", uid=8001,
+                message=FakeMessage("panel", uid=8001, chat_id=8001,
+                                    ctype="private"))
+            await B.owner_callbacks(client, _q83)
+            check("v2683 broadcast OFF panel action band",
+                  any(a and "band hai" in a for a, _ in _q83.answers),
+                  str(_q83.answers))
+            B._set_clone_feature(8001001, "redeem", True)
+            B._set_clone_feature(8001001, "broadcast", True)
+            check("v2683 sab wapas ON",
+                  all(B._clone_feature_on(k) for k in B.CLONE_FEATURES))
+        finally:
+            B._CTX_VAR.reset(_tok83)
+        check("v2683 main naam Chulbuli hi, feature sab ON",
+              B._bot_name() == "Chulbuli"
+              and B._apply_bot_name("main Chulbuli hun")
+              == "main Chulbuli hun"
+              and all(B._clone_feature_on(k) for k in B.CLONE_FEATURES))
+        check("v2683 manage me naya naam dikha",
+              "Priya" in B._manage_text(8001)
+              and "Priya" in B._clone_info_text(8001001))
+        B._set_clone_name(8001001, "")
+        check("v2683 naam reset Chulbuli",
+              B._clone_display_name(_e83) == "Chulbuli")
     finally:
         B._botapi_get_me = _saved_getme80
         B._start_clone = _saved_start80
@@ -14407,6 +14560,7 @@ async def main():
             except OSError:
                 pass
         B._CLONE_PENDING.clear()
+        B._CLONE_NAME_PENDING.clear()
         B.DATA = _saved_data80
 
 
