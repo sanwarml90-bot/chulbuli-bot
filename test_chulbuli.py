@@ -28,6 +28,13 @@ import bot as B
 # out suite-wide (no network in tests); chain tests override temporarily.
 B._music_http_json = lambda *a, **k: (_ for _ in ()).throw(OSError("no network in tests"))
 
+# v2.6.82: broadcast PeerIdInvalid par Bot API fallback karta hai — tests
+# me network nahi, isliye default stub "chat not found" deta hai (purane
+# fail counts waise hi rehte hain); naye tests ise override karte hain.
+async def _bc_fallback_stub(chat_id, text, kind="text", file_id=None):
+    return "fail", "not_found"
+B._bc_botapi_fallback = _bc_fallback_stub
+
 # ---- v2.6.19 dispatch map: Pyrogram registers handlers on the client's
 # event loop (Dispatcher.add_handler schedules a task), so flush that loop
 # once at import time, then read the REAL command -> handler mapping.
@@ -7390,6 +7397,48 @@ async def main():
         check("bc2646 _bc_send_once: PeerIdInvalid=fail (kept), Deactivated=dead",
               _r444 == "fail" and _r333 == "dead", f"{_r444}/{_r333}")
 
+        # (b2) v2.6.82: PeerIdInvalid (deploy ke baad peer cache khaali)
+        # par Bot API fallback — zinda DM user ko message chala jata hai,
+        # blocked/deactivated/chat-not-found asli wajah ke saath.
+        async def _fb_ok(chat_id, text, kind="text", file_id=None):
+            return "ok", ""
+        B._bc_botapi_fallback = _fb_ok
+        FakeApp.send_message = _send_bc_dead
+        _bc_counts = await B.do_broadcast("test hello")
+        check("bc2682 PeerIdInvalid user+group Bot API se ok",
+              _bc_counts["u_ok"] == 2 and _bc_counts["g_ok"] == 2
+              and _bc_counts["u_fail"] == 1 and _bc_counts["g_fail"] == 1,
+              str(_bc_counts))
+        check("bc2682 fail wajah: blocked + no_rights ginaye",
+              _bc_counts["u_reasons"].get("blocked") == 1
+              and _bc_counts["g_reasons"].get("no_rights") == 1,
+              str(_bc_counts))
+        FakeApp.send_message = _orig_send_bc
+
+        async def _fb_blocked(chat_id, text, kind="text", file_id=None):
+            return "fail", "blocked"
+        B._bc_botapi_fallback = _fb_blocked
+        FakeApp.send_message = _send_bc_once_check
+        _r444, _why444 = await B._bc_send_detail(
+            444, "x", B._BC_DEAD_USER, skip_types=B._BC_SKIP_USER)
+        check("bc2682 fallback blocked = fail/blocked, user kept",
+              _r444 == "fail" and _why444 == "blocked", f"{_r444}/{_why444}")
+
+        async def _fb_dead(chat_id, text, kind="text", file_id=None):
+            return "dead", "deactivated"
+        B._bc_botapi_fallback = _fb_dead
+        _r444, _why444 = await B._bc_send_detail(
+            444, "x", B._BC_DEAD_USER, skip_types=B._BC_SKIP_USER)
+        async def _send_bc_group_peer(self, chat_id, text, **kwargs):
+            raise B.PeerIdInvalid("no peer access")
+        FakeApp.send_message = _send_bc_group_peer
+        _rg, _whyg = await B._bc_send_detail(
+            -1003, "x", (), skip_types=B._BC_SKIP_GROUP)
+        check("bc2682 fallback deactivated user=dead, group kabhi dead nahi",
+              _r444 == "dead" and _rg == "fail", f"{_r444}/{_rg}")
+        FakeApp.send_message = _orig_send_bc
+        B._bc_botapi_fallback = _bc_fallback_stub
+
         # (c) ok/fail counts: one user raises a generic error, rest succeed
         B.DATA["users"] = {"111": {"name": "A", "dm": True}, "222": {"name": "Boom", "dm": True}, "333": {"name": "C", "dm": True}}
         B.DATA["chats"] = {"-1001": {"title": "G1"}}
@@ -12945,7 +12994,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13774,7 +13823,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13801,7 +13850,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13852,7 +13901,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.81", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.82", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -13973,7 +14022,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.81", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.82", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14143,7 +14192,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.81", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.82", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",

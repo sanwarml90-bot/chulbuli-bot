@@ -411,7 +411,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.81"
+VERSION = "2.6.82"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -17908,14 +17908,73 @@ _BC_SKIP_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)  # skip,
 _BC_SCHED_CHECK = 60  # seconds between scheduled-broadcast due checks
 
 
-async def _bc_send_once(chat_id: int, text: str, dead_types: tuple,
-                        kind: str = "text", file_id: str | None = None,
-                        skip_types: tuple = ()) -> str:
-    """One broadcast send with a single retry on a short FloodWait.
-    Returns "ok" | "dead" (provably dead — remove from DATA: only
-    UserDeactivated for users; groups never return "dead" from a send) |
-    "fail" (incl. unreachable-but-alive: blocked / no peer access — KEEP in
-    DATA) | "flood". kind "photo"/"video" sends the media with the text as caption."""
+# v2.6.82 (Sanji: "108 fail kese, sahi se check kro"): PeerIdInvalid ka
+# matlab hamesha blocked/dead NAHI hota. Railway ka filesystem ephemeral
+# hai — har deploy par Pyrogram session/peer-cache khaali se shuru hota
+# hai, aur jo DM user us deploy ke baad bot se nahi bola, uska peer
+# cache me nahi hota, to MTProto send PeerIdInvalid de deta hai chahe
+# user zinda ho aur bot start kiya ho. Bot API (api.telegram.org) ko
+# access-hash/peer-cache nahi chahiye — sirf chat_id chahiye, user ne
+# bot start kiya ho to message chala jata hai. Isliye PeerIdInvalid par
+# ek baar Bot API se dobara bhejte hain; wahan ka error hi asli wajah
+# batata hai (blocked / deactivated / chat not found). UserBlocked aur
+# ChatWriteForbidden asli mana hai — un par fallback nahi.
+_BC_REASON_LABELS = {
+    "blocked": "bot block kiya hua",
+    "not_found": "chat nahi mila (bot start nahi kiya / purana id)",
+    "not_member": "bot group me nahi hai",
+    "no_rights": "group me likhne ki permission nahi",
+    "flood": "Telegram ne speed roki (FloodWait)",
+    "deactivated": "account band/deleted",
+    "other": "dusra error",
+}
+
+
+async def _bc_botapi_fallback(chat_id: int, text: str, kind: str = "text",
+                              file_id: str | None = None) -> tuple:
+    """PeerIdInvalid ke baad Bot API se ek try. (result, reason) —
+    result "ok" | "dead" (sirf deactivated) | "fail"."""
+    try:
+        if kind == "photo":
+            await asyncio.to_thread(
+                _botapi_call_sync, "sendPhoto",
+                {"chat_id": chat_id, "photo": file_id,
+                 "caption": _safe_message_text(text, 1024)})
+        elif kind == "video":
+            await asyncio.to_thread(
+                _botapi_call_sync, "sendVideo",
+                {"chat_id": chat_id, "video": file_id,
+                 "caption": _safe_message_text(text, 1024)})
+        else:
+            await _botapi_send_message(chat_id, text)
+        return "ok", ""
+    except Exception as exc:  # noqa: BLE001
+        low = str(exc).lower()
+        if "blocked" in low:
+            return "fail", "blocked"
+        if "deactivated" in low:
+            return "dead", "deactivated"
+        if "chat not found" in low or "user not found" in low:
+            return "fail", "not_found"
+        if "kicked" in low or "not a member" in low or "isn't a member" in low:
+            return "fail", "not_member"
+        if "no rights" in low or "not enough rights" in low:
+            return "fail", "no_rights"
+        if "too many requests" in low or "retry after" in low:
+            return "fail", "flood"
+        print(f"[chulbuli] broadcast Bot API fallback to {chat_id} "
+              f"failed: {type(exc).__name__}: {exc}")
+        return "fail", "other"
+
+
+async def _bc_send_detail(chat_id: int, text: str, dead_types: tuple,
+                          kind: str = "text", file_id: str | None = None,
+                          skip_types: tuple = ()) -> tuple:
+    """One broadcast send, single retry on short FloodWait.
+    (result, reason): result "ok" | "dead" (provably dead — remove from
+    DATA: only UserDeactivated for users; groups never return "dead"
+    from a send, Bot API deactivated bhi sirf user par) | "fail" |
+    "flood". reason fail ki asli wajah (_BC_REASON_LABELS ki key)."""
     for attempt in (0, 1):
         try:
             if kind == "photo":
@@ -17924,23 +17983,54 @@ async def _bc_send_once(chat_id: int, text: str, dead_types: tuple,
                 await app.send_video(chat_id, file_id, caption=text)
             else:
                 await app.send_message(chat_id, text)
-            return "ok"
+            return "ok", ""
         except FloodWait as e:
             secs = getattr(e, "value", 0) or 0
             if secs > 60 or attempt == 1:
                 print(f"[chulbuli] broadcast flood-blocked ({secs}s) for {chat_id} — skipping")
-                return "flood"
+                return "flood", "flood"
             await asyncio.sleep(secs)
         except dead_types:
-            return "dead"
+            return "dead", "deactivated"
+        except PeerIdInvalid:
+            # v2.6.82: peer cache khaali ho sakta hai (deploy ke baad) —
+            # Bot API se asli sthiti pata chalegi, aur aksar message
+            # chala bhi jayega. Group par Bot API "deactivated" kabhi
+            # nahi deta, phir bhi suraksha: group kabhi delete nahi.
+            result, reason = await _bc_botapi_fallback(
+                chat_id, text, kind=kind, file_id=file_id)
+            if result == "dead" and chat_id < 0:
+                return "fail", reason
+            return result, reason
         except skip_types:
-            # v2.6.46: unreachable is NOT dead — skip this send only, the id
-            # stays in DATA (group-only chatters raise PeerIdInvalid).
-            return "fail"
+            # v2.6.46: unreachable is NOT dead — skip this send only, the
+            # id stays in DATA. UserBlocked = asli block, ChatWrite-
+            # Forbidden/AdminRequired = group permission.
+            reason = "blocked" if chat_id > 0 else "no_rights"
+            return "fail", reason
         except Exception as exc:  # noqa: BLE001
+            # Bade supergroup id par uncached peer ValueError("Peer id
+            # invalid") deta hai (get_peer_type) — wahi Bot API wala
+            # ilaaj. Baaki generic error asli fail hai.
+            if "peer id invalid" in str(exc).lower():
+                result, reason = await _bc_botapi_fallback(
+                    chat_id, text, kind=kind, file_id=file_id)
+                if result == "dead" and chat_id < 0:
+                    return "fail", reason
+                return result, reason
             print(f"[chulbuli] broadcast send to {chat_id} failed: {exc!r}")
-            return "fail"
-    return "fail"
+            return "fail", "other"
+    return "fail", "other"
+
+
+async def _bc_send_once(chat_id: int, text: str, dead_types: tuple,
+                        kind: str = "text", file_id: str | None = None,
+                        skip_types: tuple = ()) -> str:
+    """Purana wrapper — sirf result string (tests/compat)."""
+    result, _reason = await _bc_send_detail(
+        chat_id, text, dead_types, kind=kind, file_id=file_id,
+        skip_types=skip_types)
+    return result
 
 
 async def _bc_progress(status_msg, counts: dict, sent: int, final: bool = False) -> None:
@@ -17956,6 +18046,14 @@ async def _bc_progress(status_msg, counts: dict, sent: int, final: bool = False)
             f"{counts['u_removed']} hataye gaye\n"
             f"👥 Groups: {counts['g_ok']} ok, {counts['g_fail']} fail, "
             f"{counts['g_removed']} hataye gaye")
+    # v2.6.82: fail ki asli wajah bhi dikhao, sirf ginti nahi.
+    for _who, _reasons in (("Users", counts.get("u_reasons") or {}),
+                           ("Groups", counts.get("g_reasons") or {})):
+        _parts = [f"{_BC_REASON_LABELS.get(k, k)}: {v}"
+                  for k, v in sorted(_reasons.items(),
+                                     key=lambda kv: -kv[1]) if v]
+        if _parts:
+            text += f"\n↳ {_who} fail wajah — " + ", ".join(_parts)
     try:
         await status_msg.edit_text(text)
     except Exception:  # noqa: BLE001
@@ -17977,7 +18075,8 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
         global _BC_SCOPE_CANCEL
         _BC_SCOPE_CANCEL = False
         total = {"u_ok": 0, "u_fail": 0, "u_removed": 0, "g_ok": 0,
-                 "g_fail": 0, "g_removed": 0, "cancelled": False, "bots": 0}
+                 "g_fail": 0, "g_removed": 0, "cancelled": False, "bots": 0,
+                 "u_reasons": {}, "g_reasons": {}}
         ctxs = []
         if scope in ("main", "allbots"):
             ctxs.append(_MAIN_CTX)
@@ -18000,6 +18099,9 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
             for k in ("u_ok", "u_fail", "u_removed", "g_ok", "g_fail",
                       "g_removed"):
                 total[k] += part.get(k, 0)
+            for k in ("u_reasons", "g_reasons"):
+                for _rk, _rv in (part.get(k) or {}).items():
+                    total[k][_rk] = total[k].get(_rk, 0) + _rv
             if part.get("cancelled"):
                 total["cancelled"] = True
                 break
@@ -18008,7 +18110,8 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
                                total["u_ok"] + total["g_ok"], final=True)
         return total
     counts = {"u_ok": 0, "u_fail": 0, "u_removed": 0,
-              "g_ok": 0, "g_fail": 0, "g_removed": 0, "cancelled": False}
+              "g_ok": 0, "g_fail": 0, "g_removed": 0, "cancelled": False,
+              "u_reasons": {}, "g_reasons": {}}
     # v2.6.42: NO header — the owner's text goes exactly as typed
     # ("hii" means only "hii" — no label or header is added).
     msg = text
@@ -18048,8 +18151,13 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
                     except (TypeError, ValueError):
                         counts["u_fail" if kind_name == "user" else "g_fail"] += 1
                         continue
-                    result = await _bc_send_once(cid, msg, dead, skip_types=skip,
-                                                kind=kind, file_id=file_id)
+                    result, reason = await _bc_send_detail(
+                        cid, msg, dead, skip_types=skip,
+                        kind=kind, file_id=file_id)
+                    if result != "ok" and reason:
+                        _rk = ("u_reasons" if kind_name == "user"
+                               else "g_reasons")
+                        counts[_rk][reason] = counts[_rk].get(reason, 0) + 1
                     if kind_name == "user":
                         if result == "ok":
                             counts["u_ok"] += 1
