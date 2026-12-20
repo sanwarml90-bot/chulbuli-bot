@@ -410,7 +410,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.78"
+VERSION = "2.6.79"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -17008,6 +17008,218 @@ def _gift_code() -> str:
     return "CHUL-" + "".join(random.choice(alphabet) for _ in range(6))
 
 
+# ---------------------------------------------------------------------------
+# Redeem codes (v2.6.79, Sanji): owner Owner Panel se code banata hai —
+# scope select: All Groups / Only DM / Selected Group; kitne users
+# (total uses); time limit (expiry) ya no expiry. Users /redeem CODE.
+# Purane gift codes (scope nahi hai) har jagah chalte rahenge.
+# ---------------------------------------------------------------------------
+_RC_DRAFT: dict = {}  # owner ka aadha bana code: scope/group/uses/expiry
+_RC_SCOPES = ("all", "dm", "group")
+
+
+def _rc_scope_label(entry: dict) -> str:
+    scope = entry.get("scope")
+    if scope == "all":
+        return "👥 All Groups"
+    if scope == "dm":
+        return "💬 Only DM"
+    if scope == "group":
+        title = entry.get("group_title") or ""
+        if not title:
+            chat = DATA.get("chats", {}).get(str(entry.get("group_id")))
+            title = (chat or {}).get("title") or str(entry.get("group_id"))
+        return f"🎯 Sirf {title}"
+    return "🌍 Har jagah"
+
+
+def _rc_expiry_label(entry: dict) -> str:
+    exp = int(entry.get("expires_at") or 0)
+    if not exp:
+        return "♾️ No expiry"
+    left = exp - int(time.time())
+    if left <= 0:
+        return "⌛ Expire ho gaya"
+    if left < 3600:
+        return f"⏳ {max(1, left // 60)} min bache"
+    if left < 86400:
+        return f"⏳ {left // 3600} ghante bache"
+    return f"⏳ {left // 86400} din bache"
+
+
+def _rc_expired(entry: dict) -> bool:
+    exp = int(entry.get("expires_at") or 0)
+    return bool(exp) and int(time.time()) >= exp
+
+
+def _rc_history_text(code: str) -> str:
+    """Owner ke liye: kisne redeem kiya, kahan (DM/group), kab."""
+    entry = DATA.setdefault("gift_codes", {}).get(code) or {}
+    hist = entry.get("history") or []
+    lines = [f"🎟️ **{code} — redeem history**",
+             f"{fmt_coins(entry.get('amount', 0))} coins • "
+             f"uses: {len(entry.get('used_by', []))}/{entry.get('uses', 1)} • "
+             f"{_rc_scope_label(entry)} • {_rc_expiry_label(entry)}\n"]
+    if hist:
+        for h in hist[-20:]:
+            when = datetime.fromtimestamp(int(h.get("ts") or 0)).strftime("%d %b %H:%M")
+            where = "💬 DM" if h.get("kind") == "dm" else f"👥 {h.get('chat_title') or h.get('chat_id')}"
+            lines.append(f"• {h.get('name') or h.get('uid')} (`{h.get('uid')}`) — {where} — {when}")
+        if len(hist) > 20:
+            lines.append(f"…aur pehle ke {len(hist) - 20} redeem")
+    elif entry.get("used_by"):
+        # purane code: jagah/time save nahi tha, sirf user ids hain
+        for uid in entry["used_by"][-20:]:
+            u = DATA.get("users", {}).get(str(uid)) or {}
+            lines.append(f"• {u.get('name') or uid} (`{uid}`) — jagah/time purana hai, save nahi tha")
+    else:
+        lines.append("Abhi tak kisi ne redeem nahi kiya 🙂")
+    return "\n".join(lines)
+
+
+def _rc_scope_check(entry: dict, message: Message):
+    """(ok, mana karne wala pyara message) — scope ke bahar redeem roko."""
+    scope = entry.get("scope")
+    ctype = getattr(message.chat, "type", None) if message.chat else None
+    is_dm = ctype == ChatType.PRIVATE
+    is_group = ctype in (ChatType.GROUP, ChatType.SUPERGROUP)
+    if scope == "all" and not is_group:
+        return False, "arre ye code group me hi hoga, yahan DM me nahi — kisi group me jaake /redeem karo 🙂"
+    if scope == "dm" and not is_dm:
+        return False, "arre ye code DM me hi hoga, yahan group me nahi — mujhe DM me /redeem karo 🙂"
+    if scope == "group" and (not is_group
+                             or int(message.chat.id) != int(entry.get("group_id") or 0)):
+        title = entry.get("group_title") or "us"
+        return False, f"arre ye code sirf {title} group me hi hoga, yahan nahi — wahi jaake /redeem karo 🙂"
+    return True, ""
+
+
+def _rc_known_groups() -> list:
+    groups = []
+    for cid, chat in DATA.get("chats", {}).items():
+        if _is_group_deleted(cid):
+            continue
+        try:
+            groups.append((int(cid), (chat or {}).get("title") or str(cid)))
+        except (TypeError, ValueError):
+            continue
+    groups.sort(key=lambda x: x[1].lower())
+    return groups
+
+
+def _rc_create(amount: int, uses: int, scope: str = "all",
+               group_id=None, group_title: str = "",
+               expiry_secs: int = 0, custom: str = ""):
+    """Code banao, DATA me save karo. (code, error) — ek hi milega."""
+    codes = DATA.setdefault("gift_codes", {})
+    if custom:
+        code = custom.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9-]{3,20}", code):
+            return None, "code 3-20 akshar ka rakho, sirf A-Z 0-9 aur - chalega 🙂"
+        if code in codes:
+            return None, f"`{code}` code pehle se hai, dusra naam rakho 🙂"
+    else:
+        code = _gift_code()
+        while code in codes:
+            code = _gift_code()
+    now = int(time.time())
+    entry = {"amount": int(amount), "uses": max(1, int(uses)),
+             "used_by": [], "scope": scope if scope in _RC_SCOPES else "all",
+             "created": now,
+             "expires_at": now + int(expiry_secs) if expiry_secs else 0}
+    if entry["scope"] == "group":
+        entry["group_id"] = int(group_id)
+        entry["group_title"] = group_title or ""
+    codes[code] = entry
+    save_data()
+    return code, ""
+
+
+def _rc_list_text() -> str:
+    codes = DATA.setdefault("gift_codes", {})
+    lines = ["🎟️ **Redeem Codes**\n"]
+    if not codes:
+        lines.append("Abhi koi code nahi hai — neeche se naya banao 🙂")
+    for code, entry in list(codes.items())[:15]:
+        lines.append(
+            f"• `{code}` — {fmt_coins(entry.get('amount', 0))} coins, "
+            f"uses: {len(entry.get('used_by', []))}/{entry.get('uses', 1)}, "
+            f"{_rc_scope_label(entry)}, {_rc_expiry_label(entry)}")
+    if len(codes) > 15:
+        lines.append(f"…aur {len(codes) - 15} code hain")
+    lines.append("\nUsers `/redeem CODE` se claim karenge. "
+                 "🎯 = scope badlo, 📜 History = kisne kahan redeem kiya, 🗑️ = delete 👇")
+    return "\n".join(lines)
+
+
+def _rc_list_keyboard() -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton("➕ Naya code banao", callback_data="own:rcnew")]]
+    for code in list(DATA.setdefault("gift_codes", {}).keys())[:15]:
+        rows.append([
+            InlineKeyboardButton(f"🎯 {code}", callback_data=f"own:rcscopeedit:{code}"),
+            InlineKeyboardButton("📜 History", callback_data=f"own:rchist:{code}"),
+            InlineKeyboardButton("🗑️", callback_data=f"own:rcdel:{code}")])
+    rows.append([InlineKeyboardButton("⬅️ Back", callback_data="own:back")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _rc_scope_keyboard(edit_code: str = "") -> InlineKeyboardMarkup:
+    if edit_code:
+        rows = [
+            [InlineKeyboardButton("👥 All Groups", callback_data=f"own:rcset:{edit_code}:all"),
+             InlineKeyboardButton("💬 Only DM", callback_data=f"own:rcset:{edit_code}:dm")],
+            [InlineKeyboardButton("🎯 Selected Group", callback_data=f"own:rcsetgroup:{edit_code}")],
+            [InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")]]
+    else:
+        rows = [
+            [InlineKeyboardButton("👥 All Groups", callback_data="own:rcscope:all"),
+             InlineKeyboardButton("💬 Only DM", callback_data="own:rcscope:dm")],
+            [InlineKeyboardButton("🎯 Selected Group", callback_data="own:rcscope:group")],
+            [InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")]]
+    return InlineKeyboardMarkup(rows)
+
+
+def _rc_group_keyboard(edit_code: str = "") -> InlineKeyboardMarkup:
+    rows = []
+    for cid, title in _rc_known_groups()[:20]:
+        cb = f"own:rcsetg:{edit_code}:{cid}" if edit_code else f"own:rcgroup:{cid}"
+        rows.append([InlineKeyboardButton(f"👥 {title[:40]}", callback_data=cb)])
+    rows.append([InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _rc_uses_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("1 user", callback_data="own:rcuses:1"),
+         InlineKeyboardButton("5 users", callback_data="own:rcuses:5"),
+         InlineKeyboardButton("10 users", callback_data="own:rcuses:10")],
+        [InlineKeyboardButton("25 users", callback_data="own:rcuses:25"),
+         InlineKeyboardButton("50 users", callback_data="own:rcuses:50"),
+         InlineKeyboardButton("100 users", callback_data="own:rcuses:100")],
+        [InlineKeyboardButton("✏️ Apni marzi ka number", callback_data="own:rcuses:custom")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")]])
+
+
+def _rc_expiry_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⏳ 1 ghanta", callback_data="own:rcexp:3600"),
+         InlineKeyboardButton("⏳ 6 ghante", callback_data="own:rcexp:21600")],
+        [InlineKeyboardButton("⏳ 1 din", callback_data="own:rcexp:86400"),
+         InlineKeyboardButton("⏳ 7 din", callback_data="own:rcexp:604800")],
+        [InlineKeyboardButton("♾️ No expiry", callback_data="own:rcexp:0")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")]])
+
+
+def _rc_draft_text() -> str:
+    d = _RC_DRAFT
+    scope = {"all": "👥 All Groups", "dm": "💬 Only DM"}.get(
+        d.get("scope"), f"🎯 Sirf {d.get('group_title') or 'selected group'}")
+    exp = int(d.get("expiry_secs") or 0)
+    exp_label = {0: "♾️ No expiry", 3600: "⏳ 1 ghanta", 21600: "⏳ 6 ghante",
+                 86400: "⏳ 1 din", 604800: "⏳ 7 din"}.get(exp, f"⏳ {exp}s")
+    return (f"{scope} • {d.get('uses', 1)} users • {exp_label}")
+
+
 @app.on_message(filters.command(["gencode"]))
 @guarded
 async def cmd_gencode(client: Client, message: Message):
@@ -17019,22 +17231,28 @@ async def cmd_gencode(client: Client, message: Message):
     uses = 1
     if len(message.command) > 2:
         try:
-            uses = max(1, min(50, int(message.command[2])))
+            uses = max(1, min(100000, int(message.command[2])))
         except ValueError:
             uses = 1
+    # optional: scope (all|dm) aur expiry (1h|6h|1d|7d|none)
+    scope, expiry = "all", 0
+    for tok in message.command[3:]:
+        t = tok.lower()
+        if t in ("all", "dm"):
+            scope = t
+        elif t in ("1h", "6h", "1d", "7d"):
+            expiry = {"1h": 3600, "6h": 21600, "1d": 86400, "7d": 604800}[t]
     if amount is None or amount <= 0:
-        await safe_reply(message, "Aise: `/gencode 5000` ya `/gencode 5000 3` (3 log redeem kar sakte hain) 🙂")
+        await safe_reply(message, "Aise: `/gencode 5000` ya `/gencode 5000 3 dm 1d` "
+                         "(3 users, sirf DM, 1 din) 🙂 Panel se bhi banega: 🎟️ Redeem Codes")
         return
-    codes = DATA.setdefault("gift_codes", {})
-    made = []
-    for _ in range(1):
-        code = _gift_code()
-        while code in codes:
-            code = _gift_code()
-        codes[code] = {"amount": amount, "uses": uses, "used_by": []}
-        made.append(code)
-    save_data()
-    await safe_reply(message, f"🎁 Gift code ban gaya: `{made[0]}` — {fmt_coins(amount)} coins, {uses} use(s). "
+    code, err = _rc_create(amount, uses, scope=scope, expiry_secs=expiry)
+    if err:
+        await safe_reply(message, err)
+        return
+    entry = DATA["gift_codes"][code]
+    await safe_reply(message, f"🎁 Redeem code ban gaya: `{code}` — {fmt_coins(amount)} coins, "
+                     f"{uses} users, {_rc_scope_label(entry)}, {_rc_expiry_label(entry)}. "
                      "Users /redeem <code> se claim karenge 🙂")
 
 
@@ -17045,10 +17263,20 @@ async def cmd_redeem(client: Client, message: Message):
     if user is None or is_banned(message.from_user.id):
         return
     code = (message.command[1].upper() if len(message.command) > 1 else "")
+    if not code:
+        await safe_reply(message, "code bhi likho na, aise: `/redeem CHUL-XXXXXX` 🙂")
+        return
     codes = DATA.setdefault("gift_codes", {})
     entry = codes.get(code)
     if not entry:
         await safe_reply(message, "ye code galat hai ya khatam ho gaya 🙂")
+        return
+    if _rc_expired(entry):
+        await safe_reply(message, "arre is code ka time khatam ho gaya, ab ye nahi chalega 🙂")
+        return
+    ok, mana = _rc_scope_check(entry, message)
+    if not ok:
+        await safe_reply(message, mana)
         return
     if message.from_user.id in entry.get("used_by", []):
         await safe_reply(message, "tum ye code pehle hi redeem kar chuke ho 🙂")
@@ -17057,6 +17285,14 @@ async def cmd_redeem(client: Client, message: Message):
         await safe_reply(message, "is code ke saare uses khatam ho gaye 🙂")
         return
     entry.setdefault("used_by", []).append(message.from_user.id)
+    _ctype = getattr(message.chat, "type", None) if message.chat else None
+    entry.setdefault("history", []).append({
+        "uid": message.from_user.id,
+        "name": display_name(message.from_user),
+        "kind": "dm" if _ctype == ChatType.PRIVATE else "group",
+        "chat_id": int(message.chat.id) if message.chat else 0,
+        "chat_title": (getattr(message.chat, "title", "") or "") if message.chat else "",
+        "ts": int(time.time())})
     add_coins(user, entry["amount"])
     save_data()
     await safe_reply(message, f"🎁 **{display_name(message.from_user)}** ko {fmt_coins(entry['amount'])} coins mile! 🎉")
@@ -17091,8 +17327,7 @@ async def cmd_cinfo(client: Client, message: Message):
     if not entry:
         await safe_reply(message, f"koi code nahi mila: {code} 🙂")
         return
-    await safe_reply(message, f"🎁 **{code}** — {fmt_coins(entry['amount'])} coins, "
-                     f"uses: {len(entry.get('used_by', []))}/{entry.get('uses', 1)}")
+    await safe_reply(message, _rc_history_text(code))
 
 
 @app.on_message(filters.command(["free"]))
@@ -17256,8 +17491,9 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("🧹 Dead users saaf karo", callback_data="own:cleanup")],
         [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck"),
          InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
-        [InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck"),
-         InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
+        [InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem"),
+         InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
+        [InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
     ])
 
 
@@ -19165,6 +19401,117 @@ async def owner_callbacks(client: Client, query):
                 text,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
+        elif action == "redeem":
+            _RC_DRAFT.clear()
+            await _panel_edit(client, query, _rc_list_text(),
+                              reply_markup=_rc_list_keyboard())
+        elif action == "rcnew":
+            _RC_DRAFT.clear()
+            await _panel_edit(client, query,
+                "🎟️ **Naya redeem code**\n\nPehle scope chuno — code kahan chalega? 👇",
+                reply_markup=_rc_scope_keyboard())
+        elif action.startswith("rcscope:"):
+            scope = action.split(":", 1)[1]
+            if scope == "group":
+                if not _rc_known_groups():
+                    await _panel_edit(client, query,
+                        "🎯 Abhi mujhe koi group nahi pata — pehle mujhe kisi group me add karke wahan ek message karwao, phir yahan group dikhega 🙂",
+                        reply_markup=_rc_scope_keyboard())
+                else:
+                    await _panel_edit(client, query,
+                        "🎯 **Selected Group** — code sirf kis group me chalega? 👇",
+                        reply_markup=_rc_group_keyboard())
+            else:
+                _RC_DRAFT.clear()
+                _RC_DRAFT["scope"] = scope if scope in ("all", "dm") else "all"
+                await _panel_edit(client, query,
+                    "🎟️ Kitne users ye code redeem kar sakenge? 👇",
+                    reply_markup=_rc_uses_keyboard())
+        elif action.startswith("rcgroup:"):
+            try:
+                gid = int(action.split(":", 1)[1])
+            except ValueError:
+                gid = 0
+            title = dict(_rc_known_groups()).get(gid, "")
+            _RC_DRAFT.clear()
+            _RC_DRAFT.update({"scope": "group", "group_id": gid,
+                              "group_title": title})
+            await _panel_edit(client, query,
+                f"🎯 Sirf **{title}** me chalega.\n\nKitne users redeem kar sakenge? 👇",
+                reply_markup=_rc_uses_keyboard())
+        elif action.startswith("rcuses:"):
+            arg = action.split(":", 1)[1]
+            if arg == "custom":
+                OWNER_PENDING[OWNER_ID] = "rc_uses"
+                await _panel_edit(client, query,
+                    "✏️ Kitne users? Number bhej do, jaise `20` 🙂\n/cancel se rok sakte ho.",
+                    reply_markup=InlineKeyboardMarkup(
+                        [[InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")]]))
+            else:
+                try:
+                    _RC_DRAFT["uses"] = max(1, min(100000, int(arg)))
+                except ValueError:
+                    _RC_DRAFT["uses"] = 1
+                await _panel_edit(client, query,
+                    "⏳ Code ka time limit kitna rakhu? 👇",
+                    reply_markup=_rc_expiry_keyboard())
+        elif action.startswith("rcexp:"):
+            try:
+                _RC_DRAFT["expiry_secs"] = max(0, int(action.split(":", 1)[1]))
+            except ValueError:
+                _RC_DRAFT["expiry_secs"] = 0
+            OWNER_PENDING[OWNER_ID] = "rc_amount"
+            await _panel_edit(client, query,
+                f"🎟️ {_rc_draft_text()}\n\nAb coins bhejo, jaise `5000`\n"
+                "Apna code naam chahiye to aise: `5000 SANJI100` 🙂\n/cancel se rok sakte ho.",
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")]]))
+        elif action.startswith("rchist:"):
+            code = action.split(":", 1)[1]
+            await _panel_edit(client, query, _rc_history_text(code),
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("⬅️ Back", callback_data="own:redeem")]]))
+        elif action.startswith("rcdel:"):
+            code = action.split(":", 1)[1]
+            DATA.setdefault("gift_codes", {}).pop(code, None)
+            save_data()
+            await query.answer(f"🗑️ {code} delete ho gaya", show_alert=True)
+            await _panel_edit(client, query, _rc_list_text(),
+                              reply_markup=_rc_list_keyboard())
+        elif action.startswith("rcscopeedit:"):
+            code = action.split(":", 1)[1]
+            await _panel_edit(client, query,
+                f"🎯 `{code}` ka scope badlo — ab kahan chalega? 👇",
+                reply_markup=_rc_scope_keyboard(edit_code=code))
+        elif action.startswith("rcsetgroup:"):
+            code = action.split(":", 1)[1]
+            await _panel_edit(client, query,
+                f"🎯 `{code}` sirf kis group me chalega? 👇",
+                reply_markup=_rc_group_keyboard(edit_code=code))
+        elif action.startswith("rcsetg:"):
+            _, code, gid_raw = action.split(":", 2)
+            entry = DATA.setdefault("gift_codes", {}).get(code)
+            if entry is not None:
+                try:
+                    gid = int(gid_raw)
+                except ValueError:
+                    gid = 0
+                entry["scope"] = "group"
+                entry["group_id"] = gid
+                entry["group_title"] = dict(_rc_known_groups()).get(gid, "")
+                save_data()
+            await _panel_edit(client, query, _rc_list_text(),
+                              reply_markup=_rc_list_keyboard())
+        elif action.startswith("rcset:"):
+            _, code, scope = action.split(":", 2)
+            entry = DATA.setdefault("gift_codes", {}).get(code)
+            if entry is not None and scope in ("all", "dm"):
+                entry["scope"] = scope
+                entry.pop("group_id", None)
+                entry.pop("group_title", None)
+                save_data()
+            await _panel_edit(client, query, _rc_list_text(),
+                              reply_markup=_rc_list_keyboard())
         elif action == "betluck":
             # v2.6.62: bet luck setting screen (owner-only, upar gate).
             await _panel_edit(client, query, _bet_luck_text(),
@@ -19202,6 +19549,7 @@ async def owner_callbacks(client: Client, query):
                     reply_markup=_logs_keyboard(_lpage))
         elif action in ("back", "refresh"):
             OWNER_PENDING.pop(OWNER_ID, None)
+            _RC_DRAFT.clear()
             await _panel_edit(client, query, owner_panel_text(), reply_markup=owner_keyboard())
         else:
             # Purane panel message ka button jo ab hai hi nahi —
@@ -19233,6 +19581,7 @@ async def handle_owner_pending(message: Message) -> bool:
     text = (message.text or "").strip()
     if text.startswith("/cancel"):
         OWNER_PENDING.pop(OWNER_ID, None)
+        _RC_DRAFT.clear()
         _BC_DRAFT.pop(OWNER_ID, None)
         _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
         await safe_reply(message, "Cancel kar diya 🙂")
@@ -19307,6 +19656,43 @@ async def handle_owner_pending(message: Message) -> bool:
             f"📢 {DATA['force_join']['title']} "
             f"({('@' + DATA['force_join']['username']) if DATA['force_join']['username'] else ch.id})\n"
             f"Ab kisi group me `/joining on` karo.{extra}")
+        return True
+    if pending == "rc_uses":
+        try:
+            uses = max(1, min(100000, int(text.replace(",", ""))))
+        except ValueError:
+            await safe_reply(message, "Sirf number bhejo, jaise `20` 🙂\n/cancel se rok sakte ho.")
+            return True
+        _RC_DRAFT["uses"] = uses
+        OWNER_PENDING.pop(OWNER_ID, None)
+        await safe_reply(message, "⏳ Code ka time limit kitna rakhu? 👇",
+                         reply_markup=_rc_expiry_keyboard())
+        return True
+    if pending == "rc_amount":
+        parts = text.split()
+        amount = parse_amount(parts[0], get_user(OWNER_ID)) if parts else None
+        if amount is None or amount <= 0:
+            await safe_reply(message, "Coins number me bhejo, jaise `5000` ya `5000 SANJI100` 🙂\n/cancel se rok sakte ho.")
+            return True
+        custom = parts[1] if len(parts) > 1 else ""
+        code, err = _rc_create(
+            amount, _RC_DRAFT.get("uses", 1),
+            scope=_RC_DRAFT.get("scope", "all"),
+            group_id=_RC_DRAFT.get("group_id"),
+            group_title=_RC_DRAFT.get("group_title", ""),
+            expiry_secs=_RC_DRAFT.get("expiry_secs", 0), custom=custom)
+        if err:
+            await safe_reply(message, err + "\nDobara bhejo ya /cancel karo.")
+            return True
+        OWNER_PENDING.pop(OWNER_ID, None)
+        _RC_DRAFT.clear()
+        entry = DATA["gift_codes"][code]
+        await safe_reply(message,
+            f"🎟️ Redeem code ban gaya: `{code}`\n"
+            f"{fmt_coins(amount)} coins • {entry['uses']} users • "
+            f"{_rc_scope_label(entry)} • {_rc_expiry_label(entry)}\n"
+            "Users `/redeem " + code + "` se claim karenge 🙂",
+            reply_markup=_rc_list_keyboard())
         return True
     if pending == "give":
         parts = text.split()

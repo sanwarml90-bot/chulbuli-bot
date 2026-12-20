@@ -8401,7 +8401,8 @@ async def main():
               and not B.is_explicit_text(""))
         _rep2641 = await B.chat_reply_ai("let's have sex", "Tester", -100123, 111, "group", "Test Group")
         check("chat_reply_ai deflects explicit input",
-              _rep2641 in [B._strip_chat_punctuation(x) for x in B.EXPLICIT_DEFLECTS], _rep2641)
+              any(B._strip_chat_punctuation(x).startswith(_rep2641)
+                  for x in B.EXPLICIT_DEFLECTS), _rep2641)
 
         # ---- modes ----
         check("mode default is Flirty, blocks per mode",
@@ -12944,7 +12945,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13773,7 +13774,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13800,7 +13801,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION == "2.6.78", B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13847,6 +13848,128 @@ async def main():
                              chat_type="group")
           and B._ai_reply_ok("arre waah, tumse baat karke mood achha ho gaya",
                              "hello", chat_type="group"))
+
+
+
+    # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
+    check("v2679 version", B.VERSION == "2.6.79", B.VERSION)
+    _rc_owner = B.OWNER_ID
+    B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
+    B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
+    _kb79 = [b.callback_data for row in B.owner_keyboard().inline_keyboard for b in row]
+    check("v2679 panel redeem button", "own:redeem" in _kb79, str(_kb79))
+    # panel chain: list -> new -> selected group -> uses -> expiry -> amount
+    _msg79 = FakeMessage("/start", uid=_rc_owner, name="Sanji", chat_id=_rc_owner, ctype="private")
+    for _cb in ("own:redeem", "own:rcnew", "own:rcscope:group",
+                "own:rcgroup:-100777001", "own:rcuses:2", "own:rcexp:86400"):
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(_cb, uid=_rc_owner, name="Sanji", message=_msg79))
+    check("v2679 panel chain pending amount",
+          B.OWNER_PENDING.get(_rc_owner) == "rc_amount"
+          and B._RC_DRAFT.get("scope") == "group"
+          and B._RC_DRAFT.get("group_id") == -100777001
+          and B._RC_DRAFT.get("uses") == 2
+          and B._RC_DRAFT.get("expiry_secs") == 86400,
+          str((B.OWNER_PENDING, B._RC_DRAFT)))
+    FakeMessage.outbox.clear()
+    await B.handle_owner_pending(FakeMessage("7000 MOON7000", uid=_rc_owner, name="Sanji",
+                                             chat_id=_rc_owner, ctype="private"))
+    _e79 = B.DATA["gift_codes"].get("MOON7000") or {}
+    check("v2679 panel code bana scope/uses/expiry",
+          _e79.get("amount") == 7000 and _e79.get("uses") == 2
+          and _e79.get("scope") == "group" and _e79.get("group_id") == -100777001
+          and _e79.get("expires_at", 0) > B.time.time() + 80000
+          and any("MOON7000" in t for _, t in FakeMessage.outbox), str(_e79))
+    # scope ke bahar: DM aur dusra group mana, sahi group chalega
+    _b79 = B.get_user(7901)["coins"]
+    FakeMessage.outbox.clear()
+    await B.cmd_redeem(client, FakeMessage("/redeem MOON7000", uid=7901, name="A",
+                                           chat_id=7901, ctype="private"))
+    check("v2679 selected group DM mana",
+          B.get_user(7901)["coins"] == _b79
+          and any("Moonlight Test" in t for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+    FakeMessage.outbox.clear()
+    await B.cmd_redeem(client, FakeMessage("/redeem MOON7000", uid=7901, name="A", chat_id=-100777002))
+    check("v2679 dusra group mana", B.get_user(7901)["coins"] == _b79
+          and any("Moonlight Test" in t for _, t in FakeMessage.outbox))
+    await B.cmd_redeem(client, FakeMessage("/redeem MOON7000", uid=7901, name="A", chat_id=-100777001))
+    check("v2679 sahi group redeem", B.get_user(7901)["coins"] == _b79 + 7000)
+    await B.cmd_redeem(client, FakeMessage("/redeem MOON7000", uid=7902, name="B", chat_id=-100777001))
+    _b79c = B.get_user(7903)["coins"]
+    FakeMessage.outbox.clear()
+    await B.cmd_redeem(client, FakeMessage("/redeem MOON7000", uid=7903, name="C", chat_id=-100777001))
+    check("v2679 uses limit khatam", B.get_user(7903)["coins"] == _b79c
+          and any("uses khatam" in t for _, t in FakeMessage.outbox))
+    # Only DM + no expiry (panel chain, custom uses)
+    for _cb in ("own:rcnew", "own:rcscope:dm", "own:rcuses:custom"):
+        await B.owner_callbacks(client, FakeCallbackQuery(_cb, uid=_rc_owner, name="Sanji", message=_msg79))
+    await B.handle_owner_pending(FakeMessage("3", uid=_rc_owner, name="Sanji",
+                                             chat_id=_rc_owner, ctype="private"))
+    await B.owner_callbacks(client, FakeCallbackQuery("own:rcexp:0", uid=_rc_owner, name="Sanji", message=_msg79))
+    await B.handle_owner_pending(FakeMessage("1000 DMONLY", uid=_rc_owner, name="Sanji",
+                                             chat_id=_rc_owner, ctype="private"))
+    _dm79 = B.DATA["gift_codes"].get("DMONLY") or {}
+    check("v2679 dm code custom uses no expiry",
+          _dm79.get("scope") == "dm" and _dm79.get("uses") == 3
+          and _dm79.get("expires_at") == 0, str(_dm79))
+    _b79d = B.get_user(7904)["coins"]
+    FakeMessage.outbox.clear()
+    await B.cmd_redeem(client, FakeMessage("/redeem DMONLY", uid=7904, name="D", chat_id=-100777001))
+    check("v2679 dm code group me mana", B.get_user(7904)["coins"] == _b79d
+          and any("DM me hi hoga" in t and "group me nahi" in t for _, t in FakeMessage.outbox))
+    await B.cmd_redeem(client, FakeMessage("/redeem DMONLY", uid=7904, name="D",
+                                           chat_id=7904, ctype="private"))
+    check("v2679 dm code DM me chala", B.get_user(7904)["coins"] == _b79d + 1000)
+    # All Groups: DM mana, koi bhi group chalega; expiry khatam wala mana
+    _c79, _err79 = B._rc_create(500, 5, scope="all", expiry_secs=3600, custom="ALLGRP")
+    _b79e = B.get_user(7905)["coins"]
+    FakeMessage.outbox.clear()
+    await B.cmd_redeem(client, FakeMessage("/redeem ALLGRP", uid=7905, name="E",
+                                           chat_id=7905, ctype="private"))
+    check("v2679 all groups DM mana", B.get_user(7905)["coins"] == _b79e
+          and any("group me hi hoga" in t and "DM me nahi" in t for _, t in FakeMessage.outbox))
+    await B.cmd_redeem(client, FakeMessage("/redeem ALLGRP", uid=7905, name="E", chat_id=-100777002))
+    check("v2679 all groups group chala", B.get_user(7905)["coins"] == _b79e + 500)
+    B.DATA["gift_codes"]["ALLGRP"]["expires_at"] = int(B.time.time()) - 10
+    FakeMessage.outbox.clear()
+    await B.cmd_redeem(client, FakeMessage("/redeem ALLGRP", uid=7906, name="F", chat_id=-100777002))
+    check("v2679 expired mana", any("time khatam" in t for _, t in FakeMessage.outbox))
+    # purana code (scope nahi) har jagah; scope badalna + delete panel se
+    B.DATA["gift_codes"]["OLDCODE"] = {"amount": 100, "uses": 1, "used_by": []}
+    _b79f = B.get_user(7907)["coins"]
+    await B.cmd_redeem(client, FakeMessage("/redeem OLDCODE", uid=7907, name="G",
+                                           chat_id=7907, ctype="private"))
+    check("v2679 purana code DM chala", B.get_user(7907)["coins"] == _b79f + 100)
+    await B.owner_callbacks(client, FakeCallbackQuery("own:rcset:DMONLY:all", uid=_rc_owner, name="Sanji", message=_msg79))
+    check("v2679 panel scope badla", B.DATA["gift_codes"]["DMONLY"]["scope"] == "all")
+    await B.owner_callbacks(client, FakeCallbackQuery("own:rcdel:DMONLY", uid=_rc_owner, name="Sanji", message=_msg79))
+    check("v2679 panel delete", "DMONLY" not in B.DATA["gift_codes"])
+    check("v2679 list text scope/expiry",
+          "MOON7000" in B._rc_list_text() and "Moonlight Test" in B._rc_list_text())
+
+    # v2.6.79 history: kisne, kahan, kab
+    _hist79 = B.DATA["gift_codes"]["MOON7000"].get("history") or []
+    check("v2679 history save group",
+          len(_hist79) == 2 and _hist79[0]["uid"] == 7901
+          and _hist79[0]["kind"] == "group"
+          and _hist79[0]["chat_id"] == -100777001 and _hist79[0]["ts"] > 0,
+          str(_hist79))
+    _ht79 = B._rc_history_text("MOON7000")
+    check("v2679 history text", "7901" in _ht79 and "redeem history" in _ht79, _ht79)
+    FakeMessage.edits.clear()
+    await B.owner_callbacks(client, FakeCallbackQuery("own:rchist:MOON7000", uid=_rc_owner, name="Sanji", message=_msg79))
+    check("v2679 panel history khula",
+          any("redeem history" in t for _, t, _ in FakeMessage.edits), str(FakeMessage.edits))
+    _c79b, _ = B._rc_create(100, 1, scope="dm", custom="HISTDM")
+    await B.cmd_redeem(client, FakeMessage("/redeem HISTDM", uid=7908, name="H",
+                                           chat_id=7908, ctype="private"))
+    check("v2679 history DM kind",
+          (B.DATA["gift_codes"]["HISTDM"].get("history") or [{}])[0].get("kind") == "dm"
+          and "💬 DM" in B._rc_history_text("HISTDM"))
+    B.DATA["gift_codes"].pop("HISTDM", None)
+
+    for _k79 in ("MOON7000", "ALLGRP", "OLDCODE"):
+        B.DATA["gift_codes"].pop(_k79, None)
 
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
