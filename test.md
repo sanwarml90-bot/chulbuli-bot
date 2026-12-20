@@ -705,3 +705,8 @@ Sanji flow: Clone Bot click -> token mange -> bot token check kare (galat par sa
 FIX: _CLONE_WIZARD state (token sirf memory me, registry me clone sirf aakhri step par), duplicate/limit precheck token ke turant baad, _create_clone(display_name, features), wizard callbacks wizname/wizfeatures/wiztoggle/wizdone/wizcancel, custom naam text step, 30-min wizard expiry.
 Tests: full suite 2 baar direct tail + exit: 1939 passed, 0 failed (16 naye v2684 checks: galat token retry, default naam+all default summary, custom naam galat/sahi, custom features toggle+Done save, summary, cancel button/text par clone nahi, duplicate pehle roka).
 LIVE test: Clone Bot -> galat token (error+dobara) -> sahi token -> Custom naam -> Custom features me Games OFF -> Done -> summary; clone /start me naya naam, games band; dusri baar cancel karke dekho clone nahi banta.
+
+## v2.6.88 — Dead/blocked users saaf (2026-12-20)
+Sanji: blocked users ka koi kaam nahi, dead users saaf wale me ye hat jayein.
+FIX: Owner Panel cleanup probe me pakka UserIsBlocked (bot block kiya) aur UserDeactivated/InputUserDeactivated hat-te hain, preview me blocked/deactivated ginti alag, confirm par pehle backup, report me kitne blocked/deactivated hate. Broadcast me bhi pakka blocked (MTProto UserIsBlocked ya Bot API "bot was blocked") user wahi hat jata hai, result me "Users hataye wajah — bot block kiya hua: N". Suraksha: PeerIdInvalid/UserBlocked/dusra error kabhi nahi hatata (600 wala bug), group kabhi delete nahi.
+Tests: full suite 2 baar 1986 passed, 0 failed. Live test owed: Owner Panel Dead/blocked saaf karo preview/confirm, agli broadcast me blocked fail ki jagah hataye dikhe.

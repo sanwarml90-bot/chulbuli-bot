@@ -7417,13 +7417,13 @@ async def main():
         FakeApp.send_message = _orig_send_bc
 
         async def _fb_blocked(chat_id, text, kind="text", file_id=None):
-            return "fail", "blocked"
+            return "dead", "blocked"  # v2.6.88: pakka blocked hat-ta hai
         B._bc_botapi_fallback = _fb_blocked
         FakeApp.send_message = _send_bc_once_check
         _r444, _why444 = await B._bc_send_detail(
             444, "x", B._BC_DEAD_USER, skip_types=B._BC_SKIP_USER)
-        check("bc2682 fallback blocked = fail/blocked, user kept",
-              _r444 == "fail" and _why444 == "blocked", f"{_r444}/{_why444}")
+        check("bc2688 fallback blocked = dead/blocked (hataya jayega)",
+              _r444 == "dead" and _why444 == "blocked", f"{_r444}/{_why444}")
 
         async def _fb_dead(chat_id, text, kind="text", file_id=None):
             return "dead", "deactivated"
@@ -7460,19 +7460,21 @@ async def main():
         # skip_types khaali dekar bhi classify ho (backup raasta)
         _r87, _w87 = await B._bc_send_detail(222, "x", B._BC_DEAD_USER,
                                              skip_types=())
-        check("bc2687 UserIsBlocked = fail/blocked (dusra error nahi)",
-              _r87 == "fail" and _w87 == "blocked", f"{_r87}/{_w87}")
+        check("bc2688 UserIsBlocked = dead/blocked (dusra error nahi, hataya)",
+              _r87 == "dead" and _w87 == "blocked", f"{_r87}/{_w87}")
         B.DATA["users"]["333"] = {"name": "C", "dm": True}
         _bc_counts = await B.do_broadcast("test hello")
-        check("bc2687 broadcast wajah: blocked + not_member + other naam",
-              _bc_counts["u_reasons"].get("blocked") == 1
+        check("bc2688 broadcast wajah: hataye blocked+deactivated, fail not_member+other",
+              _bc_counts["u_removed_reasons"].get("blocked") == 1
+              and _bc_counts["u_removed_reasons"].get("deactivated") == 1
+              and "blocked" not in _bc_counts["u_reasons"]
               and _bc_counts["g_reasons"].get("not_member") == 1
               and _bc_counts["g_reasons"].get("other:RuntimeError") == 1
               and "other" not in _bc_counts["u_reasons"],
               str(_bc_counts))
-        check("bc2687 InputUserDeactivated = dead/removed, blocked kept",
-              "333" not in B.DATA["users"] and "222" in B.DATA["users"]
-              and _bc_counts["u_removed"] == 1, str(_bc_counts))
+        check("bc2688 InputUserDeactivated + UserIsBlocked dono removed",
+              "333" not in B.DATA["users"] and "222" not in B.DATA["users"]
+              and _bc_counts["u_removed"] == 2, str(_bc_counts))
         check("bc2687 unknown label me exact error naam",
               B._bc_reason_label("other:RuntimeError")
               == "dusra error (RuntimeError)"
@@ -7640,34 +7642,43 @@ async def main():
     try:
         B.DATA["users"] = {"111": {"name": "Alive"}, "222": {"name": "Blocked"},
                            "333": {"name": "Gone"}, "444": {"name": "NoPeer"},
-                           "555": {"name": "Mystery"}}
+                           "555": {"name": "Mystery"}, "666": {"name": "BotBlocked"}}
         B.DATA["chats"] = {"-1001": {"title": "AdminG"}, "-1002": {"title": "LeftG"},
                            "-1003": {"title": "MemberG"}, "-1004": {"title": "GoneG"}}
         FakeApp.get_chat_fail = {222: B.UserBlocked("blocked"),
                                  333: B.UserDeactivated("deleted"),
                                  444: B.PeerIdInvalid("no peer"),
-                                 555: RuntimeError("weird")}
+                                 555: RuntimeError("weird"),
+                                 666: B.UserIsBlocked("The user blocked you")}
         FakeApp.member_fail = {-1004: B.UserNotParticipant("not a member")}
         FakeApp.member_status = {-1002: "left", -1003: "member"}
         _scan46 = await B._scan_dead_ids()
-        check("cleanup scan: only UserDeactivated + left/not-participant flagged",
-              _scan46["u_remove"] == ["333"] and _scan46["g_remove"] == ["-1002", "-1004"]
-              and _scan46["u_checked"] == 5 and _scan46["g_checked"] == 4
+        check("cleanup2688 scan: deactivated+UserIsBlocked flagged, UserBlocked/Peer kept",
+              _scan46["u_remove"] == ["333", "666"]
+              and _scan46["u_blocked"] == 1 and _scan46["u_deactivated"] == 1
+              and _scan46["g_remove"] == ["-1002", "-1004"]
+              and _scan46["u_checked"] == 6 and _scan46["g_checked"] == 4
               and _scan46["kept_unknown"] == 1
               and "Gone" in _scan46["u_samples"] and "LeftG" in _scan46["g_samples"],
               str(_scan46))
+        _pv2688 = B._cleanup_preview_text(_scan46)
+        check("cleanup2688 preview: blocked/deactivated ginti + PeerIdInvalid suraksha",
+              "bot block kiya hua 1" in _pv2688
+              and "account band/deleted 1" in _pv2688
+              and "PeerIdInvalid" in _pv2688, _pv2688)
         check("cleanup scan deletes nothing by itself",
-              len(B.DATA["users"]) == 5 and len(B.DATA["chats"]) == 4,
+              len(B.DATA["users"]) == 6 and len(B.DATA["chats"]) == 4,
               f"{len(B.DATA['users'])}/{len(B.DATA['chats'])}")
         _cl2 = await B._cleanup_dead_ids(_scan46)
         _cl_backup = _cl2.get("backup") or None
-        check("cleanup apply removes only scanned ids",
-              "333" not in B.DATA["users"] and "222" in B.DATA["users"]
-              and "444" in B.DATA["users"] and "555" in B.DATA["users"]
-              and "111" in B.DATA["users"]
+        check("cleanup2688 apply: blocked+deactivated hate, zinda/peer/unknown bache",
+              "333" not in B.DATA["users"] and "666" not in B.DATA["users"]
+              and "222" in B.DATA["users"] and "444" in B.DATA["users"]
+              and "555" in B.DATA["users"] and "111" in B.DATA["users"]
               and "-1002" not in B.DATA["chats"] and "-1004" not in B.DATA["chats"]
               and "-1001" in B.DATA["chats"] and "-1003" in B.DATA["chats"]
-              and _cl2["u_removed"] == 1 and _cl2["g_removed"] == 2, str(_cl2))
+              and _cl2["u_removed"] == 2 and _cl2["u_blocked"] == 1
+              and _cl2["u_deactivated"] == 1 and _cl2["g_removed"] == 2, str(_cl2))
         _bk_ok = bool(_cl_backup) and os.path.exists(_cl_backup)
         _bk_users = -1
         if _bk_ok:
@@ -7675,8 +7686,8 @@ async def main():
                 _bk_users = len(json.load(open(_cl_backup, encoding="utf-8")).get("users", {}))
             except Exception:
                 _bk_users = -2
-        check("cleanup apply saves a pre-cleanup backup first (5 users inside)",
-              _bk_ok and _bk_users == 5, f"{_cl_backup} users={_bk_users}")
+        check("cleanup apply saves a pre-cleanup backup first (6 users inside)",
+              _bk_ok and _bk_users == 6, f"{_cl_backup} users={_bk_users}")
     finally:
         FakeApp.get_chat_fail = {}
         FakeApp.member_fail = {}
@@ -13054,7 +13065,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13883,7 +13894,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13910,7 +13921,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13961,7 +13972,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.87", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.88", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14082,7 +14093,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.87", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.88", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14291,7 +14302,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.87", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.88", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14497,7 +14508,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.87", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.88", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14650,7 +14661,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.87", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.88", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14791,7 +14802,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.87", B.VERSION)
+        check("v2685 version", B.VERSION == "2.6.88", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14901,7 +14912,7 @@ async def main():
 
 
     # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
-    check("v2686 version", B.VERSION == "2.6.87", B.VERSION)
+    check("v2686 version", B.VERSION == "2.6.88", B.VERSION)
     check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
           str(DISPATCH_MAP.get("ss")))
     check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")

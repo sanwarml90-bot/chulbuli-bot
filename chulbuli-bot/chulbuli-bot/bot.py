@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.87"
+VERSION = "2.6.88"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -18432,7 +18432,7 @@ def owner_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🔒 Force Join", callback_data="own:fj"),
          InlineKeyboardButton("📋 Command errors", callback_data="own:cmderrors")],
         [InlineKeyboardButton("💾 Backup", callback_data="own:export"),
-         InlineKeyboardButton("🧹 Dead users saaf karo", callback_data="own:cleanup")],
+         InlineKeyboardButton("🧹 Dead/blocked saaf karo", callback_data="own:cleanup")],
         [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck"),
          InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
         [InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem"),
@@ -18545,8 +18545,12 @@ _BC_SCOPE_CANCEL = False    # scope broadcast (main+clones) rokne ke liye
 # deleted) may delete a USER from DATA. No send error proves the bot left a
 # GROUP, so broadcast NEVER deletes groups — only the cleanup probe
 # (get_chat_member, confirmed "no longer a member") may.
-_BC_DEAD_USER = (UserDeactivated, InputUserDeactivated)  # ONLY deactivated deletes
-_BC_SKIP_USER = (UserBlocked, UserIsBlocked, PeerIdInvalid)  # skip, KEEP in DATA
+# v2.6.88 (Sanji: "blocked users ka koi kam nahi, dead users saaf me ye
+# hat jaye"): pakka UserIsBlocked (bot block kiya) bhi ab dead-cleanup me
+# hat-ta hai, deactivated ke saath. Sirf ye pakke error hi hatate hain —
+# PeerIdInvalid / UserBlocked / dusra koi error kabhi nahi (600 wala bug).
+_BC_DEAD_USER = (UserDeactivated, InputUserDeactivated, UserIsBlocked)
+_BC_SKIP_USER = (UserBlocked, PeerIdInvalid)  # skip, KEEP in DATA
 _BC_SKIP_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)  # skip, KEEP
 _BC_SCHED_CHECK = 60  # seconds between scheduled-broadcast due checks
 
@@ -18594,7 +18598,8 @@ def _bc_classify_exc(exc: Exception, chat_id: int):
     key = f"{name} {rpc}".upper()
     if "USER_IS_BLOCKED" in key or "USERISBLOCKED" in key.replace("_", "") \
             or "USER_BLOCKED" in key or name == "UserBlocked":
-        return "fail", "blocked"
+        # v2.6.88: pakka blocked user hat-ta hai; group kabhi delete nahi.
+        return ("dead", "blocked") if chat_id > 0 else ("fail", "blocked")
     if "DEACTIVATED" in key:
         # Sirf deactivated hi dead hai; group kabhi delete nahi.
         return ("dead", "deactivated") if chat_id > 0 else ("fail", "deactivated")
@@ -18617,7 +18622,7 @@ def _bc_classify_exc(exc: Exception, chat_id: int):
 async def _bc_botapi_fallback(chat_id: int, text: str, kind: str = "text",
                               file_id: str | None = None) -> tuple:
     """PeerIdInvalid ke baad Bot API se ek try. (result, reason) —
-    result "ok" | "dead" (sirf deactivated) | "fail"."""
+    result "ok" | "dead" (deactivated ya pakka blocked user) | "fail"."""
     try:
         if kind == "photo":
             await asyncio.to_thread(
@@ -18635,7 +18640,9 @@ async def _bc_botapi_fallback(chat_id: int, text: str, kind: str = "text",
     except Exception as exc:  # noqa: BLE001
         low = str(exc).lower()
         if "blocked" in low:
-            return "fail", "blocked"
+            # v2.6.88: Bot API ka pakka "bot was blocked" bhi hatata hai,
+            # sirf user par; group kabhi delete nahi.
+            return ("dead", "blocked") if chat_id > 0 else ("fail", "blocked")
         if "deactivated" in low or "account deleted" in low:
             return "dead", "deactivated"
         if any(t in low for t in ("chat_write_forbidden", "no rights",
@@ -18668,7 +18675,7 @@ async def _bc_send_detail(chat_id: int, text: str, dead_types: tuple,
                           skip_types: tuple = ()) -> tuple:
     """One broadcast send, single retry on short FloodWait.
     (result, reason): result "ok" | "dead" (provably dead — remove from
-    DATA: only UserDeactivated for users; groups never return "dead"
+    DATA: deactivated / pakka UserIsBlocked users; groups never "dead"
     from a send, Bot API deactivated bhi sirf user par) | "fail" |
     "flood". reason fail ki asli wajah (_BC_REASON_LABELS ki key)."""
     for attempt in (0, 1):
@@ -18686,8 +18693,9 @@ async def _bc_send_detail(chat_id: int, text: str, dead_types: tuple,
                 print(f"[chulbuli] broadcast flood-blocked ({secs}s) for {chat_id} — skipping")
                 return "flood", "flood"
             await asyncio.sleep(secs)
-        except dead_types:
-            return "dead", "deactivated"
+        except dead_types as e:
+            return "dead", ("blocked" if isinstance(e, UserIsBlocked)
+                            else "deactivated")
         except PeerIdInvalid:
             # v2.6.82: peer cache khaali ho sakta hai (deploy ke baad) —
             # Bot API se asli sthiti pata chalegi, aur aksar message
@@ -18757,6 +18765,12 @@ async def _bc_progress(status_msg, counts: dict, sent: int, final: bool = False)
                                      key=lambda kv: -kv[1]) if v]
         if _parts:
             text += f"\n↳ {_who} fail wajah — " + ", ".join(_parts)
+    # v2.6.88: hataye gaye users ki wajah bhi (blocked/deactivated).
+    _rparts = [f"{_bc_reason_label(k)}: {v}"
+               for k, v in sorted((counts.get("u_removed_reasons") or {}).items(),
+                                  key=lambda kv: -kv[1]) if v]
+    if _rparts:
+        text += "\n↳ Users hataye wajah — " + ", ".join(_rparts)
     try:
         await status_msg.edit_text(text)
     except Exception:  # noqa: BLE001
@@ -18779,7 +18793,7 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
         _BC_SCOPE_CANCEL = False
         total = {"u_ok": 0, "u_fail": 0, "u_removed": 0, "g_ok": 0,
                  "g_fail": 0, "g_removed": 0, "cancelled": False, "bots": 0,
-                 "u_reasons": {}, "g_reasons": {}}
+                 "u_reasons": {}, "g_reasons": {}, "u_removed_reasons": {}}
         ctxs = []
         if scope in ("main", "allbots"):
             ctxs.append(_MAIN_CTX)
@@ -18802,7 +18816,7 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
             for k in ("u_ok", "u_fail", "u_removed", "g_ok", "g_fail",
                       "g_removed"):
                 total[k] += part.get(k, 0)
-            for k in ("u_reasons", "g_reasons"):
+            for k in ("u_reasons", "g_reasons", "u_removed_reasons"):
                 for _rk, _rv in (part.get(k) or {}).items():
                     total[k][_rk] = total[k].get(_rk, 0) + _rv
             if part.get("cancelled"):
@@ -18814,7 +18828,7 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
         return total
     counts = {"u_ok": 0, "u_fail": 0, "u_removed": 0,
               "g_ok": 0, "g_fail": 0, "g_removed": 0, "cancelled": False,
-              "u_reasons": {}, "g_reasons": {}}
+              "u_reasons": {}, "g_reasons": {}, "u_removed_reasons": {}}
     # v2.6.42: NO header — the owner's text goes exactly as typed
     # ("hii" means only "hii" — no label or header is added).
     msg = text
@@ -18858,8 +18872,11 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
                         cid, msg, dead, skip_types=skip,
                         kind=kind, file_id=file_id)
                     if result != "ok" and reason:
-                        _rk = ("u_reasons" if kind_name == "user"
-                               else "g_reasons")
+                        if result == "dead" and kind_name == "user":
+                            _rk = "u_removed_reasons"
+                        else:
+                            _rk = ("u_reasons" if kind_name == "user"
+                                   else "g_reasons")
                         counts[_rk][reason] = counts[_rk].get(reason, 0) + 1
                     if kind_name == "user":
                         if result == "ok":
@@ -19603,16 +19620,18 @@ _CLEANUP_PENDING: dict[int, dict] = {}  # owner uid -> scan awaiting Confirm
 async def _scan_dead_ids() -> dict:
     """Probe every stored user/group — NO message is sent, NOTHING is deleted.
     Returns what WOULD be removed + samples, for the preview step (v2.6.46).
-    Users: ONLY UserDeactivated (account deleted) is dead. UserBlocked /
-    PeerIdInvalid mean the account is alive (blocked the bot / group-only
-    chatter with no DM peer) — kept. Groups: get_chat_member for the bot —
+    Users: UserDeactivated/InputUserDeactivated (account deleted) aur
+    pakka UserIsBlocked (bot block kiya, v2.6.88 Sanji ka order) hat-te
+    hain. UserBlocked / PeerIdInvalid / dusra error kabhi nahi hatata
+    (group-only chatter zinda hota hai). Groups: get_chat_member —
     'gone' is removed; 'admin' / 'member' / 'unknown' are kept."""
     scan = {"u_checked": 0, "u_remove": [], "u_samples": [],
+            "u_blocked": 0, "u_deactivated": 0,
             "g_checked": 0, "g_remove": [], "g_samples": [],
             "kept_unknown": 0}
 
     async def _probe_user(cid: int) -> str:
-        """'alive' | 'dead' | 'unknown' — never sends a message."""
+        """'alive' | 'blocked' | 'deactivated' | 'unknown' — no message."""
         for attempt in (0, 1):
             try:
                 await app.get_chat(cid)
@@ -19623,10 +19642,13 @@ async def _scan_dead_ids() -> dict:
                     return "unknown"
                 await asyncio.sleep(secs)
             except (UserDeactivated, InputUserDeactivated):
-                return "dead"
-            except (UserBlocked, UserIsBlocked, PeerIdInvalid):
-                # Alive, not dead: the user blocked the bot, or is a
-                # group-only chatter the bot has no DM peer for. Keep.
+                return "deactivated"
+            except UserIsBlocked:
+                # v2.6.88: pakka bot-block — Sanji ke order par saaf hoga.
+                return "blocked"
+            except (UserBlocked, PeerIdInvalid):
+                # Keep: PeerIdInvalid group-only zinda user par bhi aata
+                # hai; UserBlocked pakka block-proof nahi hai.
                 return "alive"
             except Exception as exc:  # noqa: BLE001
                 print(f"[chulbuli] cleanup probe {cid} failed: {exc!r}")
@@ -19640,8 +19662,10 @@ async def _scan_dead_ids() -> dict:
             continue
         scan["u_checked"] += 1
         result = await _probe_user(cid)
-        if result == "dead":
+        if result in ("blocked", "deactivated"):
             scan["u_remove"].append(raw_id)
+            scan["u_blocked" if result == "blocked"
+                 else "u_deactivated"] += 1
             if len(scan["u_samples"]) < 5:
                 scan["u_samples"].append(
                     (DATA["users"].get(str(raw_id)) or {}).get("name") or str(raw_id))
@@ -19672,13 +19696,16 @@ def _cleanup_preview_text(scan: dict) -> str:
     lines = ["🧹 **Cleanup — Preview**\n",
              f"👥 Users: {len(scan.get('u_remove', []))} hataye jayenge ({scan.get('u_checked', 0)} check kiye)",
              f"👥 Groups: {len(scan.get('g_remove', []))} hataye jayenge ({scan.get('g_checked', 0)} check kiye)"]
+    if scan.get("u_blocked") or scan.get("u_deactivated"):
+        lines.append(f"↳ Users me: bot block kiya hua {scan.get('u_blocked', 0)}, "
+                     f"account band/deleted {scan.get('u_deactivated', 0)}")
     if scan.get("u_samples"):
         lines.append("Users: " + ", ".join(str(s) for s in scan["u_samples"]))
     if scan.get("g_samples"):
         lines.append("Groups: " + ", ".join(str(s) for s in scan["g_samples"]))
     lines.append(f"❓ {scan.get('kept_unknown', 0)} confirm nahi hue — wo reh jayenge 🙂")
     lines.append("\n⚠️ Confirm karte hi pehle ek backup save kar lungi, phir hatayungi.")
-    lines.append("Sirf delete hue accounts aur chhode gaye groups hatenge — blocked ya group-only users kabhi nahi hatenge.")
+    lines.append("Sirf pakke blocked, delete hue accounts aur chhode gaye groups hatenge — group-only (PeerIdInvalid) users kabhi nahi hatenge.")
     return "\n".join(lines)
 
 
@@ -19724,6 +19751,8 @@ async def _cleanup_dead_ids(scan: dict | None = None) -> dict:
     if u_removed or g_removed:
         save_data()
     return {"u_checked": scan.get("u_checked", 0), "u_removed": u_removed,
+            "u_blocked": scan.get("u_blocked", 0),
+            "u_deactivated": scan.get("u_deactivated", 0),
             "g_checked": scan.get("g_checked", 0), "g_removed": g_removed,
             "kept_unknown": scan.get("kept_unknown", 0), "backup": backup}
 
@@ -20583,7 +20612,8 @@ async def owner_callbacks(client: Client, query):
                            if counts.get("backup") else "")
             await _panel_edit(client, query, 
                 f"🧹 **Cleanup ho gaya!**\n\n"
-                f"👥 Users: {counts['u_checked']} check kiye, {counts['u_removed']} hataye gaye\n"
+                f"👥 Users: {counts['u_checked']} check kiye, {counts['u_removed']} hataye gaye "
+                f"(bot block kiya hua {counts.get('u_blocked', 0)}, account band/deleted {counts.get('u_deactivated', 0)})\n"
                 f"👥 Groups: {counts['g_checked']} check kiye, {counts['g_removed']} hataye gaye\n"
                 f"❓ {counts['kept_unknown']} ko confirm nahi kar payi — wo reh gaye 🙂"
                 f"{backup_line}",
