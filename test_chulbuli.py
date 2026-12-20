@@ -33,6 +33,7 @@ B._music_http_json = lambda *a, **k: (_ for _ in ()).throw(OSError("no network i
 # fail counts waise hi rehte hain); naye tests ise override karte hain.
 async def _bc_fallback_stub(chat_id, text, kind="text", file_id=None):
     return "fail", "not_found"
+_orig_bc_fallback = B._bc_botapi_fallback
 B._bc_botapi_fallback = _bc_fallback_stub
 
 # ---- v2.6.19 dispatch map: Pyrogram registers handlers on the client's
@@ -7439,6 +7440,65 @@ async def main():
         FakeApp.send_message = _orig_send_bc
         B._bc_botapi_fallback = _bc_fallback_stub
 
+        # (b3) v2.6.87: asli bug — bot block karne par Telegram
+        # USER_IS_BLOCKED (UserIsBlocked) deta hai, UserBlocked nahi.
+        # Pehle saare blocked "dusra error" me ja rahe the (109 fail).
+        from pyrogram.errors import (ChannelPrivate as _ChPriv87,
+                                     InputUserDeactivated as _InpDeact87,
+                                     UserIsBlocked as _UIsB87)
+        async def _send_bc_2687(self, chat_id, text, **kwargs):
+            if chat_id == 222:
+                raise _UIsB87("The user blocked you")
+            if chat_id == 333:
+                raise _InpDeact87("target user deleted")
+            if chat_id == -1002:
+                raise _ChPriv87("channel private")
+            if chat_id == -1003:
+                raise RuntimeError("boom-unknown")
+            return await _orig_send_bc(self, chat_id, text, **kwargs)
+        FakeApp.send_message = _send_bc_2687
+        # skip_types khaali dekar bhi classify ho (backup raasta)
+        _r87, _w87 = await B._bc_send_detail(222, "x", B._BC_DEAD_USER,
+                                             skip_types=())
+        check("bc2687 UserIsBlocked = fail/blocked (dusra error nahi)",
+              _r87 == "fail" and _w87 == "blocked", f"{_r87}/{_w87}")
+        B.DATA["users"]["333"] = {"name": "C", "dm": True}
+        _bc_counts = await B.do_broadcast("test hello")
+        check("bc2687 broadcast wajah: blocked + not_member + other naam",
+              _bc_counts["u_reasons"].get("blocked") == 1
+              and _bc_counts["g_reasons"].get("not_member") == 1
+              and _bc_counts["g_reasons"].get("other:RuntimeError") == 1
+              and "other" not in _bc_counts["u_reasons"],
+              str(_bc_counts))
+        check("bc2687 InputUserDeactivated = dead/removed, blocked kept",
+              "333" not in B.DATA["users"] and "222" in B.DATA["users"]
+              and _bc_counts["u_removed"] == 1, str(_bc_counts))
+        check("bc2687 unknown label me exact error naam",
+              B._bc_reason_label("other:RuntimeError")
+              == "dusra error (RuntimeError)"
+              and B._bc_reason_label("blocked") == "bot block kiya hua")
+        FakeApp.send_message = _orig_send_bc
+        # Bot API fallback ke naye shabdon ki pehchan
+        async def _fb87_fail(desc):
+            async def _raise(chat_id, text, reply_markup=None,
+                             reply_to_message_id=None):
+                raise RuntimeError(f"Bot API sendMessage HTTP 403: {desc}")
+            return _raise
+        _orig_botapi_send87 = B._botapi_send_message
+        for _desc87, _want87 in (
+                ("Forbidden: bot was blocked by the user", "blocked"),
+                ("Forbidden: user is deactivated", "deactivated"),
+                ("Bad Request: chat not found", "not_found"),
+                ("Forbidden: bot was kicked from the supergroup chat",
+                 "not_member"),
+                ("Bad Request: CHAT_WRITE_FORBIDDEN", "no_rights"),
+                ("Forbidden: something weird", "other:HTTP403")):
+            B._botapi_send_message = await _fb87_fail(_desc87)
+            _rf87, _wf87 = await _orig_bc_fallback(222, "x")
+            check(f"bc2687 fallback pehchan: {_want87}",
+                  _wf87 == _want87, f"{_desc87} -> {_rf87}/{_wf87}")
+        B._botapi_send_message = _orig_botapi_send87
+
         # (c) ok/fail counts: one user raises a generic error, rest succeed
         B.DATA["users"] = {"111": {"name": "A", "dm": True}, "222": {"name": "Boom", "dm": True}, "333": {"name": "C", "dm": True}}
         B.DATA["chats"] = {"-1001": {"title": "G1"}}
@@ -12994,7 +13054,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13823,7 +13883,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13850,7 +13910,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13901,7 +13961,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.86", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.87", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14022,7 +14082,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.86", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.87", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14231,7 +14291,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.86", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.87", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14437,7 +14497,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.86", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.87", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14590,7 +14650,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.86", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.87", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14731,7 +14791,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.86", B.VERSION)
+        check("v2685 version", B.VERSION == "2.6.87", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14841,7 +14901,7 @@ async def main():
 
 
     # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
-    check("v2686 version", B.VERSION == "2.6.86", B.VERSION)
+    check("v2686 version", B.VERSION == "2.6.87", B.VERSION)
     check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
           str(DISPATCH_MAP.get("ss")))
     check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")

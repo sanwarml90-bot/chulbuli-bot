@@ -235,9 +235,11 @@ from pyrogram import (Client, ContinuePropagation, StopPropagation, filters,
 from pyrogram.enums import (ChatAction, ChatMemberStatus, ChatMembersFilter,
                             ChatType, ParseMode)
 from pyrogram.errors import (ChatAdminRequired, ChatWriteForbidden,
-                            FloodWait, MessageNotModified, PeerIdInvalid,
+                            FloodWait, InputUserDeactivated,
+                            MessageNotModified, PeerIdInvalid,
                             UserAlreadyParticipant, UserBlocked,
-                            UserDeactivated, UserNotParticipant)
+                            UserDeactivated, UserIsBlocked,
+                            UserNotParticipant)
 from pyrogram.types import (
     BotCommand,
     ChatPermissions,
@@ -411,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.86"
+VERSION = "2.6.87"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -18543,8 +18545,8 @@ _BC_SCOPE_CANCEL = False    # scope broadcast (main+clones) rokne ke liye
 # deleted) may delete a USER from DATA. No send error proves the bot left a
 # GROUP, so broadcast NEVER deletes groups — only the cleanup probe
 # (get_chat_member, confirmed "no longer a member") may.
-_BC_DEAD_USER = (UserDeactivated,)  # the ONLY error that deletes a user
-_BC_SKIP_USER = (UserBlocked, PeerIdInvalid)  # unreachable — skip, KEEP in DATA
+_BC_DEAD_USER = (UserDeactivated, InputUserDeactivated)  # ONLY deactivated deletes
+_BC_SKIP_USER = (UserBlocked, UserIsBlocked, PeerIdInvalid)  # skip, KEEP in DATA
 _BC_SKIP_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)  # skip, KEEP
 _BC_SCHED_CHECK = 60  # seconds between scheduled-broadcast due checks
 
@@ -18571,6 +18573,47 @@ _BC_REASON_LABELS = {
 }
 
 
+def _bc_reason_label(reason: str) -> str:
+    """Fail wajah ka label; unknown par exact error naam bhi dikhao
+    (v2.6.87: "dusra error: 109" se kuch pata nahi chalta tha)."""
+    if reason.startswith("other:"):
+        return f"dusra error ({reason[6:]})"
+    return _BC_REASON_LABELS.get(reason, reason)
+
+
+def _bc_classify_exc(exc: Exception, chat_id: int):
+    """MTProto send error -> (result, reason) ya None (unknown).
+    v2.6.87 asli bug: bot ko block karne par Telegram USER_IS_BLOCKED
+    (UserIsBlocked, "The user blocked you") deta hai, code sirf
+    UserBlocked (USER_BLOCKED, "The user is blocked") pakad raha tha —
+    isliye saare blocked users "dusra error" me ginay ja rahe the
+    (109 fail, wajah dusra error). Naam + RPC id dono se pehchano taaki
+    pyrogram version badle to bhi classification na toote."""
+    name = type(exc).__name__
+    rpc = str(getattr(exc, "ID", "") or "").upper()
+    key = f"{name} {rpc}".upper()
+    if "USER_IS_BLOCKED" in key or "USERISBLOCKED" in key.replace("_", "") \
+            or "USER_BLOCKED" in key or name == "UserBlocked":
+        return "fail", "blocked"
+    if "DEACTIVATED" in key:
+        # Sirf deactivated hi dead hai; group kabhi delete nahi.
+        return ("dead", "deactivated") if chat_id > 0 else ("fail", "deactivated")
+    if any(t in key for t in ("CHANNEL_PRIVATE", "CHANNELPRIVATE",
+                              "CHAT_ID_INVALID", "CHATIDINVALID",
+                              "USER_NOT_PARTICIPANT", "USERNOTPARTICIPANT",
+                              "CHANNEL_INVALID", "CHANNELINVALID")):
+        return "fail", "not_member" if chat_id < 0 else "not_found"
+    if any(t in key for t in ("CHAT_WRITE_FORBIDDEN", "CHATWRITEFORBIDDEN",
+                              "CHAT_ADMIN_REQUIRED", "CHATADMINREQUIRED",
+                              "USER_BANNED_IN_CHANNEL", "USERBANNEDINCHANNEL",
+                              "CHAT_FORBIDDEN", "CHATFORBIDDEN",
+                              "BROADCAST_FORBIDDEN", "BROADCASTFORBIDDEN")):
+        return "fail", "no_rights"
+    if any(t in key for t in ("PEER_FLOOD", "PEERFLOOD", "SLOWMODE")):
+        return "flood", "flood"
+    return None
+
+
 async def _bc_botapi_fallback(chat_id: int, text: str, kind: str = "text",
                               file_id: str | None = None) -> tuple:
     """PeerIdInvalid ke baad Bot API se ek try. (result, reason) —
@@ -18593,19 +18636,31 @@ async def _bc_botapi_fallback(chat_id: int, text: str, kind: str = "text",
         low = str(exc).lower()
         if "blocked" in low:
             return "fail", "blocked"
-        if "deactivated" in low:
+        if "deactivated" in low or "account deleted" in low:
             return "dead", "deactivated"
-        if "chat not found" in low or "user not found" in low:
-            return "fail", "not_found"
-        if "kicked" in low or "not a member" in low or "isn't a member" in low:
-            return "fail", "not_member"
-        if "no rights" in low or "not enough rights" in low:
+        if any(t in low for t in ("chat_write_forbidden", "no rights",
+                                  "not enough rights", "user restricted",
+                                  "can't write", "cannot write")):
             return "fail", "no_rights"
+        if any(t in low for t in ("kicked", "not a member",
+                                  "isn't a member", "bot was removed",
+                                  "group chat was deleted",
+                                  "chat was deleted")):
+            return "fail", "not_member"
+        if any(t in low for t in ("chat not found", "user not found",
+                                  "peer_id_invalid", "chat_id_invalid",
+                                  "invalid peer", "user_id_invalid")):
+            return "fail", "not_found"
         if "too many requests" in low or "retry after" in low:
             return "fail", "flood"
         print(f"[chulbuli] broadcast Bot API fallback to {chat_id} "
               f"failed: {type(exc).__name__}: {exc}")
-        return "fail", "other"
+        # Unknown par exact pehchan result me bhi jaye (HTTP code),
+        # sirf "dusra error" nahi.
+        import re as _re_bc
+        _m = _re_bc.search(r"HTTP (\d{3})", str(exc))
+        return "fail", f"other:HTTP{_m.group(1)}" if _m else \
+            f"other:{type(exc).__name__}"
 
 
 async def _bc_send_detail(chat_id: int, text: str, dead_types: tuple,
@@ -18659,8 +18714,15 @@ async def _bc_send_detail(chat_id: int, text: str, dead_types: tuple,
                 if result == "dead" and chat_id < 0:
                     return "fail", reason
                 return result, reason
-            print(f"[chulbuli] broadcast send to {chat_id} failed: {exc!r}")
-            return "fail", "other"
+            # v2.6.87: UserIsBlocked jaise asli error yahan pakdo —
+            # pehle ye sab "dusra error" me ja rahe the.
+            classified = _bc_classify_exc(exc, chat_id)
+            if classified is not None:
+                return classified
+            print(f"[chulbuli] broadcast send to {chat_id} failed: "
+                  f"{type(exc).__name__} "
+                  f"[{getattr(exc, 'ID', '')}]: {exc}")
+            return "fail", f"other:{type(exc).__name__}"
     return "fail", "other"
 
 
@@ -18690,7 +18752,7 @@ async def _bc_progress(status_msg, counts: dict, sent: int, final: bool = False)
     # v2.6.82: fail ki asli wajah bhi dikhao, sirf ginti nahi.
     for _who, _reasons in (("Users", counts.get("u_reasons") or {}),
                            ("Groups", counts.get("g_reasons") or {})):
-        _parts = [f"{_BC_REASON_LABELS.get(k, k)}: {v}"
+        _parts = [f"{_bc_reason_label(k)}: {v}"
                   for k, v in sorted(_reasons.items(),
                                      key=lambda kv: -kv[1]) if v]
         if _parts:
@@ -19560,9 +19622,9 @@ async def _scan_dead_ids() -> dict:
                 if secs > 60 or attempt == 1:
                     return "unknown"
                 await asyncio.sleep(secs)
-            except UserDeactivated:
+            except (UserDeactivated, InputUserDeactivated):
                 return "dead"
-            except (UserBlocked, PeerIdInvalid):
+            except (UserBlocked, UserIsBlocked, PeerIdInvalid):
                 # Alive, not dead: the user blocked the bot, or is a
                 # group-only chatter the bot has no DM peer for. Keep.
                 return "alive"
