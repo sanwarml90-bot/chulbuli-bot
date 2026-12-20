@@ -411,7 +411,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.84"
+VERSION = "2.6.85"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1528,6 +1528,52 @@ def _bot_name() -> str:
     return _clone_display_name()
 
 
+def _clone_gender(entry: dict | None = None) -> str:
+    """Clone boy hai ya girl (v2.6.85, Sanji). Default girl —
+    purane clones aur main bot hamesha girl Chulbuli."""
+    if entry is None:
+        if not cur_ctx().is_clone:
+            return "girl"
+        entry = _clone_entry()
+    return "boy" if str((entry or {}).get("gender") or "").lower() == "boy" else "girl"
+
+
+def _bot_gender() -> str:
+    return _clone_gender()
+
+
+def _gender_label(gender: str) -> str:
+    return "👦 Boy" if gender == "boy" else "👧 Girl"
+
+
+# Boy clone par canned ladki-wali lines ladke ke andaaz me badal do.
+# Sirf bot ki apni pehchan wale jumle — user ke liye bole gaye shabd nahi.
+_BOY_REPLACEMENTS = [
+    ("sharma gayi main to", "sharma gaya main to"),
+    ("sun rahi hun", "sun raha hun"),
+    ("pee rahi hu", "pee raha hu"),
+    ("rahi hun", "raha hun"),
+    ("rahi hu", "raha hu"),
+    ("rahi thi", "raha tha"),
+    ("samajh gayi", "samajh gaya"),
+    ("yaad aayi meri", "yaad aaya mera"),
+    ("bot hoti to itni cute baatein kaise karti",
+     "bot hota to itni mast baatein kaise karta"),
+    ("itni cute AI dekhi hai kabhi", "itna mast AI dekha hai kabhi"),
+    ("main apni marzi ki malik hu", "main apni marzi ka malik hu"),
+    ("sunungi wahan", "sununga wahan"),
+    ("bolegi", "bolega"),
+]
+
+
+def _apply_bot_gender(text):
+    if not isinstance(text, str) or not text or _bot_gender() != "boy":
+        return text
+    for old, new in _BOY_REPLACEMENTS:
+        text = text.replace(old, new)
+    return text
+
+
 def _apply_bot_name(text):
     """Clone par Chulbuli naam har jagah naye naam se badal do.
     Credit (@ChulbuliGameBot) kabhi nahi badalta."""
@@ -1535,12 +1581,13 @@ def _apply_bot_name(text):
         return text
     name = _bot_name()
     if name == "Chulbuli":
-        return text
+        return _apply_bot_gender(text)
     text = text.replace(f"@{MAIN_BOT_USERNAME}", "\x00CREDIT\x00")
     text = text.replace("CHULBULI", name.upper())
     text = text.replace("Chulbuli", name)
     text = text.replace("chulbuli", name.lower())
-    return text.replace("\x00CREDIT\x00", f"@{MAIN_BOT_USERNAME}")
+    return _apply_bot_gender(
+        text.replace("\x00CREDIT\x00", f"@{MAIN_BOT_USERNAME}"))
 
 
 def _clone_feature_on(key: str, entry: dict | None = None) -> bool:
@@ -9143,7 +9190,32 @@ def ai_system_prompt() -> str:
     wala hi prompt use karta hai — clone owner use dekh/badla nahi sakta."""
     custom = (_main_data().get("ai_system") or "").strip()
     # v2.6.83: clone par persona bhi naye naam se bole.
-    return _apply_bot_name(custom if custom else AI_SYSTEM)
+    prompt = _apply_bot_name(custom if custom else AI_SYSTEM)
+    if _bot_gender() == "boy":
+        # v2.6.85 (Sanji): boy clone ladke ke andaaz me bole — persona,
+        # profile, bolne ka tareeka sab ladka wala, baaki rules wahi.
+        name = _bot_name()
+        prompt += (
+            f"\n\nBOY PERSONA OVERRIDE (sabse upar wala rule): tum {name} ho, "
+            "ek real ladka, ladki bilkul nahi. Upar jahan ladki/Chulbuli/"
+            "cute girl likha hai wo tum par lagu nahi — tum ladka ho. "
+            "Hindi me hamesha ladke wale shabd: 'kar raha hun', 'sun raha "
+            "hun', 'gaya tha', 'aaya hun' — 'rahi hun', 'gayi', 'sharma "
+            "gayi' kabhi nahi. Profile: 20 saal ka ladka, Jaipur Malviya "
+            "Nagar side rehta hai, B.Com 2nd year, mummy-papa aur chhota "
+            "bhai ghar par, papa ki dukaan hai. Pasand: chai, purane gaane, "
+            "momos, baarish, doston ke saath bakchodi. Andaaz: dost jaisa "
+            "ladka — sweet, mazedaar, halki teasing, nakhre ladki wale nahi. "
+            "AI/bot kabhi mat mano, creator/owner ka naam kabhi nahi, short "
+            "lowercase Hinglish, emoji rare, gaali sirf gaali ke jawab me "
+            "usi level par. DM ki baat par khushi se haan bolo, taunt kabhi "
+            "nahi. Examples:\n"
+            f"User: hello\n{name}: hieee bhai, aaj meri yaad kaise aa gayi\n"
+            f"User: kya kar raha hai\n{name}: chai pee raha tha, tu bata aaj kya kaand kiya\n"
+            f"User: tum kaun ho\n{name}: main {name} hun, aur kaun\n"
+            f"User: tum kahan rehte ho\n{name}: main Jaipur se hun, Malviya Nagar side rehta hu, tum kahan se ho\n"
+            f"User: tumhari umar kya hai\n{name}: main 20 saal ka hun, tum batao apni")
+    return prompt
 
 
 def _ai_cooldown_model(model: str, secs: float) -> None:
@@ -21783,7 +21855,8 @@ def _clone_create_precheck(owner_uid: int, bot_id, username: str) -> str:
 
 async def _create_clone(owner_uid: int, token: str,
                         display_name: str = "",
-                        features: dict | None = None):
+                        features: dict | None = None,
+                        gender: str = "girl"):
     """(bot_id, username, error) — limit, duplicate aur token check ke
     saath clone banao aur chalu karo. Wizard se chuna naam/features
     yahin save hote hain; na diye hon to default (Chulbuli, sab ON)."""
@@ -21805,6 +21878,8 @@ async def _create_clone(owner_uid: int, token: str,
         # v2.6.83/84: naam default Chulbuli, features default sab ON;
         # wizard me chuna ho to wahi save hota hai.
         "display_name": _valid_clone_name(display_name or ""),
+        # v2.6.85: boy/girl — default girl, wizard/panel se badalta hai.
+        "gender": "boy" if str(gender).lower() == "boy" else "girl",
         "features": {k: bool((features or {}).get(k, True))
                      for k in CLONE_FEATURES}}
     _save_main_data()
@@ -22002,7 +22077,8 @@ def _clone_name_text(bot_id) -> str:
     entry = _clone_entry(bot_id)
     name = _clone_display_name(entry)
     return (f"✏️ **Bot ka Naam** — @{entry.get('username') or bot_id}\n\n"
-            f"Abhi naam: **{name}**\n\n"
+            f"Abhi naam: **{name}** ({_gender_label(_clone_gender(entry))})\n\n"
+            "Boy/Girl neeche wale button se badal sakte ho.\n"
             "Naya naam bhej do — start, help, menu, replies, har jagah "
             "wahi naam ho jayega, baaki sab waisa hi rahega 🙂\n"
             "Naam 2-24 akshar ka rakho. Rukna ho to `cancel` likho.")
@@ -22010,11 +22086,39 @@ def _clone_name_text(bot_id) -> str:
 
 def _clone_name_keyboard(bot_id) -> InlineKeyboardMarkup:
     bid = str(int(bot_id))
+    gender = _clone_gender(_clone_entry(bid))
     return InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            "👧 Girl" + (" ✅" if gender == "girl" else ""),
+            callback_data=f"clone:setgender:{bid}:girl"),
+         InlineKeyboardButton(
+             "👦 Boy" + (" ✅" if gender == "boy" else ""),
+             callback_data=f"clone:setgender:{bid}:boy")],
         [InlineKeyboardButton("↩️ Naam Chulbuli kar do",
                               callback_data=f"clone:namereset:{bid}")],
         [InlineKeyboardButton("⬅️ Back", callback_data=f"clone:info:{bid}")],
     ])
+
+
+def _set_clone_gender(bot_id, gender: str) -> str:
+    entry = _clone_entry(bot_id)
+    if not entry:
+        return "girl"
+    entry["gender"] = "boy" if str(gender).lower() == "boy" else "girl"
+    _save_main_data()
+    return entry["gender"]
+
+
+def _clone_gender_text(bot_id) -> str:
+    entry = _clone_entry(bot_id)
+    name = _clone_display_name(entry)
+    gender = _clone_gender(entry)
+    return (f"👧👦 **Boy ya Girl** — {name} "
+            f"(@{entry.get('username') or bot_id})\n\n"
+            f"Abhi: **{_gender_label(gender)}**\n\n"
+            "Boy rakho to bot ladke ke andaaz me bolega, Girl rakho "
+            "to ladki ke andaaz me. Naam, features aur baaki sab "
+            "waisa hi rahega 🙂")
 
 
 def _valid_clone_name(name: str) -> str:
@@ -22175,6 +22279,24 @@ def _clone_wizard_name_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+def _clone_wizard_gender_text(wiz: dict) -> str:
+    name = wiz.get("display_name") or "Chulbuli"
+    return (f"👧👦 **{name} ko boy banana hai ya girl?**\n\n"
+            "Girl rakho to ladki ke andaaz me bolegi, Boy rakho to "
+            "ladke ke andaaz me bolega. Naam aur features wahi "
+            "rahenge, baad me Manage My Bots se badal bhi sakte ho 🙂")
+
+
+def _clone_wizard_gender_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("👧 Girl",
+                              callback_data="clone:wizgender:girl"),
+         InlineKeyboardButton("👦 Boy",
+                              callback_data="clone:wizgender:boy")],
+        _wiz_cancel_row(),
+    ])
+
+
 def _clone_wizard_features_choice_text(wiz: dict) -> str:
     name = wiz.get("display_name") or "Chulbuli"
     return (f"🎛️ **Features chunno** — {name} (@{wiz['username']})\n\n"
@@ -22217,7 +22339,8 @@ def _clone_wizard_custom_keyboard(wiz: dict) -> InlineKeyboardMarkup:
 
 
 def _clone_wizard_summary(username: str, display_name: str,
-                          features: dict, start_err: str = "") -> str:
+                          features: dict, start_err: str = "",
+                          gender: str = "girl") -> str:
     name = display_name or "Chulbuli"
     rakhe = [label for key, (label, _c) in CLONE_FEATURES.items()
              if features.get(key, True)]
@@ -22225,7 +22348,7 @@ def _clone_wizard_summary(username: str, display_name: str,
             if not features.get(key, True)]
     lines = [f"🎉 **Clone taiyaar hai!** {name} (@{username})\n",
              f"🤖 Bot: https://t.me/{username}",
-             f"✏️ Naam: **{name}**",
+             f"✏️ Naam: **{name}** ({_gender_label(gender)})",
              "🎛️ Features jo rakhe: " + (", ".join(rakhe) or "koi nahi")]
     if band:
         lines.append("🚫 Band rakhe: " + ", ".join(band))
@@ -22236,7 +22359,7 @@ def _clone_wizard_summary(username: str, display_name: str,
         "🛠️ Apne bot me /start karo — My Bot Panel se users/groups, "
         "broadcast aur redeem code milega",
         "👥 Bot ko apne group me add karo, wahan bhi bolegi",
-        "✏️ Naam ya features baad me Manage My Bots se badal sakte ho",
+        "✏️ Naam, Boy/Girl ya features baad me Manage My Bots se badal sakte ho",
         f"💕 Main bot: @{MAIN_BOT_USERNAME}"]
     if start_err:
         lines.append(f"\n⚠️ Clone ban gaya par abhi chalu nahi hua: "
@@ -22251,7 +22374,8 @@ async def _finish_clone_wizard(uid: int, from_user=None) -> str:
         return "Wizard band ho gaya hai 🙂 Clone Bot dabakar dobara shuru karo"
     bot_id, username, err = await _create_clone(
         uid, wiz["token"], display_name=wiz.get("display_name") or "",
-        features=wiz.get("features"))
+        features=wiz.get("features"),
+        gender=wiz.get("gender") or "girl")
     if err and not bot_id:
         return (f"❌ {err}\n\nClone Bot dabakar dobara try karo 🙂")
     if not _is_main_owner(uid):
@@ -22264,7 +22388,8 @@ async def _finish_clone_wizard(uid: int, from_user=None) -> str:
             pass
     return _clone_wizard_summary(username, wiz.get("display_name") or "",
                                  wiz.get("features") or {},
-                                 start_err=err)
+                                 start_err=err,
+                                 gender=wiz.get("gender") or "girl")
 
 
 def _clone_panel_text() -> str:
@@ -22300,6 +22425,8 @@ def _clone_panel_keyboard() -> InlineKeyboardMarkup:
                               callback_data=f"clone:name:{bid}"),
          InlineKeyboardButton("🎛️ Features",
                               callback_data=f"clone:features:{bid}")],
+        [InlineKeyboardButton("👧👦 Boy / Girl",
+                              callback_data=f"clone:gender:{bid}")],
         [InlineKeyboardButton(
             "🔑 Add Your Own API Keys",
             callback_data=f"clone:keys:{bid}")],
@@ -22351,6 +22478,7 @@ def _clone_info_text(bot_id) -> str:
             f"Status: {'🟢 chalu hai' if running else '🔴 band hai'}\n"
             f"💬 DM Users: {dm}\n👥 Groups: {groups}\n"
             f"📅 Clone bana: {when}\n💕 Version: {VERSION}\n"
+            f"👧👦 Andaaz: {_gender_label(_clone_gender(entry))}\n"
             f"{_clone_ai_status_text(entry)}\n\n"
             "Apne bot me jaakar /start karo — wahan My Bot Panel se "
             "users, broadcast aur redeem code milega 🙂\n"
@@ -22370,6 +22498,8 @@ def _clone_info_keyboard(bot_id) -> InlineKeyboardMarkup:
                               callback_data=f"clone:name:{bid}"),
          InlineKeyboardButton("🎛️ Features",
                               callback_data=f"clone:features:{bid}")],
+        [InlineKeyboardButton("👧👦 Boy / Girl",
+                              callback_data=f"clone:gender:{bid}")],
         [InlineKeyboardButton("🔑 Add Your Own API Keys",
                               callback_data=f"clone:keys:{bid}")],
         [InlineKeyboardButton("⬅️ Manage My Bots", callback_data="clone:manage")],
@@ -22407,8 +22537,8 @@ async def clone_callbacks(client: Client, query):
                 "1. Telegram me @BotFather kholo\n"
                 "2. /newbot bhejo, bot ka naam aur username rakho\n"
                 "3. BotFather jo token dega, wo yahan bhej do\n\n"
-                "Token check karke main naam (Default/Custom) aur "
-                "features (All Default/Custom) puchungi, phir tumhara "
+                "Token check karke main naam (Default/Custom), Boy/Girl "
+                "aur features (All Default/Custom) puchungi, phir tumhara "
                 "clone taiyaar ho jayega 💕\n"
                 "Tumhe apne bot ke users/groups, broadcast aur redeem "
                 "code ka control milega.\n"
@@ -22428,7 +22558,7 @@ async def clone_callbacks(client: Client, query):
                 "Clone banana rok diya 🙂 kuch nahi bana hai. "
                 "Jab man kare Clone Bot dabakar dobara shuru kar lena",
                 reply_markup=_manage_keyboard(uid))
-        elif action.startswith(("wizname:", "wizfeatures:",
+        elif action.startswith(("wizname:", "wizgender:", "wizfeatures:",
                                 "wiztoggle:")) or action == "wizdone":
             wiz = _clone_wizard_get(uid)
             if not wiz:
@@ -22438,11 +22568,11 @@ async def clone_callbacks(client: Client, query):
                 return
             if action == "wizname:default":
                 wiz["display_name"] = ""
-                wiz["step"] = "features_choice"
+                wiz["step"] = "gender_choice"
                 await _safe_edit(
                     query.message,
-                    _clone_wizard_features_choice_text(wiz),
-                    reply_markup=_clone_wizard_features_choice_keyboard())
+                    _clone_wizard_gender_text(wiz),
+                    reply_markup=_clone_wizard_gender_keyboard())
             elif action == "wizname:custom":
                 wiz["step"] = "name_text"
                 await _safe_edit(
@@ -22453,6 +22583,14 @@ async def clone_callbacks(client: Client, query):
                     "yahi naam aayega 🙂\n"
                     "Rukna ho to Cancel dabao ya `cancel` likho.",
                     reply_markup=InlineKeyboardMarkup([_wiz_cancel_row()]))
+            elif action.startswith("wizgender:"):
+                wiz["gender"] = ("boy" if action == "wizgender:boy"
+                                  else "girl")
+                wiz["step"] = "features_choice"
+                await _safe_edit(
+                    query.message,
+                    _clone_wizard_features_choice_text(wiz),
+                    reply_markup=_clone_wizard_features_choice_keyboard())
             elif action == "wizfeatures:default":
                 wiz["features"] = {k: True for k in CLONE_FEATURES}
                 text = await _finish_clone_wizard(uid, query.from_user)
@@ -22530,7 +22668,7 @@ async def clone_callbacks(client: Client, query):
                 await _safe_edit(query.message, _clone_keys_text(bid),
                                  reply_markup=_clone_keys_keyboard(bid))
         elif action.startswith(("name:", "namereset:", "features:",
-                                "feature:")):
+                                "feature:", "gender:", "setgender:")):
             # v2.6.83 Naam Badlo + Features — sirf clone owner (ya Sanji).
             parts = action.split(":")
             kind, bid = parts[0], parts[1] if len(parts) > 1 else ""
@@ -22541,6 +22679,17 @@ async def clone_callbacks(client: Client, query):
             if kind == "name":
                 _CLONE_NAME_PENDING[uid] = bid
                 await _safe_edit(query.message, _clone_name_text(bid),
+                                 reply_markup=_clone_name_keyboard(bid))
+            elif kind == "gender":
+                await _safe_edit(query.message, _clone_gender_text(bid),
+                                 reply_markup=_clone_name_keyboard(bid))
+            elif kind == "setgender":
+                gender = parts[2] if len(parts) > 2 else "girl"
+                now = _set_clone_gender(bid, gender)
+                await query.answer(
+                    f"Ab bot {_gender_label(now)} andaaz me bolega 🙂",
+                    show_alert=True)
+                await _safe_edit(query.message, _clone_gender_text(bid),
                                  reply_markup=_clone_name_keyboard(bid))
             elif kind == "namereset":
                 _CLONE_NAME_PENDING.pop(uid, None)
@@ -22655,10 +22804,10 @@ async def handle_clone_pending(message: Message) -> bool:
                 reply_markup=InlineKeyboardMarkup([_wiz_cancel_row()]))
             return True
         wiz["display_name"] = name
-        wiz["step"] = "features_choice"
+        wiz["step"] = "gender_choice"
         await safe_reply(message,
-                         _clone_wizard_features_choice_text(wiz),
-                         reply_markup=_clone_wizard_features_choice_keyboard())
+                         _clone_wizard_gender_text(wiz),
+                         reply_markup=_clone_wizard_gender_keyboard())
         return True
     if not _CLONE_PENDING.get(uid):
         return False
@@ -22690,7 +22839,7 @@ async def handle_clone_pending(message: Message) -> bool:
     _CLONE_WIZARD[uid] = {
         "step": "name_choice", "token": text.strip(),
         "bot_id": bot_id, "username": username,
-        "display_name": "",
+        "display_name": "", "gender": "girl",
         "features": {k: True for k in CLONE_FEATURES},
         "ts": time.time()}
     await safe_reply(message,
@@ -22726,7 +22875,7 @@ async def cmd_clone(client: Client, message: Message):
         message,
         "🤖 **Clone Bot banao**\n\n@BotFather se /newbot karke jo token "
         "mile, wo yahan bhej do. Token check karke main naam "
-        "(Default/Custom) aur features (All Default/Custom) "
+        "(Default/Custom), Boy/Girl aur features (All Default/Custom) "
         "puchungi, phir tumhara clone taiyaar ho jayega 💕 "
         "Rukna ho to Cancel dabao ya `cancel` likho 🙂",
         reply_markup=InlineKeyboardMarkup([_wiz_cancel_row()]))

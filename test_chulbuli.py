@@ -12994,7 +12994,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13823,7 +13823,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13850,7 +13850,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13901,7 +13901,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.84", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.85", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14022,7 +14022,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.84", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.85", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14189,10 +14189,19 @@ async def main():
         FakeMessage.edits.clear()
         await B.clone_callbacks(client, FakeCallbackQuery(
             "clone:wizname:default", uid=8007, message=_msg84d))
-        check("v2684 default naam, features choice aaya",
-              any("Features chunno" in t and "Chulbuli" in t
+        check("v2685 default naam, boy/girl step aaya",
+              any("boy banana hai ya girl" in t and "Chulbuli" in t
                   for _, t, _ in FakeMessage.edits)
+              and B._CLONE_WIZARD[8007]["step"] == "gender_choice"
               and "8001007" not in B._clone_registry(),
+              str(FakeMessage.edits)[:200])
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizgender:girl", uid=8007, message=_msg84d))
+        check("v2685 girl chuna, features choice aaya",
+              B._CLONE_WIZARD[8007]["gender"] == "girl"
+              and any("Features chunno" in t
+                      for _, t, _ in FakeMessage.edits),
               str(FakeMessage.edits)[:200])
         FakeMessage.edits.clear()
         await B.clone_callbacks(client, FakeCallbackQuery(
@@ -14201,6 +14210,7 @@ async def main():
         check("v2684 all default clone bana + summary",
               _e84d.get("username") == "PendingBot"
               and B._clone_display_name(_e84d) == "Chulbuli"
+              and B._clone_gender(_e84d) == "girl"
               and all(B._clone_feature_on(k, _e84d)
                       for k in B.CLONE_FEATURES)
               and 8007 not in B._CLONE_WIZARD
@@ -14221,7 +14231,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.84", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.85", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14427,7 +14437,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.84", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.85", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14580,7 +14590,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.84", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.85", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14626,13 +14636,21 @@ async def main():
         FakeMessage.outbox.clear()
         await B.handle_clone_pending(FakeMessage(
             "Rani", uid=8010, chat_id=8010, ctype="private"))
-        check("v2684 custom naam laga, features choice",
+        check("v2685 custom naam laga, boy/girl step",
               B._CLONE_WIZARD[8010]["display_name"] == "Rani"
-              and B._CLONE_WIZARD[8010]["step"] == "features_choice"
+              and B._CLONE_WIZARD[8010]["step"] == "gender_choice"
               and "8001008" not in B._clone_registry()
-              and any("Features chunno" in t and "Rani" in t
+              and any("boy banana hai ya girl" in t and "Rani" in t
                       for _, t in FakeMessage.outbox),
               str(FakeMessage.outbox)[:200])
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizgender:girl", uid=8010, message=_msg84))
+        check("v2685 Rani girl, features choice",
+              B._CLONE_WIZARD[8010]["step"] == "features_choice"
+              and any("Features chunno" in t and "Rani" in t
+                      for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
         # custom features: games + music OFF toggle, Done -> clone
         FakeMessage.edits.clear()
         await B.clone_callbacks(client, FakeCallbackQuery(
@@ -14711,6 +14729,101 @@ async def main():
               and any("pehle se clone" in t for _, t in FakeMessage.outbox),
               str(FakeMessage.outbox)[:200])
         B._CLONE_PENDING.pop(8012, None)
+
+        # --- v2.6.85: clone boy/girl chunna ---
+        check("v2685 version", B.VERSION == "2.6.85", B.VERSION)
+        _tok85 = "8001010:AAE" + "c" * 32
+        _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
+        B._CLONE_PENDING[8013] = True
+        await B.handle_clone_pending(FakeMessage(
+            _tok85, uid=8013, chat_id=8013, ctype="private"))
+        _msg85 = FakeMessage("panel", uid=8013, chat_id=8013,
+                             ctype="private")
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizname:custom", uid=8013, message=_msg85))
+        FakeMessage.outbox.clear()
+        await B.handle_clone_pending(FakeMessage(
+            "Aarav", uid=8013, chat_id=8013, ctype="private"))
+        check("v2685 naam ke baad boy/girl buttons",
+              B._CLONE_WIZARD[8013]["step"] == "gender_choice"
+              and any("Aarav" in t and "boy banana hai ya girl" in t
+                      and "👦 Boy" in str(kw.get("reply_markup"))
+                      and "👧 Girl" in str(kw.get("reply_markup"))
+                      for _, t, kw in FakeMessage.outbox_full))
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizgender:boy", uid=8013, message=_msg85))
+        check("v2685 boy chuna wizard me",
+              B._CLONE_WIZARD[8013]["gender"] == "boy"
+              and B._CLONE_WIZARD[8013]["step"] == "features_choice")
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizfeatures:default", uid=8013, message=_msg85))
+        _e85 = B._clone_registry().get("8001010") or {}
+        check("v2685 boy clone bana + summary me Boy + credit",
+              _e85.get("display_name") == "Aarav"
+              and B._clone_gender(_e85) == "boy"
+              and any("Aarav" in t and "👦 Boy" in t
+                      and "Main bot: @ChulbuliGameBot" in t
+                      for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:300])
+        # boy persona + canned andaaz clone ctx me
+        _ctx85 = B._clone_ctx_for("8001010", _e85)
+        _tok_ctx85 = B._CTX_VAR.set(_ctx85)
+        try:
+            _prompt85 = B.ai_system_prompt()
+            check("v2685 boy persona prompt",
+                  "BOY PERSONA OVERRIDE" in _prompt85
+                  and "tum Aarav ho" in _prompt85
+                  and "ek real ladka" in _prompt85
+                  and "kar raha hun" in _prompt85
+                  and "20 saal ka ladka" in _prompt85
+                  and "creator/owner ka naam kabhi nahi" in _prompt85)
+            check("v2685 boy canned andaaz",
+                  B._apply_bot_name("haan bolo, main sun rahi hun")
+                  == "haan bolo, main sun raha hun"
+                  and B._apply_bot_name("sharma gayi main to")
+                  == "sharma gaya main to"
+                  and "@ChulbuliGameBot" in B._apply_bot_name(
+                      "Aarav ka credit @ChulbuliGameBot"))
+            check("v2685 boy bot naam/gender",
+                  B._bot_name() == "Aarav" and B._bot_gender() == "boy")
+        finally:
+            B._CTX_VAR.reset(_tok_ctx85)
+        # main bot hamesha girl Chulbuli
+        check("v2685 main bot girl hi",
+              B._bot_name() == "Chulbuli" and B._bot_gender() == "girl"
+              and "BOY PERSONA OVERRIDE" not in B.ai_system_prompt()
+              and B._apply_bot_name("main sun rahi hun")
+              == "main sun rahi hun")
+        # panel se baad me badalna: girl phir boy
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:gender:8001010", uid=8013, message=_msg85))
+        check("v2685 panel boy/girl screen",
+              any("Boy ya Girl" in t and "👦 Boy" in t
+                  for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:setgender:8001010:girl", uid=8013, message=_msg85))
+        check("v2685 panel se girl ho gaya",
+              B._clone_gender(_e85) == "girl")
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:setgender:8001010:boy", uid=8013, message=_msg85))
+        check("v2685 panel se wapas boy",
+              B._clone_gender(_e85) == "boy"
+              and "👦 Boy" in B._clone_info_text(8001010))
+        # dusra user gender nahi badal sakta
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:setgender:8001010:girl", uid=9999, message=_msg85))
+        check("v2685 ajnabi gender nahi badal sakta",
+              B._clone_gender(_e85) == "boy")
+        B._clone_registry().pop("8001010", None)
+        B._CLONE_CTXS.pop("8001010", None)
+        try:
+            os.remove(B._clone_data_file(8001010))
+        except OSError:
+            pass
     finally:
         B._botapi_get_me = _saved_getme80
         B._start_clone = _saved_start80
