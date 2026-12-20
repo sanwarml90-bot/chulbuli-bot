@@ -12945,7 +12945,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13774,7 +13774,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13801,7 +13801,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13852,7 +13852,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.80", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.81", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -13973,7 +13973,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.80", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.81", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14013,9 +14013,9 @@ async def main():
         check("v2680 clone bana", _c1 == (8001001, "CloneOneBot", ""), str(_c1))
         _cdup = await B._create_clone(8002, _tok1)
         check("v2680 duplicate clone roka", "pehle se" in _cdup[2], str(_cdup))
-        await B._create_clone(8001, _tok2)
-        _c3 = await B._create_clone(8001, _tok3)
-        check("v2680 limit 2 roka", "limit" in _c3[2], str(_c3))
+        _c2 = await B._create_clone(8001, _tok2)
+        check("v2681 limit 1 roka", "limit" in _c2[2]
+              and "8001002" not in B._clone_registry(), str(_c2))
         check("v2680 registry main me",
               "8001001" in B._main_data().get("clones", {}))
         check("v2680 manage sirf apna",
@@ -14141,6 +14141,212 @@ async def main():
               any("Clone Bots" in t and "CloneOneBot" in t
                   for _, t, _ in FakeMessage.edits),
               str(FakeMessage.edits)[:200])
+
+        # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
+        check("v2681 version", B.VERSION == "2.6.81", B.VERSION)
+        check("v2681 clone limit 1", B._clone_limit() == 1)
+        _e81 = B._clone_registry()["8001001"]
+        check("v2681 free AI 4 din set",
+              _e81.get("ai_free_until", 0) > B.time.time() + 3.9 * 86400
+              and B._clone_ai_days_left(_e81) == 4
+              and "4 din" in B._clone_ai_status_text(_e81), str(_e81.get("ai_free_until")))
+        _urls81 = [b.url for row in B.main_menu_keyboard(8001).inline_keyboard
+                   for b in row if getattr(b, "url", None)]
+        check("v2681 main add to group button",
+              any("ChulbuliGameBot?startgroup=true" in u for u in _urls81),
+              str(_urls81))
+        # countdown notice: main + clone dono par, ek din ek baar
+        class _FakeSend81:
+            def __init__(self): self.sent = []
+            async def send_message(self, cid, text, **kw):
+                self.sent.append((cid, text))
+        _main_fake81, _clone_fake81 = _FakeSend81(), _FakeSend81()
+        _saved_main_client81 = B._MAIN_CLIENT
+        B._MAIN_CLIENT = _main_fake81
+        _ctx81 = B._clone_ctx_for(8001001, _e81)
+        _ctx81.client, _ctx81.running = _clone_fake81, True
+        try:
+            _n81 = await B._send_clone_ai_notices(
+                now=_e81["created"] + 86400 + 60)
+            check("v2681 countdown 3 din dono par",
+                  _n81 >= 1 and len(_main_fake81.sent) >= 1
+                  and len(_clone_fake81.sent) == 1
+                  and "3 din me" in _main_fake81.sent[0][1]
+                  and "apni AI API key" in _main_fake81.sent[0][1]
+                  and "Owner se contact" in _main_fake81.sent[0][1],
+                  str((_n81, _main_fake81.sent)))
+            check("v2681 countdown dobara nahi",
+                  await B._send_clone_ai_notices(
+                      now=_e81["created"] + 86400 + 120) == 0)
+        finally:
+            B._MAIN_CLIENT = _saved_main_client81
+        # expiry: main key clone par band, features chalein
+        _saved_keys81 = dict(B._main_data().get("ai_keys") or {})
+        B._main_data().setdefault("ai_keys", {})["gemini"] = "AIza" + "m" * 30
+        _e81["ai_free_until"] = int(B.time.time()) - 10
+        _tok81 = B._CTX_VAR.set(_ctx81)
+        try:
+            check("v2681 expiry par main key band",
+                  B._ai_key_for("gemini") == ""
+                  and not B._clone_ai_free_active())
+            check("v2681 expiry par AI canned (None)",
+                  await B.ai_chat_reply("hello dost", "A", 8001, 8001,
+                                        "private") is None)
+            _rc81, _rerr81 = B._rc_create(100, 1, scope="dm",
+                                          custom="AFTEREXPIRY")
+            check("v2681 expiry par redeem/features chalein",
+                  _rc81 == "AFTEREXPIRY" and B.get_user(8001)["coins"] > 0,
+                  str(_rerr81))
+            B.DATA["gift_codes"].pop("AFTEREXPIRY", None)
+        finally:
+            B._CTX_VAR.reset(_tok81)
+        check("v2681 main par key chalti rahe",
+              B._ai_key_for("gemini") == "AIza" + "m" * 30)
+        # owner limit badhao / no limit / reset
+        _st81 = B._owner_extend_clone_ai(8001001, "1")
+        check("v2681 owner +1 din", B._clone_ai_free_active(_e81)
+              and B._clone_ai_days_left(_e81) == 1, _st81)
+        B._owner_extend_clone_ai(8001001, "nolimit")
+        check("v2681 owner no limit", B._clone_ai_days_left(_e81) == -1
+              and "No Limit" in B._clone_ai_status_text(_e81))
+        B._owner_extend_clone_ai(8001001, "reset")
+        check("v2681 owner 4 din reset", B._clone_ai_days_left(_e81) == 4)
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:cloneai:8001001:7", uid=B.OWNER_ID,
+            message=FakeMessage("panel", uid=B.OWNER_ID,
+                                chat_id=B.OWNER_ID, ctype="private")))
+        check("v2681 owner panel +7 din",
+              _e81["ai_free_until"] > B.time.time() + 10 * 86400
+              and any("cloneai" in str(m) for _, _, m in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
+        check("v2681 owner list me bacha time",
+              "din bache" in B._owner_clones_text())
+        # apni keys: guide flow + save + test + error
+        _saved_post81 = B._ai_post
+        B._ai_post = lambda prov, model, msgs: "hi dost"
+        try:
+            _msg81 = FakeMessage("panel", uid=8001, chat_id=8001,
+                                 ctype="private")
+            FakeMessage.edits.clear()
+            await B.clone_callbacks(client, FakeCallbackQuery(
+                "clone:keys:8001001", uid=8001, message=_msg81))
+            check("v2681 keys screen providers",
+                  any("Add Your Own API Keys" in t and "Gemini" in t
+                      and "OpenRouter" in t and "Groq" in t
+                      and "Mistral" in t for _, t, _ in FakeMessage.edits),
+                  str(FakeMessage.edits)[:200])
+            FakeMessage.edits.clear()
+            await B.clone_callbacks(client, FakeCallbackQuery(
+                "clone:keyguide:8001001:gemini", uid=8001, message=_msg81))
+            check("v2681 gemini guide step by step",
+                  any("Create API key" in t and "aistudio" in str(m)
+                      for _, t, m in FakeMessage.edits),
+                  str(FakeMessage.edits)[:200])
+            await B.clone_callbacks(client, FakeCallbackQuery(
+                "clone:keyadd:8001001:gemini", uid=8001, message=_msg81))
+            check("v2681 key pending set",
+                  B._CLONE_KEY_PENDING.get(8001) == ("8001001", "gemini"))
+            FakeMessage.outbox.clear()
+            _own_gem81 = "AIza" + "o" * 30
+            await B.handle_clone_key_pending(FakeMessage(
+                _own_gem81, uid=8001, chat_id=8001, ctype="private"))
+            check("v2681 apni gemini key lagi, reply me key nahi",
+                  B._clone_own_keys(_e81).get("gemini") == _own_gem81
+                  and any("test bhi pass" in t for _, t in FakeMessage.outbox)
+                  and not any(_own_gem81 in t for _, t in FakeMessage.outbox),
+                  str(FakeMessage.outbox)[:200])
+            _tok81 = B._CTX_VAR.set(_ctx81)
+            try:
+                check("v2681 clone sirf apni key use kare",
+                      B._ai_key_for("gemini") == _own_gem81
+                      and B.ai_provider_order() == ["gemini"])
+                _urls_c81 = [b.url for row in
+                             B.main_menu_keyboard(8001).inline_keyboard
+                             for b in row if getattr(b, "url", None)]
+                check("v2681 clone add to group button",
+                      any("CloneOneBot?startgroup=true" in u
+                          for u in _urls_c81), str(_urls_c81))
+            finally:
+                B._CTX_VAR.reset(_tok81)
+            _bad81 = await B._save_clone_own_key(
+                8001, 8001001, "groq", "AIza" + "x" * 30)
+            check("v2681 galat format key roki",
+                  not _bad81[0] and "groq" not in B._clone_own_keys(_e81),
+                  str(_bad81))
+            def _post40181(prov, model, msgs):
+                B._AI_LAST_POST_ERROR = "401 (galat key?)"
+                return None
+            B._ai_post = _post40181
+            _err81 = await B._save_clone_own_key(
+                8001, 8001001, "groq", "gsk_" + "g" * 30)
+            check("v2681 401 error owner ko, key save nahi",
+                  not _err81[0] and "401" in _err81[1]
+                  and "gsk_" not in _err81[1]
+                  and "groq" not in B._clone_own_keys(_e81), str(_err81))
+        finally:
+            B._ai_post = _saved_post81
+            B._main_data()["ai_keys"] = _saved_keys81
+            B._CLONE_KEY_PENDING.clear()
+        # clone commands menu
+        class _FakeCmd81:
+            def __init__(self): self.commands = None
+            async def set_bot_commands(self, commands):
+                self.commands = commands
+        _fcmd81 = _FakeCmd81()
+        await B._register_bot_commands(_fcmd81)
+        # broadcast scope: main / clones / all (Sanji)
+        B._BC_DRAFT[B.OWNER_ID] = "scope hello"
+        _pv81 = B._bc_preview_text(B.OWNER_ID)
+        check("v2681 broadcast preview scope counts",
+              "Sirf Main Bot" in _pv81 and "Sirf Clones" in _pv81
+              and "All (Main + Clones)" in _pv81 and "DM users" in _pv81,
+              _pv81)
+        _bkb81 = [b.callback_data for row in
+                  B._bc_preview_keyboard(B.OWNER_ID).inline_keyboard
+                  for b in row]
+        check("v2681 broadcast scope buttons",
+              "own:bc_scope:main" in _bkb81
+              and "own:bc_scope:clones" in _bkb81
+              and "own:bc_scope:allbots" in _bkb81, str(_bkb81))
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:bc_scope:clones", uid=B.OWNER_ID,
+            message=FakeMessage("panel", uid=B.OWNER_ID,
+                                chat_id=B.OWNER_ID, ctype="private")))
+        check("v2681 broadcast scope select clones",
+              B._BC_SCOPE_DRAFT.get(B.OWNER_ID) == "clones"
+              and any("Sirf Clones" in t for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
+        B._BC_DRAFT.pop(B.OWNER_ID, None)
+        B._BC_SCOPE_DRAFT.pop(B.OWNER_ID, None)
+        FakeMessage.outbox.clear()
+        _bc_clones81 = await B.do_broadcast("clones only hello",
+                                            targets="users", scope="clones")
+        _sent81 = sorted(cid for cid, t in FakeMessage.outbox
+                         if t == "clones only hello")
+        check("v2681 broadcast sirf clones",
+              _bc_clones81["bots"] == 1 and _sent81 == [8001, 8005],
+              str((_bc_clones81, _sent81)))
+        FakeMessage.outbox.clear()
+        _bc_main81 = await B.do_broadcast("main only hello",
+                                          targets="users", scope="main")
+        check("v2681 broadcast sirf main",
+              _bc_main81["bots"] == 1
+              and 8005 not in [cid for cid, t in FakeMessage.outbox
+                               if t == "main only hello"],
+              str(_bc_main81))
+        FakeMessage.outbox.clear()
+        _bc_all81 = await B.do_broadcast("all bots hello",
+                                         targets="users", scope="allbots")
+        check("v2681 broadcast all main+clones",
+              _bc_all81["bots"] == 2
+              and _bc_all81["u_ok"] == _bc_main81["u_ok"] + 2,
+              str((_bc_all81, _bc_main81)))
+        check("v2681 clone commands menu",
+              _fcmd81.commands and len(_fcmd81.commands) > 10
+              and any(c.command == "start" for c in _fcmd81.commands),
+              str([c.command for c in (_fcmd81.commands or [])][:5]))
     finally:
         B._botapi_get_me = _saved_getme80
         B._start_clone = _saved_start80
