@@ -411,7 +411,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.83"
+VERSION = "2.6.84"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -21764,22 +21764,36 @@ async def _restore_clones() -> None:
             print(f"[chulbuli] clone restore fail {bid}: {type(exc).__name__}")
 
 
-async def _create_clone(owner_uid: int, token: str):
-    """(bot_id, username, error) — limit, duplicate aur token check ke
-    saath clone banao aur chalu karo."""
-    bot_id, username, err = await _validate_bot_token(token)
-    if err:
-        return 0, "", err
+def _clone_create_precheck(owner_uid: int, bot_id, username: str) -> str:
+    """Duplicate/limit ki galti ho to error text, warna khaali.
+    Wizard token check ke turant baad ye chalata hai taaki user
+    naam/features chunne ke baad atke nahi."""
     registry = _clone_registry()
     if str(bot_id) in registry:
-        return 0, "", (f"@{username} pehle se clone bana hua hai 🙂 "
-                       "Manage My Bots me dekho")
+        return (f"@{username} pehle se clone bana hua hai 🙂 "
+                "Manage My Bots me dekho")
     if not _is_main_owner(owner_uid):
         mine = [e for e in registry.values()
                 if int(e.get("owner_id") or 0) == int(owner_uid)]
         if len(mine) >= _clone_limit():
-            return 0, "", (f"tum {_clone_limit()} clone bana chuke ho, "
-                           "itni hi limit hai 🙂 purana delete karke naya banao")
+            return (f"tum {_clone_limit()} clone bana chuke ho, "
+                    "itni hi limit hai 🙂 purana delete karke naya banao")
+    return ""
+
+
+async def _create_clone(owner_uid: int, token: str,
+                        display_name: str = "",
+                        features: dict | None = None):
+    """(bot_id, username, error) — limit, duplicate aur token check ke
+    saath clone banao aur chalu karo. Wizard se chuna naam/features
+    yahin save hote hain; na diye hon to default (Chulbuli, sab ON)."""
+    bot_id, username, err = await _validate_bot_token(token)
+    if err:
+        return 0, "", err
+    err = _clone_create_precheck(owner_uid, bot_id, username)
+    if err:
+        return 0, "", err
+    registry = _clone_registry()
     _now = int(time.time())
     registry[str(bot_id)] = {
         "token": token.strip(), "username": username,
@@ -21788,9 +21802,11 @@ async def _create_clone(owner_uid: int, token: str):
         # v2.6.81: 4 din free AI (main keys), phir apni key / owner.
         "ai_free_until": _now + CLONE_FREE_AI_DAYS * 86400,
         "ai_notice_days": CLONE_FREE_AI_DAYS, "ai_keys": {},
-        # v2.6.83: naam default Chulbuli, features default sab ON.
-        "display_name": "",
-        "features": {k: True for k in CLONE_FEATURES}}
+        # v2.6.83/84: naam default Chulbuli, features default sab ON;
+        # wizard me chuna ho to wahi save hota hai.
+        "display_name": _valid_clone_name(display_name or ""),
+        "features": {k: bool((features or {}).get(k, True))
+                     for k in CLONE_FEATURES}}
     _save_main_data()
     ok, start_err = await _start_clone(bot_id)
     if not ok:
@@ -22114,6 +22130,143 @@ async def handle_clone_name_pending(message: Message) -> bool:
 
 
 
+# --- Clone banane ka wizard (v2.6.84, Sanji) ---
+# Flow: Clone Bot -> token -> token check -> naam (Default/Custom) ->
+# features (All Default/Custom, toggle + Done) -> clone taiyaar +
+# summary. Clone registry me SIRF aakhri step par banta hai, isliye
+# beech me cancel karne par aadha bana clone nahi banta aur token
+# kahin save nahi hota. Naam/features baad me Manage My Bots se bhi
+# badle ja sakte hain (purana tareeka waisa hi hai).
+_CLONE_WIZARD: dict = {}  # uid -> {step, token, bot_id, username,
+                          #         display_name, features, ts}
+_CLONE_WIZARD_TTL = 1800  # 30 min me pura na ho to dobara shuru
+
+
+def _clone_wizard_get(uid: int) -> dict | None:
+    wiz = _CLONE_WIZARD.get(int(uid))
+    if not wiz:
+        return None
+    if time.time() - float(wiz.get("ts") or 0) > _CLONE_WIZARD_TTL:
+        _CLONE_WIZARD.pop(int(uid), None)
+        return None
+    return wiz
+
+
+def _wiz_cancel_row() -> list:
+    return [InlineKeyboardButton("❌ Cancel",
+                                 callback_data="clone:wizcancel")]
+
+
+def _clone_wizard_name_text(wiz: dict) -> str:
+    return (f"✅ **Token sahi hai!** @{wiz['username']} mil gaya\n\n"
+            "✏️ **Bot ka naam kya rakhoon?**\n"
+            "Default rakho to naam **Chulbuli** rahega. Custom rakho "
+            "to apna naam bhej sakte ho — start, help, menu, "
+            "replies har jagah wahi naam aayega 🙂")
+
+
+def _clone_wizard_name_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("💕 Default (Chulbuli)",
+                              callback_data="clone:wizname:default"),
+         InlineKeyboardButton("✏️ Custom naam",
+                              callback_data="clone:wizname:custom")],
+        _wiz_cancel_row(),
+    ])
+
+
+def _clone_wizard_features_choice_text(wiz: dict) -> str:
+    name = wiz.get("display_name") or "Chulbuli"
+    return (f"🎛️ **Features chunno** — {name} (@{wiz['username']})\n\n"
+            "All Default rakho to saare features ON rahenge. Custom "
+            "rakho to khud chun sakte ho kisko rakhna hai, kisko "
+            "hatana hai 🙂")
+
+
+def _clone_wizard_features_choice_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ All Default",
+                              callback_data="clone:wizfeatures:default"),
+         InlineKeyboardButton("🎛️ Custom chunno",
+                              callback_data="clone:wizfeatures:custom")],
+        _wiz_cancel_row(),
+    ])
+
+
+def _clone_wizard_custom_text(wiz: dict) -> str:
+    name = wiz.get("display_name") or "Chulbuli"
+    lines = [f"🎛️ **Features** — {name} (@{wiz['username']})\n",
+             "Jo nahi chahiye use dabakar OFF kar do, jo chahiye "
+             "ON rakho. Ho jaye to **✅ Done** dabao 🙂\n"]
+    for key, (label, _cmds) in CLONE_FEATURES.items():
+        on = bool(wiz["features"].get(key, True))
+        lines.append(f"{label}: {'ON ✅' if on else 'OFF ❌'}")
+    return "\n".join(lines)
+
+
+def _clone_wizard_custom_keyboard(wiz: dict) -> InlineKeyboardMarkup:
+    rows = []
+    for key, (label, _cmds) in CLONE_FEATURES.items():
+        mark = "ON ✅" if wiz["features"].get(key, True) else "OFF ❌"
+        rows.append([InlineKeyboardButton(
+            f"{label}: {mark}", callback_data=f"clone:wiztoggle:{key}")])
+    rows.append([InlineKeyboardButton("✅ Done — clone banao",
+                                      callback_data="clone:wizdone")])
+    rows.append(_wiz_cancel_row())
+    return InlineKeyboardMarkup(rows)
+
+
+def _clone_wizard_summary(username: str, display_name: str,
+                          features: dict, start_err: str = "") -> str:
+    name = display_name or "Chulbuli"
+    rakhe = [label for key, (label, _c) in CLONE_FEATURES.items()
+             if features.get(key, True)]
+    band = [label for key, (label, _c) in CLONE_FEATURES.items()
+            if not features.get(key, True)]
+    lines = [f"🎉 **Clone taiyaar hai!** {name} (@{username})\n",
+             f"🤖 Bot: https://t.me/{username}",
+             f"✏️ Naam: **{name}**",
+             "🎛️ Features jo rakhe: " + (", ".join(rakhe) or "koi nahi")]
+    if band:
+        lines.append("🚫 Band rakhe: " + ", ".join(band))
+    lines += [
+        "⏳ AI 4 din free hai — har din countdown message aayega. "
+        "Uske baad Manage My Bots → 🔑 Add Your Own API Keys se apni "
+        "key dalna, ya Owner se contact karna",
+        "🛠️ Apne bot me /start karo — My Bot Panel se users/groups, "
+        "broadcast aur redeem code milega",
+        "👥 Bot ko apne group me add karo, wahan bhi bolegi",
+        "✏️ Naam ya features baad me Manage My Bots se badal sakte ho",
+        f"💕 Main bot: @{MAIN_BOT_USERNAME}"]
+    if start_err:
+        lines.append(f"\n⚠️ Clone ban gaya par abhi chalu nahi hua: "
+                     f"{start_err}\nManage My Bots se Start dabakar dekho 🙂")
+    return "\n".join(lines)
+
+
+async def _finish_clone_wizard(uid: int, from_user=None) -> str:
+    """Wizard pura karo — clone yahin banta hai, summary text do."""
+    wiz = _CLONE_WIZARD.pop(int(uid), None)
+    if not wiz:
+        return "Wizard band ho gaya hai 🙂 Clone Bot dabakar dobara shuru karo"
+    bot_id, username, err = await _create_clone(
+        uid, wiz["token"], display_name=wiz.get("display_name") or "",
+        features=wiz.get("features"))
+    if err and not bot_id:
+        return (f"❌ {err}\n\nClone Bot dabakar dobara try karo 🙂")
+    if not _is_main_owner(uid):
+        try:
+            await _MAIN_CLIENT.send_message(
+                OWNER_ID,
+                f"🤖 Naya clone bana: @{username} — owner `{uid}` "
+                f"({display_name(from_user) if from_user else uid})")
+        except Exception:  # noqa: BLE001
+            pass
+    return _clone_wizard_summary(username, wiz.get("display_name") or "",
+                                 wiz.get("features") or {},
+                                 start_err=err)
+
+
 def _clone_panel_text() -> str:
     ctx = cur_ctx()
     dm, groups, _running = _clone_stats(ctx.bot_id) if ctx.is_clone else (0, 0, False)
@@ -22246,6 +22399,7 @@ async def clone_callbacks(client: Client, query):
                     f"Tum {_clone_limit()} clone bana chuke ho, itni hi "
                     "limit hai 🙂", show_alert=True)
                 return
+            _CLONE_WIZARD.pop(uid, None)
             _CLONE_PENDING[uid] = True
             await _safe_edit(
                 query.message,
@@ -22253,17 +22407,84 @@ async def clone_callbacks(client: Client, query):
                 "1. Telegram me @BotFather kholo\n"
                 "2. /newbot bhejo, bot ka naam aur username rakho\n"
                 "3. BotFather jo token dega, wo yahan bhej do\n\n"
-                "Token milte hi tumhare bot par Chulbuli chal jayegi 💕\n"
+                "Token check karke main naam (Default/Custom) aur "
+                "features (All Default/Custom) puchungi, phir tumhara "
+                "clone taiyaar ho jayega 💕\n"
                 "Tumhe apne bot ke users/groups, broadcast aur redeem "
                 "code ka control milega.\n"
                 "⏳ AI pehle 4 din free chalegi, phir apni API key "
                 "dalni hogi (Manage My Bots se). Ek user sirf 1 clone "
                 "bana sakta hai.\n"
-                "Token kisi aur ko mat dena. Rukna ho to `cancel` likho 🙂",
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("⬅️ Back", callback_data="clone:manage")]]))
+                "Token kisi aur ko mat dena. Rukna ho to Cancel dabao "
+                "ya `cancel` likho 🙂",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("⬅️ Back", callback_data="clone:manage")],
+                    _wiz_cancel_row()]))
+        elif action == "wizcancel":
+            _CLONE_PENDING.pop(uid, None)
+            _CLONE_WIZARD.pop(uid, None)
+            await _safe_edit(
+                query.message,
+                "Clone banana rok diya 🙂 kuch nahi bana hai. "
+                "Jab man kare Clone Bot dabakar dobara shuru kar lena",
+                reply_markup=_manage_keyboard(uid))
+        elif action.startswith(("wizname:", "wizfeatures:",
+                                "wiztoggle:")) or action == "wizdone":
+            wiz = _clone_wizard_get(uid)
+            if not wiz:
+                await query.answer(
+                    "Wizard band ho gaya hai 🙂 Clone Bot dabakar "
+                    "dobara shuru karo", show_alert=True)
+                return
+            if action == "wizname:default":
+                wiz["display_name"] = ""
+                wiz["step"] = "features_choice"
+                await _safe_edit(
+                    query.message,
+                    _clone_wizard_features_choice_text(wiz),
+                    reply_markup=_clone_wizard_features_choice_keyboard())
+            elif action == "wizname:custom":
+                wiz["step"] = "name_text"
+                await _safe_edit(
+                    query.message,
+                    "✏️ **Apne bot ka naam bhej do**\n\n"
+                    "Naam 2-24 akshar ka rakho, sirf akshar/number/"
+                    "space. Start, help, menu, replies — har jagah "
+                    "yahi naam aayega 🙂\n"
+                    "Rukna ho to Cancel dabao ya `cancel` likho.",
+                    reply_markup=InlineKeyboardMarkup([_wiz_cancel_row()]))
+            elif action == "wizfeatures:default":
+                wiz["features"] = {k: True for k in CLONE_FEATURES}
+                text = await _finish_clone_wizard(uid, query.from_user)
+                await _safe_edit(query.message, text,
+                                 reply_markup=_manage_keyboard(uid))
+            elif action == "wizfeatures:custom":
+                wiz["step"] = "features_custom"
+                await _safe_edit(
+                    query.message, _clone_wizard_custom_text(wiz),
+                    reply_markup=_clone_wizard_custom_keyboard(wiz))
+            elif action.startswith("wiztoggle:"):
+                key = action.split(":", 1)[1]
+                if key not in CLONE_FEATURES:
+                    await query.answer("Ye feature nahi hai 🙂",
+                                       show_alert=True)
+                    return
+                wiz["features"][key] = not wiz["features"].get(key, True)
+                label = CLONE_FEATURES[key][0]
+                await query.answer(
+                    f"{label}: "
+                    f"{'ON ✅' if wiz['features'][key] else 'OFF ❌'}")
+                await _safe_edit(
+                    query.message, _clone_wizard_custom_text(wiz),
+                    reply_markup=_clone_wizard_custom_keyboard(wiz))
+                return
+            else:  # wizdone
+                text = await _finish_clone_wizard(uid, query.from_user)
+                await _safe_edit(query.message, text,
+                                 reply_markup=_manage_keyboard(uid))
         elif action == "manage":
             _CLONE_PENDING.pop(uid, None)
+            _CLONE_WIZARD.pop(uid, None)
             await _safe_edit(query.message, _manage_text(uid),
                              reply_markup=_manage_keyboard(uid))
         elif action.startswith(("keys:", "keyguide:", "keyadd:", "keydel:")):
@@ -22407,62 +22628,74 @@ async def clone_callbacks(client: Client, query):
 
 
 async def handle_clone_pending(message: Message) -> bool:
-    """Clone Bot ke baad user ka token wala message. True if consumed.
-    Token wala message turant delete hota hai, token chat me wapas
-    kabhi nahi dikhta."""
+    """Clone wizard ke text step: pehle token, phir custom naam.
+    True if consumed. Token wala message turant delete hota hai,
+    token chat me wapas kabhi nahi dikhta. Clone sirf wizard ke
+    aakhri step (features Done / All Default) par banta hai."""
     if message.from_user is None:
         return False
     uid = message.from_user.id
+    text = (message.text or "").strip()
+    wiz = _clone_wizard_get(uid)
+    if wiz and wiz.get("step") == "name_text":
+        if text.lower() in ("cancel", "/cancel"):
+            _CLONE_WIZARD.pop(uid, None)
+            await safe_reply(message, "Clone banana rok diya 🙂 "
+                             "kuch nahi bana hai",
+                             reply_markup=_manage_keyboard(uid))
+            return True
+        if text.startswith("/"):
+            return False
+        name = _valid_clone_name(text)
+        if not name:
+            await safe_reply(
+                message,
+                "Ye naam sahi nahi lag raha 🙂 2-24 akshar ka naam "
+                "bhejo, sirf akshar/number/space. Ya `cancel` likho.",
+                reply_markup=InlineKeyboardMarkup([_wiz_cancel_row()]))
+            return True
+        wiz["display_name"] = name
+        wiz["step"] = "features_choice"
+        await safe_reply(message,
+                         _clone_wizard_features_choice_text(wiz),
+                         reply_markup=_clone_wizard_features_choice_keyboard())
+        return True
     if not _CLONE_PENDING.get(uid):
         return False
-    text = (message.text or "").strip()
     if text.lower() in ("cancel", "/cancel"):
         _CLONE_PENDING.pop(uid, None)
+        _CLONE_WIZARD.pop(uid, None)
         await safe_reply(message, "Clone banana rok diya 🙂",
                          reply_markup=main_menu_keyboard(uid))
         return True
     if text.startswith("/"):
         return False
-    _CLONE_PENDING.pop(uid, None)
     try:
         await message.delete()
     except Exception:  # noqa: BLE001
         pass
-    bot_id, username, err = await _create_clone(uid, text)
-    if err and not bot_id:
-        _CLONE_PENDING[uid] = True
-        await safe_reply(message, f"❌ {err}\n\nSahi token bhejo, ya "
-                         "`cancel` likho 🙂")
-        return True
+    # Step 1: token check — galat ho to saaf error aur dobara mauka,
+    # pending chalu rehta hai. Duplicate/limit bhi yahin pakda jata
+    # hai taaki naam/features chunne ke baad user atke nahi.
+    bot_id, username, err = await _validate_bot_token(text)
+    if not err:
+        err = _clone_create_precheck(uid, bot_id, username)
     if err:
         await safe_reply(
             message,
-            f"🤖 @{username} clone ban gaya, par abhi chalu nahi hua: {err}\n"
-            "Manage My Bots se Start dabakar dekho 🙂",
-            reply_markup=_manage_keyboard(uid))
+            f"❌ {err}\n\nSahi token bhejo, ya `cancel` likho 🙂",
+            reply_markup=InlineKeyboardMarkup([_wiz_cancel_row()]))
         return True
-    await safe_reply(
-        message,
-        f"🎉 **Ho gaya!** @{username} par Chulbuli chal gayi 💕\n\n"
-        f"👉 https://t.me/{username} kholo aur /start karo\n"
-        "🛠️ Wahan My Bot Panel se users/groups, broadcast aur redeem "
-        "code milega\n"
-        "⏳ AI 4 din free hai — har din countdown message aayega. "
-        "Uske baad Manage My Bots → 🔑 Add Your Own API Keys se apni "
-        "key dalna, ya Owner se contact karna\n"
-        "👥 Bot ko apne group me add karo, wahan bhi Chulbuli bolegi\n"
-        "✏️ Naam badalna ho ya features chunne hon to Manage My Bots "
-        "me bot kholo — Naam Badlo aur Features button milenge\n"
-        f"💕 Main bot: @{MAIN_BOT_USERNAME}",
-        reply_markup=_manage_keyboard(uid))
-    if not _is_main_owner(uid):
-        try:
-            await _MAIN_CLIENT.send_message(
-                OWNER_ID,
-                f"🤖 Naya clone bana: @{username} — owner `{uid}` "
-                f"({display_name(message.from_user)})")
-        except Exception:  # noqa: BLE001
-            pass
+    _CLONE_PENDING.pop(uid, None)
+    _CLONE_WIZARD[uid] = {
+        "step": "name_choice", "token": text.strip(),
+        "bot_id": bot_id, "username": username,
+        "display_name": "",
+        "features": {k: True for k in CLONE_FEATURES},
+        "ts": time.time()}
+    await safe_reply(message,
+                     _clone_wizard_name_text(_CLONE_WIZARD[uid]),
+                     reply_markup=_clone_wizard_name_keyboard())
     return True
 
 
@@ -22480,12 +22713,23 @@ async def cmd_clone(client: Client, message: Message):
         await safe_reply(message, _manage_text(uid),
                          reply_markup=_manage_keyboard(uid))
         return
+    if not _is_main_owner(uid) and len(_my_clones(uid)) >= _clone_limit():
+        await safe_reply(
+            message,
+            f"Tum {_clone_limit()} clone bana chuke ho, itni hi "
+            "limit hai 🙂 Manage My Bots me dekho",
+            reply_markup=_manage_keyboard(uid))
+        return
+    _CLONE_WIZARD.pop(uid, None)
     _CLONE_PENDING[uid] = True
     await safe_reply(
         message,
         "🤖 **Clone Bot banao**\n\n@BotFather se /newbot karke jo token "
-        "mile, wo yahan bhej do. Token milte hi tumhare bot par "
-        "Chulbuli chal jayegi 💕 Rukna ho to `cancel` likho 🙂")
+        "mile, wo yahan bhej do. Token check karke main naam "
+        "(Default/Custom) aur features (All Default/Custom) "
+        "puchungi, phir tumhara clone taiyaar ho jayega 💕 "
+        "Rukna ho to Cancel dabao ya `cancel` likho 🙂",
+        reply_markup=InlineKeyboardMarkup([_wiz_cancel_row()]))
 
 
 # --- Sanji ka Owner Panel: saare clones (full control) ---

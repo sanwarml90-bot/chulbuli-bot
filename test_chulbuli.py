@@ -12994,7 +12994,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13823,7 +13823,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13850,7 +13850,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13901,7 +13901,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.83", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.84", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14022,7 +14022,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.83", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.84", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14175,11 +14175,40 @@ async def main():
         _handled80 = await B.handle_clone_pending(FakeMessage(
             "8001007:AAE" + "w" * 32, uid=8007, chat_id=8007,
             ctype="private"))
-        check("v2680 token pending clone bana, token reply me nahi",
+        check("v2684 token sahi, naam step aaya, clone abhi nahi bana",
               _handled80
-              and any("PendingBot" in t for _, t in FakeMessage.outbox)
-              and not any("AAE" + "w" * 10 in t for _, t in FakeMessage.outbox),
+              and any("Token sahi hai" in t and "PendingBot" in t
+                      for _, t in FakeMessage.outbox)
+              and not any("AAE" + "w" * 10 in t for _, t in FakeMessage.outbox)
+              and "8001007" not in B._clone_registry()
+              and B._CLONE_WIZARD.get(8007, {}).get("step") == "name_choice",
               str(FakeMessage.outbox)[:300])
+        # Default naam -> All Default features -> clone taiyaar + summary
+        _msg84d = FakeMessage("panel", uid=8007, chat_id=8007,
+                              ctype="private")
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizname:default", uid=8007, message=_msg84d))
+        check("v2684 default naam, features choice aaya",
+              any("Features chunno" in t and "Chulbuli" in t
+                  for _, t, _ in FakeMessage.edits)
+              and "8001007" not in B._clone_registry(),
+              str(FakeMessage.edits)[:200])
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizfeatures:default", uid=8007, message=_msg84d))
+        _e84d = B._clone_registry().get("8001007") or {}
+        check("v2684 all default clone bana + summary",
+              _e84d.get("username") == "PendingBot"
+              and B._clone_display_name(_e84d) == "Chulbuli"
+              and all(B._clone_feature_on(k, _e84d)
+                      for k in B.CLONE_FEATURES)
+              and 8007 not in B._CLONE_WIZARD
+              and any("Clone taiyaar hai" in t and "PendingBot" in t
+                      and "4 din free" in t
+                      and "Main bot: @ChulbuliGameBot" in t
+                      for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:300])
         # owner panel clones list
         FakeMessage.edits.clear()
         await B.owner_callbacks(client, FakeCallbackQuery(
@@ -14192,7 +14221,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.83", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.84", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14398,7 +14427,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.83", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.84", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14549,10 +14578,143 @@ async def main():
         B._set_clone_name(8001001, "")
         check("v2683 naam reset Chulbuli",
               B._clone_display_name(_e83) == "Chulbuli")
+
+        # --- v2.6.84: clone wizard (token -> naam -> features) ---
+        check("v2684 version", B.VERSION == "2.6.84", B.VERSION)
+        _tok84a = "8001008:AAE" + "a" * 32
+        _tok84b = "8001009:AAE" + "b" * 32
+        _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
+        _fake_me80[_tok84b] = {"id": 8001009, "username": "CancelBot"}
+        # galat token: saaf error, dobara mauka, clone nahi bana
+        B._CLONE_PENDING[8010] = True
+        FakeMessage.outbox.clear()
+        await B.handle_clone_pending(FakeMessage(
+            "galat-token", uid=8010, chat_id=8010, ctype="private"))
+        check("v2684 galat token error + dobara mauka",
+              B._CLONE_PENDING.get(8010) is True
+              and 8010 not in B._CLONE_WIZARD
+              and any("❌" in t and "Sahi token bhejo" in t
+                      for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox)[:200])
+        # sahi token usi pending par -> naam step
+        FakeMessage.outbox.clear()
+        await B.handle_clone_pending(FakeMessage(
+            _tok84a, uid=8010, chat_id=8010, ctype="private"))
+        check("v2684 sahi token naam step, clone abhi nahi",
+              B._CLONE_WIZARD.get(8010, {}).get("step") == "name_choice"
+              and "8001008" not in B._clone_registry()
+              and any("Token sahi hai" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox)[:200])
+        # custom naam: galat naam roka, sahi naam -> features choice
+        _msg84 = FakeMessage("panel", uid=8010, chat_id=8010,
+                             ctype="private")
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizname:custom", uid=8010, message=_msg84))
+        check("v2684 custom naam manga",
+              B._CLONE_WIZARD[8010]["step"] == "name_text"
+              and any("naam bhej do" in t for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
+        FakeMessage.outbox.clear()
+        await B.handle_clone_pending(FakeMessage(
+            "@bad/name!", uid=8010, chat_id=8010, ctype="private"))
+        check("v2684 wizard galat naam roka",
+              B._CLONE_WIZARD[8010]["step"] == "name_text"
+              and any("sahi nahi lag raha" in t
+                      for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox)[:150])
+        FakeMessage.outbox.clear()
+        await B.handle_clone_pending(FakeMessage(
+            "Rani", uid=8010, chat_id=8010, ctype="private"))
+        check("v2684 custom naam laga, features choice",
+              B._CLONE_WIZARD[8010]["display_name"] == "Rani"
+              and B._CLONE_WIZARD[8010]["step"] == "features_choice"
+              and "8001008" not in B._clone_registry()
+              and any("Features chunno" in t and "Rani" in t
+                      for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox)[:200])
+        # custom features: games + music OFF toggle, Done -> clone
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizfeatures:custom", uid=8010, message=_msg84))
+        check("v2684 custom features saare dikhe",
+              any("Games" in t and "Music" in t and "Economy" in t
+                  and "Done" in str(m) for _, t, m in FakeMessage.edits),
+              str(FakeMessage.edits)[:250])
+        for _k84 in ("games", "music"):
+            await B.clone_callbacks(client, FakeCallbackQuery(
+                f"clone:wiztoggle:{_k84}", uid=8010, message=_msg84))
+        check("v2684 toggle OFF wizard me, clone abhi nahi bana",
+              B._CLONE_WIZARD[8010]["features"]["games"] is False
+              and B._CLONE_WIZARD[8010]["features"]["music"] is False
+              and B._CLONE_WIZARD[8010]["features"]["economy"] is True
+              and "8001008" not in B._clone_registry())
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizdone", uid=8010, message=_msg84))
+        _e84 = B._clone_registry().get("8001008") or {}
+        check("v2684 custom clone bana naam+features save",
+              _e84.get("display_name") == "Rani"
+              and B._clone_feature_on("games", _e84) is False
+              and B._clone_feature_on("music", _e84) is False
+              and B._clone_feature_on("economy", _e84) is True
+              and 8010 not in B._CLONE_WIZARD,
+              str(_e84.get("features")))
+        check("v2684 summary naam/features/4din/credit",
+              any("Clone taiyaar hai" in t and "Rani" in t
+                  and "WizardBot" in t and "Features jo rakhe" in t
+                  and "Economy" in t and "Band rakhe" in t
+                  and "Games" in t and "Music" in t
+                  and "4 din free" in t
+                  and "Main bot: @ChulbuliGameBot" in t
+                  for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:400])
+        # cancel beech me: aadha clone nahi banta
+        B._CLONE_PENDING[8011] = True
+        await B.handle_clone_pending(FakeMessage(
+            _tok84b, uid=8011, chat_id=8011, ctype="private"))
+        check("v2684 cancel se pehle wizard chalu",
+              8011 in B._CLONE_WIZARD
+              and "8001009" not in B._clone_registry())
+        FakeMessage.edits.clear()
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizcancel", uid=8011,
+            message=FakeMessage("panel", uid=8011, chat_id=8011,
+                                ctype="private")))
+        check("v2684 cancel par clone nahi bana",
+              8011 not in B._CLONE_WIZARD
+              and "8001009" not in B._clone_registry()
+              and any("kuch nahi bana" in t
+                      for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
+        # cancel text se bhi (custom naam step par)
+        B._CLONE_PENDING[8011] = True
+        await B.handle_clone_pending(FakeMessage(
+            _tok84b, uid=8011, chat_id=8011, ctype="private"))
+        await B.clone_callbacks(client, FakeCallbackQuery(
+            "clone:wizname:custom", uid=8011,
+            message=FakeMessage("panel", uid=8011, chat_id=8011,
+                                ctype="private")))
+        FakeMessage.outbox.clear()
+        await B.handle_clone_pending(FakeMessage(
+            "cancel", uid=8011, chat_id=8011, ctype="private"))
+        check("v2684 cancel text par bhi clone nahi bana",
+              8011 not in B._CLONE_WIZARD
+              and "8001009" not in B._clone_registry())
+        # duplicate token wizard shuru hone se pehle roka
+        B._CLONE_PENDING[8012] = True
+        FakeMessage.outbox.clear()
+        await B.handle_clone_pending(FakeMessage(
+            _tok84a, uid=8012, chat_id=8012, ctype="private"))
+        check("v2684 duplicate token pehle roka",
+              8012 not in B._CLONE_WIZARD
+              and any("pehle se clone" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox)[:200])
+        B._CLONE_PENDING.pop(8012, None)
     finally:
         B._botapi_get_me = _saved_getme80
         B._start_clone = _saved_start80
-        for _bid80 in ("8001001", "8001002", "8001007"):
+        for _bid80 in ("8001001", "8001002", "8001007", "8001008", "8001009"):
             B._clone_registry().pop(_bid80, None)
             B._CLONE_CTXS.pop(_bid80, None)
             try:
@@ -14560,6 +14722,7 @@ async def main():
             except OSError:
                 pass
         B._CLONE_PENDING.clear()
+        B._CLONE_WIZARD.clear()
         B._CLONE_NAME_PENDING.clear()
         B.DATA = _saved_data80
 
