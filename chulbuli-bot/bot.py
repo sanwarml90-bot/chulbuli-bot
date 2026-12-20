@@ -411,7 +411,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.85"
+VERSION = "2.6.86"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -513,7 +513,7 @@ def _normalize_user_economy(user: dict) -> None:
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "auto_math": True, "voice_reply": False, "debug_errors": False, "dm_invite": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "auto_math": True, "auto_secret_event": True, "voice_reply": False, "debug_errors": False, "dm_invite": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -1478,7 +1478,7 @@ CLONE_FEATURES = {
         "scribble", "revealgrid", "checkgrid", "startclassic",
         "starthard", "startchaos", "startcfl", "startelim", "flee",
         "runinfo", "wcstats", "gridtop", "bbet", "bet", "duel",
-        "slot", "roulette", "mines", "crash", "bingo", "tap"}),
+        "slot", "roulette", "mines", "crash", "bingo", "tap", "g", "event"}),
     "music": ("🎵 Music", {
         "play", "queue", "skip", "pause", "resume", "stop", "clear",
         "playlist", "autoplay"}),
@@ -2327,6 +2327,7 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 /duel @user <amount> — duel challenge, jeetne wala poora pot le jata hai (DM me mujhse duel karo)
 /slot <bet> — slot machine, 3 same = 10x, 💎💎💎 = 20x
 /mathquiz — ek sawal, pehla sahi jawab +100 coins (group + DM)
+/g <number> — secret number event me guess karo (group)
 /story — sab milke kahani likho, har line +50 coins (group + DM)
 /topweek — is hafte ke top chatters (DM me apna score)
 /roleplay — coffee/movie/drive date roleplay (group + DM)
@@ -2355,6 +2356,7 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 **💬 Mujhse baat karo**
 Mujhe tag karo ya "chulbuli" likho — main jawab dungi!
 /secretmsg @user <msg> — secret message, sirf wahi user dekh payega
+/ss <sawal> — seedha jawab, bina record hue
 /yaad — main tumhare baare me kya yaad rakhti hun
 /bhool — sab kuch bhool jao
 
@@ -9268,7 +9270,8 @@ def _gemini_text(data: dict) -> str:
     return "".join(pt.get("text") or "" for pt in parts).strip()
 
 
-def _ai_post(provider: str, model: str, messages: list) -> str | None:
+def _ai_post(provider: str, model: str, messages: list,
+             quiet: bool = False) -> str | None:
     """Synchronous chat-completions call (runs in a thread). One function
     serves all providers — they all speak the OpenAI shape. Returns reply
     or None. The key is never logged.
@@ -9348,9 +9351,10 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
                 # karegi, har message pe call waste nahi hogi.
                 _AI_LAST_POST_ERROR = "empty reply"
                 _ai_cooldown_model(model, 300)
-                _ai_stat(provider, "fail", model, "empty reply")
-                log_event(f"AI empty {provider}/{model} (5m cooldown)")
-                print(f"[chulbuli] AI empty reply ({provider}/{model})")
+                if not quiet:
+                    _ai_stat(provider, "fail", model, "empty reply")
+                    log_event(f"AI empty {provider}/{model} (5m cooldown)")
+                    print(f"[chulbuli] AI empty reply ({provider}/{model})")
                 return None
             return content
         except Exception as exc:  # noqa: BLE001
@@ -9429,11 +9433,12 @@ def _ai_post(provider: str, model: str, messages: list) -> str | None:
                 _AI_LAST_POST_ERROR = f"{status}" + (f": {msg}" if msg else "")
             else:
                 _AI_LAST_POST_ERROR = "network error"
-            _ai_stat(provider, "fail", model, _AI_LAST_POST_ERROR)
-            log_event(f"AI fail {provider}/{model} {_AI_LAST_POST_ERROR}")
-            print(f"[chulbuli] AI call failed ({provider}/{model}) "
-                  f"status={status} err={_AI_LAST_POST_ERROR} "
-                  f"body={err_body[:160]!r}")
+            if not quiet:
+                _ai_stat(provider, "fail", model, _AI_LAST_POST_ERROR)
+                log_event(f"AI fail {provider}/{model} {_AI_LAST_POST_ERROR}")
+                print(f"[chulbuli] AI call failed ({provider}/{model}) "
+                      f"status={status} err={_AI_LAST_POST_ERROR} "
+                      f"body={err_body[:160]!r}")
             # Mistral transient pe ek short retry, phir chain aage.
             if attempt + 1 < attempts and transient:
                 time.sleep(1.5)
@@ -10746,6 +10751,86 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
 
 
 # ---------------------------------------------------------------------------
+# /ss — seedha AI, bina record (v2.6.86, Sanji)
+# User DM ya group me /ss <sawal> likhe to sawal seedha AI ke paas jata
+# hai — Chulbuli system prompt/persona bilkul nahi, normal AI assistant
+# jaisa jawab. Sawal aur jawab kisi record me nahi jate: na history/
+# memory/recent, na logs, na owner panel, na broadcast list, na DM
+# invite counting. Isliye handler track_user/@guarded/record_exchange
+# kuch nahi chalata, aur group/private catch-all handlers /ss ko pehle
+# hi chhod dete hain.
+# ---------------------------------------------------------------------------
+_SS_RE = re.compile(r"^/ss(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", re.DOTALL)
+
+
+def _is_ss_command(text: str | None) -> bool:
+    return bool(_SS_RE.match((text or "").strip()))
+
+
+def _ss_question(text: str | None) -> str:
+    m = _SS_RE.match((text or "").strip())
+    return ((m.group(1) or "").strip() if m else "")
+
+
+async def _ss_ai_reply(question: str) -> str | None:
+    """Seedha AI jawab: sirf user ka sawal, koi system prompt nahi,
+    koi history/memory nahi, koi log nahi (quiet=True). Keys wahi
+    chain jo bot use karta hai; clone par clone ki key/limit rules."""
+    if not ai_on():
+        return None
+    if cur_ctx().is_clone and not _clone_own_keys() \
+            and not _clone_ai_free_active():
+        return None
+    if not any(_ai_key_for(p) for p in AI_PROVIDER_ORDER):
+        return None
+    messages = [{"role": "user", "content": question}]
+    for provider, model in _ai_chain():
+        if time.time() - _AI_LAST_429.get(model, 0) < _AI_COOLDOWN_SECS:
+            continue
+        try:
+            out = await asyncio.to_thread(
+                _ai_post, provider, model, messages, quiet=True)
+        except Exception:  # noqa: BLE001 - /ss kabhi record/error na de
+            out = None
+        if out and out.strip():
+            return out.strip()
+    return None
+
+
+@app.on_message(filters.command(["ss"]))
+async def cmd_ss(client: Client, message: Message):
+    # @guarded nahi: wo error record + owner DM karta hai. track_user
+    # nahi: wo broadcast/stats record banata hai. /ss bilkul record-free.
+    if message.from_user is None or getattr(message.from_user, "is_bot", False):
+        return
+    if is_banned(message.from_user.id):
+        return
+    question = _ss_question(message.text)
+    try:
+        if not question:
+            await message.reply_text(
+                "Istemaal: /ss apna sawal\n"
+                "Example: /ss Bharat ki rajdhani kya hai?")
+            return
+        try:
+            await client.send_chat_action(message.chat.id, ChatAction.TYPING)
+        except Exception:  # noqa: BLE001
+            pass
+        reply = await _ss_ai_reply(question)
+        if not reply:
+            reply = ("AI abhi jawab nahi de paya — "
+                     "thodi der me dobara try karo.")
+        for part in _split_long_text(reply):
+            await message.reply_text(_safe_message_text(part))
+    except Exception:  # noqa: BLE001 - saaf message, raw error kabhi nahi
+        try:
+            await message.reply_text(
+                "AI abhi jawab nahi de paya — thodi der me dobara try karo.")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ---------------------------------------------------------------------------
 # v2.3.0 — chat realism: typing indicator, reply-to quotes, reactions,
 # recent-messages store, proactive group engagement, periodic math questions
 # (Sanji, 2026-11-12: "har bar emojis... fir se hi hello... typing dikhe...
@@ -11424,6 +11509,7 @@ BOT_COMMANDS: list[tuple[str, str]] = [
     ("topweek", "hafte ke top chatters dekho 🏆"),
     ("story", "kahani chain shuru karo 📖"),
     ("mathquiz", "math quiz khelo, +100 coins 🧮"),
+    ("g", "secret number guess karo 📦"),
     ("challenge", "funny challenge trap lagao 🎲"),
     ("mode", "bot ka style badlo 🎭"),
     ("roleplay", "roleplay shuru karo 💕"),
@@ -11464,6 +11550,7 @@ BOT_COMMANDS: list[tuple[str, str]] = [
     ("ginfo", "group ki info dekho ℹ️"),
     ("link", "group ka link banao 🔗"),
     ("secretmsg", "secret message bhejo 🤫"),
+    ("ss", "seedha sawal puchho 💬"),
     ("info", "user ki info dekho 🆔"),
     ("profile", "apna profile dekho 👤"),
     ("rules", "group rules dekho 📜"),
@@ -11571,6 +11658,7 @@ def _schedule_background_tasks() -> None:
         return
     loop.create_task(_proactive_loop())
     loop.create_task(_math_poster_loop())
+    loop.create_task(_secret_event_loop())  # v2.6.86 secret number event
     loop.create_task(_scheduled_broadcast_loop())  # v2.6.39: scheduled broadcasts
     loop.create_task(_autoengage_loop())  # v2.6.41: daily peak-hour openers
     loop.create_task(_register_bot_commands())  # v2.6.43: Telegram "/" menu
@@ -14696,6 +14784,233 @@ async def handle_mathquiz_answer(message: Message) -> bool:
                          reply_to_message_id=message.id)
         return True
     return False
+
+
+# --- Guess the secret number event (v2.6.86, Sanji) ---
+# Group event: 100-500 ke beech secret 3-digit number, /g <number> se
+# guess, har user ko kul 15 baar guess, galat guess par too high/too low
+# ke saath range simat-ti hai, sahi guess par prize coins aur event
+# khatm. 60 minute me koi na jeete to event khatm, sahi number bata do.
+SECRET_EVENT_TTL = 3600
+SECRET_EVENT_GUESSES = 15
+SECRET_EVENT_GAP = 5  # ek user ke do guess ke beech seconds (spam rok)
+SECRET_EVENT_DEFAULT_PRIZE = 1000
+SECRET_EVENT_AUTO_GAP = 6 * 3600  # auto event har ~6 ghante
+
+
+def _secret_events() -> dict:
+    return DATA.setdefault("secret_events", {})
+
+
+def _secret_event_prize() -> int:
+    try:
+        return max(1, int(DATA.get("secret_event_prize")
+                          or SECRET_EVENT_DEFAULT_PRIZE))
+    except (TypeError, ValueError):
+        return SECRET_EVENT_DEFAULT_PRIZE
+
+
+def _secret_event_text(prize: int) -> str:
+    return ("📦 New event dropped: Guess the secret 3-digit number "
+            "to win the coins.\n"
+            f"💰 Prize: {prize} coins\n"
+            "🎯 Range: [ 100 ──── 500 ]\n"
+            "🕹️ Guess using: /g <number>\n"
+            "⏳ Time limit: 60 minutes\n"
+            "First person to guess the right number wins!")
+
+
+def _secret_event_start(chat_id: int, prize: int | None = None,
+                        number: int | None = None) -> dict | None:
+    """Event shuru karo; pehle se chal raha ho to None."""
+    events = _secret_events()
+    old = events.get(str(chat_id))
+    if old and int(old.get("ends", 0)) > int(time.time()):
+        return None
+    ev = {"number": int(number) if number is not None
+          else random.randint(100, 500),
+          "prize": int(prize) if prize else _secret_event_prize(),
+          "lo": 100, "hi": 500,
+          "ends": int(time.time()) + SECRET_EVENT_TTL,
+          "guesses": {}, "last_guess": {}}
+    events[str(chat_id)] = ev
+    save_data()
+    try:
+        asyncio.get_running_loop().create_task(
+            _secret_event_timeout(chat_id, ev["ends"]))
+    except RuntimeError:
+        pass
+    return ev
+
+
+async def _secret_event_timeout(chat_id: int, ends: int) -> None:
+    await asyncio.sleep(max(1, ends - int(time.time())))
+    ev = _secret_events().get(str(chat_id))
+    if not ev or int(ev.get("ends", 0)) != int(ends):
+        return  # jeet gaya ya naya event shuru ho gaya
+    _secret_events().pop(str(chat_id), None)
+    save_data()
+    try:
+        await cur_ctx().client.send_message(
+            chat_id,
+            f"⏰ Time up! Koi sahi guess nahi kar paya. "
+            f"Secret number tha: **{ev['number']}**")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _secret_event_post(client, chat_id: int,
+                             prize: int | None = None) -> bool:
+    ev = _secret_event_start(chat_id, prize)
+    if ev is None:
+        return False
+    try:
+        await client.send_message(chat_id, _secret_event_text(ev["prize"]))
+    except Exception:  # noqa: BLE001
+        _secret_events().pop(str(chat_id), None)
+        save_data()
+        return False
+    return True
+
+
+@app.on_message(filters.command(["event"]))
+@guarded
+async def cmd_secret_event(client: Client, message: Message):
+    """Owner/admin group me event shuru kare: /event [prize]."""
+    if not games_on():
+        await safe_reply(message, "Games abhi off hain 🙂")
+        return
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        await safe_reply(message, "Event group me chalta hai 🙂")
+        return
+    if not (_can_manage(message.from_user.id)
+            or await is_chat_admin(client, message.chat.id,
+                                   message.from_user.id)):
+        await safe_reply(message, "Event sirf owner ya group admin shuru kar sakta hai 🙂")
+        return
+    prize = None
+    parts = message.command or []
+    if len(parts) >= 2 and parts[1].isdigit():
+        prize = max(1, int(parts[1]))
+    if not await _secret_event_post(client, message.chat.id, prize):
+        await safe_reply(message, "Ek event pehle se chal raha hai — /g <number> se guess karo 🙂")
+
+
+@app.on_message(filters.command(["g"]))
+@guarded
+async def cmd_secret_guess(client: Client, message: Message):
+    if not games_on():
+        await safe_reply(message, "Games abhi off hain 🙂")
+        return
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    ev = _secret_events().get(str(message.chat.id))
+    if not ev or int(ev.get("ends", 0)) <= int(time.time()):
+        if ev:
+            _secret_events().pop(str(message.chat.id), None)
+            save_data()
+        await safe_reply(message, "Abhi koi secret number event nahi chal raha 🙂")
+        return
+    parts = message.command or []
+    if len(parts) < 2 or not parts[1].lstrip("-").isdigit():
+        await safe_reply(message, "Guess aise karo: /g <number> 🙂")
+        return
+    guess = int(parts[1])
+    if not 100 <= guess <= 500:
+        await safe_reply(message, "Number 100 se 500 ke beech hona chahiye 🙂")
+        return
+    uid = str(message.from_user.id)
+    used = int((ev.get("guesses") or {}).get(uid, 0))
+    if used >= SECRET_EVENT_GUESSES:
+        await safe_reply(
+            message,
+            "⚠️ Tumhare saare guesses khatm ho gaye — "
+            "event baakiyon ke liye chalta rahega 🙂")
+        return
+    now = int(time.time())
+    last = int((ev.get("last_guess") or {}).get(uid, 0))
+    if now - last < SECRET_EVENT_GAP:
+        await safe_reply(message, "Thoda ruko, phir guess karo 🙂")
+        return
+    ev.setdefault("guesses", {})[uid] = used + 1
+    ev.setdefault("last_guess", {})[uid] = now
+    left = SECRET_EVENT_GUESSES - used - 1
+    if guess == int(ev["number"]):
+        prize = int(ev["prize"])
+        _secret_events().pop(str(message.chat.id), None)
+        add_coins(user, prize)
+        add_xp(user, 10)
+        save_data()
+        await safe_reply(
+            message,
+            f"🎉 Sahi guess! **{display_name(message.from_user)}** ne "
+            f"secret number **{guess}** dhundh liya aur "
+            f"**{prize} coins** jeet liye! 🏆")
+        return
+    if guess > int(ev["number"]):
+        ev["hi"] = min(int(ev.get("hi", 500)), guess - 1)
+        head = f"📈 [ {guess} ] is too high!"
+    else:
+        ev["lo"] = max(int(ev.get("lo", 100)), guess + 1)
+        head = f"📉 [ {guess} ] is too low!"
+    save_data()
+    await safe_reply(
+        message,
+        f"{head}\n🎯 Range: [ {ev['lo']} ──── {ev['hi']} ]\n"
+        f"⚠️ Guesses left: {left}")
+
+
+def _secret_event_auto_on() -> bool:
+    return bool(DATA.get("toggles", {}).get("auto_secret_event", True))
+
+
+async def _secret_event_auto_tick(now: int | None = None) -> bool:
+    """Auto event: har ~6 ghante ek active group me event drop karo."""
+    if not _secret_event_auto_on() or not games_on():
+        return False
+    now = int(now if now is not None else time.time())
+    if now - int(DATA.get("last_auto_secret_event", 0) or 0) \
+            < SECRET_EVENT_AUTO_GAP:
+        return False
+    candidates = []
+    for key, rec in DATA.get("recent", {}).items():
+        try:
+            chat_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        if chat_id >= 0 or str(chat_id) in _secret_events():
+            continue
+        if _is_group_deleted(chat_id):
+            continue
+        last_human = next((t for t in reversed(rec) if not t.get("bot")),
+                          None)
+        if last_human is None or \
+                now - int(last_human.get("ts", 0)) > PROACTIVE_ACTIVE_WINDOW:
+            continue
+        candidates.append(chat_id)
+    if not candidates:
+        return False
+    chat_id = random.choice(candidates)
+    if not await _secret_event_post(cur_ctx().client, chat_id):
+        return False
+    DATA["last_auto_secret_event"] = now
+    save_data()
+    return True
+
+
+async def _secret_event_loop() -> None:
+    while True:
+        try:
+            await asyncio.sleep(1800)
+            await _secret_event_auto_tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] secret event loop error: {exc!r}")
 
 
 # --- Personality modes ---
@@ -18073,6 +18388,31 @@ def owner_panel_text() -> str:
     return panel
 
 
+def _secret_event_panel_text() -> str:
+    running = [cid for cid, ev in _secret_events().items()
+               if int(ev.get("ends", 0)) > int(time.time())]
+    return ("📦 **Secret Number Event**\n\n"
+            f"💰 Prize: **{fmt_coins(_secret_event_prize())} coins**\n"
+            f"🎲 Auto event: **{'ON ✅' if _secret_event_auto_on() else 'OFF ❌'}**"
+            " (har ~6 ghante ek active group me)\n"
+            f"▶️ Abhi chal rahe events: **{len(running)}** group(s)\n\n"
+            "Group me owner/admin /event [prize] se bhi shuru kar sakta hai. "
+            "Users /g <number> se guess karenge, har user ko 15 baar mauka.")
+
+
+def _secret_event_panel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("▶️ Sab groups me shuru karo",
+                              callback_data="own:se_start_all")],
+        [InlineKeyboardButton("💰 Prize set karo",
+                              callback_data="own:se_prize")],
+        [InlineKeyboardButton(
+            f"🎲 Auto event: {'ON ✅' if _secret_event_auto_on() else 'OFF ❌'}",
+            callback_data="own:se_auto")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+    ])
+
+
 def owner_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📊 Stats", callback_data="own:stats"),
@@ -18096,7 +18436,8 @@ def owner_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem"),
          InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
         [InlineKeyboardButton("🤖 Clone Bots", callback_data="own:clones"),
-         InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
+         InlineKeyboardButton("📦 Secret Event", callback_data="own:secretevent")],
+        [InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
     ])
 
 
@@ -19735,6 +20076,7 @@ async def _panel_edit(client, query, text: str, **kwargs):
     return await client.send_message(chat_id, text, **kwargs)
 
 _CLONE_PANEL_ACTIONS = ("stats", "users", "groups", "broadcast",
+                        "secretevent", "se_start_all", "se_prize", "se_auto",
                         "bc_send", "bc_send_users", "bc_send_groups",
                         "bc_send_active", "bc_sched", "bc_cancel",
                         "bc_stop", "redeem", "rcnew", "back", "refresh")
@@ -19764,6 +20106,11 @@ async def owner_callbacks(client: Client, query):
             action == "redeem" or action.startswith("rc")) \
             and not _clone_feature_on("redeem"):
         await query.answer(_feature_off_text("redeem"), show_alert=True)
+        return
+    if cur_ctx().is_clone and (action == "secretevent"
+                               or action.startswith("se_")) \
+            and not _clone_feature_on("games"):
+        await query.answer(_feature_off_text("games"), show_alert=True)
         return
     if not _is_main_owner(query.from_user.id) and not _clone_panel_allowed(action):
         # Clone owner ko sirf users/groups/broadcast/redeem — AI keys,
@@ -20027,6 +20374,41 @@ async def owner_callbacks(client: Client, query):
                 [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
             ])
             await _panel_edit(client, query, "🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
+        elif action == "secretevent":
+            await _panel_edit(client, query, _secret_event_panel_text(),
+                              reply_markup=_secret_event_panel_keyboard())
+        elif action == "se_auto":
+            t = DATA.setdefault("toggles", {})
+            t["auto_secret_event"] = not t.get("auto_secret_event", True)
+            save_data()
+            await query.answer(
+                f"Auto event {'ON' if t['auto_secret_event'] else 'OFF'} kar diya ✅")
+            await _panel_edit(client, query, _secret_event_panel_text(),
+                              reply_markup=_secret_event_panel_keyboard())
+        elif action == "se_prize":
+            OWNER_PENDING[_pkey(query.from_user.id)] = "se_prize"
+            await _panel_edit(client, query,
+                "💰 **Event prize set karo** — coins ki sankhya bhejo "
+                "(jaise 5000).\n/cancel se rok sakte ho.",
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("⬅️ Back",
+                                           callback_data="own:secretevent")]]))
+        elif action == "se_start_all":
+            started = 0
+            for cid_str in list(DATA.get("chats", {})):
+                try:
+                    cid = int(cid_str)
+                except (TypeError, ValueError):
+                    continue
+                if cid >= 0 or _is_group_deleted(cid):
+                    continue
+                if await _secret_event_post(client, cid):
+                    started += 1
+            await query.answer(
+                f"📦 Event {started} group(s) me shuru ho gaya ✅",
+                show_alert=True)
+            await _panel_edit(client, query, _secret_event_panel_text(),
+                              reply_markup=_secret_event_panel_keyboard())
         elif action == "broadcast":
             OWNER_PENDING[_pkey(query.from_user.id)] = "broadcast"
             await _panel_edit(client, query, 
@@ -20473,7 +20855,7 @@ async def handle_owner_pending(message: Message) -> bool:
     pending = OWNER_PENDING.get(_pkey(uid))
     if pending and not _is_main_owner(uid) and not (
             pending in ("broadcast", "bc_preview", "bc_schedule",
-                        "rc_uses", "rc_amount")):
+                        "rc_uses", "rc_amount", "se_prize")):
         return False
     if not pending:
         return False
@@ -20487,6 +20869,17 @@ async def handle_owner_pending(message: Message) -> bool:
         return True
     if text.startswith("/"):
         return False
+    if pending == "se_prize":
+        if not text.isdigit() or int(text) < 1:
+            await safe_reply(message, "Prize coins me bhejo, jaise 5000 🙂\n/cancel se rok sakte ho.")
+            return True
+        OWNER_PENDING.pop(_pkey(uid), None)
+        DATA["secret_event_prize"] = int(text)
+        save_data()
+        await safe_reply(
+            message,
+            f"💰 Event prize **{fmt_coins(int(text))} coins** set ho gaya 🙂")
+        return True
     if pending == "prompt":
         if len(text) < 20:
             await safe_reply(message, "Prompt thoda chhota hai — kam se kam 20 characters ka prompt bhejo 🙂\n/cancel se rok sakte ho.")
@@ -20820,7 +21213,12 @@ async def force_join_gate(client: Client, message: Message):
         return
     if _fj_is_service(message):
         return
-    chat = _chat_data(message.chat.id)
+    if _is_ss_command(getattr(message, "text", None)):
+        # v2.6.86: /ss record-free — gate sirf pehle se bane record par
+        # lage, _chat_data se naya record kabhi na bane.
+        chat = (DATA.get("chats", {}) or {}).get(str(message.chat.id)) or {}
+    else:
+        chat = _chat_data(message.chat.id)
     if not chat.get("force_join"):
         return
     fj = DATA.get("force_join") or {}
@@ -21148,6 +21546,8 @@ async def group_caption_recorder(client: Client, message: Message):
 
 @app.on_message(filters.group & filters.text, group=1)
 async def group_text_handler(client: Client, message: Message):
+    if _is_ss_command(message.text):
+        return  # v2.6.86: /ss record-free hai, yahan kuch save nahi
     user = track_user(message)
     if user is None:
         return
@@ -21360,6 +21760,8 @@ async def group_text_handler(client: Client, message: Message):
 
 @app.on_message(filters.private & filters.text, group=1)
 async def private_text_handler(client: Client, message: Message):
+    if _is_ss_command(message.text):
+        return  # v2.6.86: /ss record-free hai, yahan kuch save nahi
     user = track_user(message)
     if user is None:
         return
@@ -22418,6 +22820,9 @@ def _clone_panel_keyboard() -> InlineKeyboardMarkup:
     if _clone_feature_on("redeem"):
         manage_row.append(InlineKeyboardButton(
             "🎟️ Redeem Codes", callback_data="own:redeem"))
+    if _clone_feature_on("games"):
+        manage_row.append(InlineKeyboardButton(
+            "📦 Secret Event", callback_data="own:secretevent"))
     if manage_row:
         rows.append(manage_row)
     rows += [

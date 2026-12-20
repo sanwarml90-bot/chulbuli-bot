@@ -12994,7 +12994,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13823,7 +13823,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13850,7 +13850,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13901,7 +13901,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.85", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.86", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14022,7 +14022,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.85", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.86", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14231,7 +14231,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.85", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.86", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14437,7 +14437,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.85", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.86", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14590,7 +14590,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.85", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.86", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14731,7 +14731,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.85", B.VERSION)
+        check("v2685 version", B.VERSION == "2.6.86", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14838,6 +14838,180 @@ async def main():
         B._CLONE_WIZARD.clear()
         B._CLONE_NAME_PENDING.clear()
         B.DATA = _saved_data80
+
+
+    # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
+    check("v2686 version", B.VERSION == "2.6.86", B.VERSION)
+    check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
+          str(DISPATCH_MAP.get("ss")))
+    check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")
+          in B.BOT_COMMANDS and "/ss <sawal>" in B.HELP_TEXT)
+    _ss_calls = []
+    _saved_ss_post, _saved_ss_key = B._ai_post, B._ai_key_for
+    _saved_ss_on = B.ai_on
+    def _fake_ss_post(provider, model, messages, quiet=False):
+        _ss_calls.append((provider, model, messages, quiet))
+        return "Bharat ki rajdhani New Delhi hai."
+    B._ai_post = _fake_ss_post
+    B._ai_key_for = lambda p: "test-key"
+    B.ai_on = lambda: True
+    try:
+        _ss_data_before = json.dumps(B.DATA, sort_keys=True, default=str)
+        _ss_log_before = list(B._LOG_BUFFER)
+        FakeMessage.outbox.clear()
+        # DM me /ss
+        await B.cmd_ss(client, FakeMessage(
+            "/ss Bharat ki rajdhani kya hai?", uid=8601, chat_id=8601,
+            ctype="private"))
+        check("v2686 ss DM jawab",
+              FakeMessage.outbox == [(8601, "Bharat ki rajdhani New Delhi hai.")],
+              str(FakeMessage.outbox))
+        # group me /ss, @bot suffix ke saath
+        FakeMessage.outbox.clear()
+        await B.cmd_ss(client, FakeMessage(
+            "/ss@ChulbuliGameBot 2+2 kitna hota hai?", uid=8602,
+            chat_id=-100860, ctype="group"))
+        check("v2686 ss group jawab wahi group me",
+              FakeMessage.outbox and FakeMessage.outbox[0][0] == -100860,
+              str(FakeMessage.outbox))
+        # prompt check: sirf user sawal, system/persona bilkul nahi
+        check("v2686 ss bina system prompt",
+              len(_ss_calls) == 2
+              and all(msgs == [{"role": "user", "content": q}]
+                      for (_, _, msgs, _), q in zip(
+                          _ss_calls,
+                          ["Bharat ki rajdhani kya hai?",
+                           "2+2 kitna hota hai?"]))
+              and all(q is True for *_, q in _ss_calls)
+              and "Chulbuli" not in json.dumps(_ss_calls),
+              str(_ss_calls)[:300])
+        # record check: DATA + logs bilkul nahi badle
+        _ss_data_after = json.dumps(B.DATA, sort_keys=True, default=str)
+        check("v2686 ss koi record nahi",
+              "Bharat ki rajdhani" not in _ss_data_after
+              and "2+2 kitna" not in _ss_data_after
+              and "New Delhi" not in _ss_data_after
+              and not any("rajdhani" in ln or "New Delhi" in ln
+                          for ln in B._LOG_BUFFER)
+              and "8601" not in B.DATA.get("users", {})
+              and "8602" not in B.DATA.get("users", {})
+              and "-100860" not in B.DATA.get("chats", {}),
+              _ss_data_after[:200])
+        # catch-all handlers /ss ko track nahi karte
+        await B.group_text_handler(client, FakeMessage(
+            "/ss kuch sawal", uid=8603, chat_id=-100861, ctype="group"))
+        await B.private_text_handler(client, FakeMessage(
+            "/ss kuch sawal", uid=8604, chat_id=8604, ctype="private"))
+        check("v2686 ss catch-all record nahi",
+              "8603" not in B.DATA.get("users", {})
+              and "8604" not in B.DATA.get("users", {})
+              and "-100861" not in B.DATA.get("chats", {}))
+        # khaali /ss par guide, AI call nahi
+        _ss_calls.clear(); FakeMessage.outbox.clear()
+        await B.cmd_ss(client, FakeMessage(
+            "/ss", uid=8601, chat_id=8601, ctype="private"))
+        check("v2686 ss khaali guide",
+              not _ss_calls and FakeMessage.outbox
+              and "/ss apna sawal" in FakeMessage.outbox[0][1],
+              str(FakeMessage.outbox))
+        # AI fail par saaf message, raw error nahi
+        B._ai_post = lambda *a, **k: None
+        FakeMessage.outbox.clear()
+        await B.cmd_ss(client, FakeMessage(
+            "/ss sawal", uid=8601, chat_id=8601, ctype="private"))
+        check("v2686 ss fail saaf message",
+              FakeMessage.outbox
+              and "dobara try karo" in FakeMessage.outbox[0][1],
+              str(FakeMessage.outbox))
+    finally:
+        B._ai_post, B._ai_key_for, B.ai_on = \
+            _saved_ss_post, _saved_ss_key, _saved_ss_on
+
+
+    # --- v2.6.86: Guess the secret number event ---
+    check("v2686 event dispatch", DISPATCH_MAP.get("g") == "cmd_secret_guess"
+          and DISPATCH_MAP.get("event") == "cmd_secret_event")
+    check("v2686 event text exact",
+          B._secret_event_text(5000) ==
+          "📦 New event dropped: Guess the secret 3-digit number to win the coins.\n"
+          "💰 Prize: 5000 coins\n🎯 Range: [ 100 ──── 500 ]\n"
+          "🕹️ Guess using: /g <number>\n⏳ Time limit: 60 minutes\n"
+          "First person to guess the right number wins!")
+    check("v2686 event 15 guesses", B.SECRET_EVENT_GUESSES == 15)
+    _ev_chat = -1008600
+    B._secret_events().pop(str(_ev_chat), None)
+    _ev = B._secret_event_start(_ev_chat, prize=5000, number=250)
+    check("v2686 event shuru", _ev is not None and _ev["number"] == 250
+          and B._secret_event_start(_ev_chat) is None)
+    FakeMessage.outbox.clear()
+    await B.cmd_secret_guess(client, FakeMessage(
+        "/g 400", uid=8611, chat_id=_ev_chat, ctype="group"))
+    check("v2686 guess too high exact format",
+          FakeMessage.outbox and FakeMessage.outbox[-1][1] ==
+          "📈 [ 400 ] is too high!\n🎯 Range: [ 100 ──── 399 ]\n"
+          "⚠️ Guesses left: 14", str(FakeMessage.outbox))
+    # gap: turant dusra guess roka, guess count nahi badha
+    B._secret_events()[str(_ev_chat)]["last_guess"]["8611"] = int(time.time())
+    FakeMessage.outbox.clear()
+    await B.cmd_secret_guess(client, FakeMessage(
+        "/g 200", uid=8611, chat_id=_ev_chat, ctype="group"))
+    check("v2686 guess gap spam rok",
+          B._secret_events()[str(_ev_chat)]["guesses"]["8611"] == 1
+          and "Thoda ruko" in FakeMessage.outbox[-1][1])
+    B._secret_events()[str(_ev_chat)]["last_guess"]["8611"] = 0
+    FakeMessage.outbox.clear()
+    await B.cmd_secret_guess(client, FakeMessage(
+        "/g 200", uid=8611, chat_id=_ev_chat, ctype="group"))
+    check("v2686 guess too low exact format",
+          FakeMessage.outbox[-1][1] ==
+          "📉 [ 200 ] is too low!\n🎯 Range: [ 201 ──── 399 ]\n"
+          "⚠️ Guesses left: 13", str(FakeMessage.outbox))
+    # guesses khatm: user band, event baakiyon ke liye chalta rahe
+    B._secret_events()[str(_ev_chat)]["guesses"]["8612"] = 15
+    FakeMessage.outbox.clear()
+    await B.cmd_secret_guess(client, FakeMessage(
+        "/g 300", uid=8612, chat_id=_ev_chat, ctype="group"))
+    check("v2686 guesses khatm user band event chalu",
+          "saare guesses khatm" in FakeMessage.outbox[-1][1]
+          and str(_ev_chat) in B._secret_events())
+    # sahi guess: prize coins + event khatm
+    _bal_before = B.get_user(8613).get("coins", 0)
+    FakeMessage.outbox.clear()
+    await B.cmd_secret_guess(client, FakeMessage(
+        "/g 250", uid=8613, chat_id=_ev_chat, ctype="group"))
+    check("v2686 sahi guess prize + event khatm",
+          B.get_user(8613).get("coins", 0) == _bal_before + 5000
+          and str(_ev_chat) not in B._secret_events()
+          and "5000 coins" in FakeMessage.outbox[-1][1],
+          str(FakeMessage.outbox))
+    # timeout: sahi number batao
+    _ev2 = B._secret_event_start(_ev_chat, prize=100, number=321)
+    _ev2["ends"] = int(time.time()) - 1
+    FakeMessage.outbox.clear()
+    _saved_ctx_client = B._MAIN_CTX.client
+    B._MAIN_CTX.client = FakeApp()
+    try:
+        await B._secret_event_timeout(_ev_chat, _ev2["ends"])
+    finally:
+        B._MAIN_CTX.client = _saved_ctx_client
+    check("v2686 timeout sahi number",
+          str(_ev_chat) not in B._secret_events()
+          and any("Secret number tha" in t and "321" in t
+                  for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # owner panel screen + clone games feature me g/event
+    check("v2686 event panel + clone games",
+          "Secret Number Event" in B._secret_event_panel_text()
+          and "own:secretevent" in str(B.owner_keyboard())
+          and {"g", "event"} <= B.CLONE_FEATURES["games"][1])
+    # auto tick: band ho to nahi, on + purana last + active group to haan
+    _saved_auto = B.DATA.get("toggles", {}).get("auto_secret_event", True)
+    _saved_last_auto = B.DATA.get("last_auto_secret_event", 0)
+    B.DATA.setdefault("toggles", {})["auto_secret_event"] = False
+    check("v2686 auto band to event nahi",
+          await B._secret_event_auto_tick() is False)
+    B.DATA["toggles"]["auto_secret_event"] = _saved_auto
+    B.DATA["last_auto_secret_event"] = _saved_last_auto
 
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
