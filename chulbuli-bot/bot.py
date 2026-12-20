@@ -33,6 +33,7 @@ OWNER_ID (default 7966027018 = Sanji). No secrets are hardcoded or logged.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import hashlib
 import json
@@ -410,7 +411,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.79"
+VERSION = "2.6.80"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -522,12 +523,16 @@ def _blank_data() -> dict:
             "default_mode": "flirty", "voice_default_off_v2653": True,
             "gemini_first_v2658": True, "auto_challenge_off_v2669": True,
             # v2.6.62: bet luck (Owner Panel) + deleted-groups tombstone.
-            "bet_luck": 0, "deleted_group_ids": []}
+            "bet_luck": 0, "deleted_group_ids": [],
+            # v2.6.80 Clone Bot: registry sirf MAIN data me rehti hai
+            # (token yahin save, chat/panel me kabhi nahi dikhta).
+            "clones": {}, "clone_limit": 2}
 
 
-def load_data() -> dict:
+def load_data(path: str | None = None) -> dict:
+    path = path or DATA_FILE
     try:
-        with open(DATA_FILE, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
         if not isinstance(data, dict) or "users" not in data:
             return _blank_data()
@@ -585,6 +590,8 @@ def load_data() -> dict:
         # v2.6.62: bet luck + deleted-group tombstones (purane data me
         # nahi honge — default 0 / khaali list).
         data.setdefault("bet_luck", 0)
+        data.setdefault("clones", {})
+        data.setdefault("clone_limit", 2)
         if not isinstance(data.get("deleted_group_ids"), list):
             data["deleted_group_ids"] = []
         # v2.6.76: purana bahut bada coins number load par jaisa hai
@@ -600,10 +607,10 @@ def load_data() -> dict:
         # Corrupt data is NOT silently treated as a fresh database: keep
         # a recoverable copy of the damaged file, log it, then start
         # blank. (v2.6.0 audit — the old code just swallowed the error.)
-        print(f"[chulbuli] data load failed for {DATA_FILE}: {exc!r}")
+        print(f"[chulbuli] data load failed for {path}: {exc!r}")
         try:
             import shutil
-            shutil.copyfile(DATA_FILE, DATA_FILE + ".corrupt")
+            shutil.copyfile(path, path + ".corrupt")
         except OSError:
             pass
         return _blank_data()
@@ -612,7 +619,120 @@ def load_data() -> dict:
         return _blank_data()
 
 
-DATA = load_data()
+# ---------------------------------------------------------------------------
+# v2.6.80 Clone Bot architecture: ek hi process, kai bot clients.
+# Har bot (main + har clone) ka apna BotCtx hai — apna data dict, apni
+# data file, apna token, apna clone-owner. Handler chalte waqt contextvar
+# me us bot ka ctx rehta hai; DATA aur app proxy usi ctx par delegate
+# karte hain, isliye purana saara code bina badle clone par bhi chalta
+# hai aur main ka update clones me apne aap aa jata hai (same code).
+# Clone ka data main se bilkul alag file me hai — clone owner ko main
+# ka data, AI keys ya prompt kabhi nahi milta.
+# ---------------------------------------------------------------------------
+class BotCtx:
+    __slots__ = ("key", "data", "data_file", "token", "clone_owner",
+                 "username", "bot_id", "client", "running")
+
+    def __init__(self, key, data, data_file, token="", clone_owner=0,
+                 username="", bot_id=0):
+        self.key = key                    # "main" ya clone bot_id (str)
+        self.data = data                  # is bot ka apna data dict
+        self.data_file = data_file        # is bot ki apni file (main: DATA_FILE)
+        self.token = token                # kabhi chat/log me nahi
+        self.clone_owner = int(clone_owner or 0)  # 0 = main bot
+        self.username = username or ""
+        self.bot_id = int(bot_id or 0)
+        self.client = None
+        self.running = False
+
+    @property
+    def is_clone(self) -> bool:
+        return self.key != "main"
+
+
+_MAIN_CTX = BotCtx("main", load_data(), DATA_FILE, token=BOT_TOKEN)
+_CTX_VAR: contextvars.ContextVar = contextvars.ContextVar(
+    "chulbuli_bot_ctx", default=None)
+_CLONE_CTXS: dict = {}   # bot_id str -> BotCtx (chal rahe ya band clones)
+
+
+def cur_ctx() -> BotCtx:
+    return _CTX_VAR.get() or _MAIN_CTX
+
+
+def _main_data() -> dict:
+    # Tests DATA ko plain dict se badal dete hain — tab wahi main data hai.
+    d = globals().get("DATA")
+    if isinstance(d, dict) and not isinstance(d, _DataProxy):
+        return d
+    return _MAIN_CTX.data
+
+
+def _raw_data() -> dict:
+    """Current bot ka asal data dict (json dump ke liye)."""
+    ctx = cur_ctx()
+    return _main_data() if not ctx.is_clone else ctx.data
+
+
+class _DataProxy(dict):
+    """DATA[...] hamesha current bot ke data par jaye."""
+
+    def _d(self):
+        return cur_ctx().data
+
+    def __getitem__(self, k):
+        return self._d()[k]
+
+    def __setitem__(self, k, v):
+        self._d()[k] = v
+
+    def __delitem__(self, k):
+        del self._d()[k]
+
+    def __contains__(self, k):
+        return k in self._d()
+
+    def __iter__(self):
+        return iter(self._d())
+
+    def __len__(self):
+        return len(self._d())
+
+    def __repr__(self):
+        return repr(self._d())
+
+    def __eq__(self, other):
+        return self._d() == other
+
+    def get(self, k, default=None):
+        return self._d().get(k, default)
+
+    def setdefault(self, k, default=None):
+        return self._d().setdefault(k, default)
+
+    def keys(self):
+        return self._d().keys()
+
+    def items(self):
+        return self._d().items()
+
+    def values(self):
+        return self._d().values()
+
+    def pop(self, k, *a):
+        return self._d().pop(k, *a)
+
+    def clear(self):
+        self._d().clear()
+
+    def update(self, *a, **kw):
+        self._d().update(*a, **kw)
+
+    def copy(self):
+        return dict(self._d())
+
+
+DATA = _DataProxy()
 # Startup proof of where the data lives (volume or fresh file) — the
 # deploy-confirm check reads this line from the container logs.
 print(f"[chulbuli] data: {len(DATA.get('users', {}))} users, "
@@ -621,19 +741,23 @@ _save_lock = asyncio.Lock()
 
 
 def save_data() -> None:
-    """Atomically persist data; CHULBULI_DATA_FILE can point to a durable volume."""
-    tmp = DATA_FILE + ".tmp"
+    """Atomically persist current bot ka data (clone ki apni file)."""
+    ctx = cur_ctx()
+    # Main file hamesha DATA_FILE global se (tests/env override), clone
+    # ki file uske ctx me bandhi hai.
+    path = DATA_FILE if not ctx.is_clone else ctx.data_file
+    tmp = path + ".tmp"
     try:
-        parent = os.path.dirname(DATA_FILE)
+        parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(DATA, fh, ensure_ascii=False, separators=(",", ":"))
+            json.dump(_raw_data(), fh, ensure_ascii=False, separators=(",", ":"))
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, DATA_FILE)
+        os.replace(tmp, path)
     except Exception as exc:  # noqa: BLE001
-        print(f"[chulbuli] data save failed for {DATA_FILE}: {exc!r}")
+        print(f"[chulbuli] data save failed for {path}: {exc!r}")
         try:
             if os.path.exists(tmp):
                 os.remove(tmp)
@@ -1240,13 +1364,78 @@ def _proxy_settings():
     return None
 
 
-app = Client(
+_MAIN_CLIENT = Client(
     "chulbuli",
     api_id=API_ID,
     api_hash=API_HASH,
     bot_token=BOT_TOKEN,
     proxy=_proxy_settings(),
 )
+_MAIN_CTX.client = _MAIN_CLIENT
+
+
+class _AppProxy:
+    """app.* current bot ke client par jaye (clone handler me clone ka
+    client, warna main). Decorators import time par main par register
+    hote hain; clone client unhi handlers ki copy leta hai."""
+
+    def __getattr__(self, name):
+        client = cur_ctx().client or _MAIN_CLIENT
+        return getattr(client, name)
+
+
+app = _AppProxy()
+
+# --- Clone permission helpers (v2.6.80) ---
+# Main owner (Sanji) ko har bot par FULL control. Clone owner ko sirf
+# apne bot ke users/DM/groups dekhna, broadcast aur redeem — bas.
+_ACTOR_VAR: contextvars.ContextVar = contextvars.ContextVar(
+    "chulbuli_actor", default=0)
+
+
+def _is_main_owner(uid) -> bool:
+    return int(uid or 0) == OWNER_ID
+
+
+def _is_clone_owner(uid) -> bool:
+    ctx = cur_ctx()
+    return bool(ctx.is_clone and ctx.clone_owner
+                and int(uid or 0) == ctx.clone_owner)
+
+
+def _can_manage(uid) -> bool:
+    """Current bot ka limited manage: main owner hamesha, clone par
+    uska owner bhi (users/groups/broadcast/redeem ke liye)."""
+    return _is_main_owner(uid) or _is_clone_owner(uid)
+
+
+def _pkey(uid):
+    """Pending/draft key: main par uid hi (purana behaviour), clone par
+    bot+uid taaki Sanji ke main/clone flow aapas me na takrayein."""
+    ctx = cur_ctx()
+    return int(uid) if not ctx.is_clone else f"{ctx.key}:{int(uid)}"
+
+
+def _actor() -> int:
+    return int(_ACTOR_VAR.get() or OWNER_ID)
+
+
+# v2.6.80 credit (Sanji): clone par main bot ka credit hamesha rahega,
+# clone owner use hata/badla nahi sakta — code me bandha hai, koi
+# setting nahi hai iske liye.
+MAIN_BOT_USERNAME = "ChulbuliGameBot"
+
+
+def _credit_line() -> str:
+    if not cur_ctx().is_clone:
+        return ""
+    return f"\n\n💕 Main bot: @{MAIN_BOT_USERNAME}"
+
+
+def _credit_button_row() -> list:
+    return [InlineKeyboardButton(
+        f"💕 Main bot: @{MAIN_BOT_USERNAME}",
+        url=f"https://t.me/{MAIN_BOT_USERNAME}")]
 
 
 def _safe_message_text(text, limit: int = 4000) -> str:
@@ -1401,7 +1590,7 @@ def _strip_web_app(markup):
 
 def _botapi_call_sync(method: str, params: dict) -> dict:
     """One synchronous Bot API POST (stdlib urllib only). Token never logged."""
-    token = os.environ.get("BOT_TOKEN", "")
+    token = cur_ctx().token or os.environ.get("BOT_TOKEN", "")
     if not token:
         raise RuntimeError("BOT_TOKEN env var not set")
     url = f"https://api.telegram.org/bot{token}/{method}"
@@ -2087,17 +2276,19 @@ async def cmd_start_help(client: Client, message: Message):
                 f"hiee {display_name(message.from_user)} 💕 group join request "
                 "se aaye ho na? admins approve kar denge, tab tak mujh se bat "
                 "kar lo — games, music, masti sab hai yahan 🙂\n\n"
-                + START_TEXT.format(name=display_name(message.from_user)),
+                + START_TEXT.format(name=display_name(message.from_user))
+                + _credit_line(),
                 reply_markup=main_menu_keyboard(message.from_user.id))
             return
         # Unknown/empty payload falls back to the normal welcome.
-        await safe_reply(message, START_TEXT.format(name=display_name(message.from_user)),
+        await safe_reply(message, START_TEXT.format(name=display_name(message.from_user))
+                         + _credit_line(),
                          reply_markup=main_menu_keyboard(message.from_user.id))
     else:
         # v2.6.45: HELP_TEXT is 4476 chars — over Telegram's 4096 limit,
         # so a single send failed and @guarded showed the error line.
         # Send it in parts; the first part carries the main menu keyboard.
-        _help_parts = _split_long_text(HELP_TEXT)
+        _help_parts = _split_long_text(HELP_TEXT + _credit_line())
         await safe_reply(message, _help_parts[0],
                          reply_markup=main_menu_keyboard(message.from_user.id))
         for _part in _help_parts[1:]:
@@ -2168,12 +2359,18 @@ def main_menu_keyboard(uid: int | None = None) -> InlineKeyboardMarkup:
         [InlineKeyboardButton("📊 Balance", callback_data="menu:balance"),
          InlineKeyboardButton("🏆 Top", callback_data="menu:top")],
         [InlineKeyboardButton("ℹ️ Help", callback_data="menu:help")],
+        [InlineKeyboardButton("🤖 Clone Bot", callback_data="clone:new"),
+         InlineKeyboardButton("🗂️ Manage My Bots", callback_data="clone:manage")],
     ]
     # v2.5.6 — Owner Panel button, SIRF owner ko dikhta hai (replaces
     # the /panel command). Anyone else tapping it gets the owner-only
     # alert from the callback handler, never the panel.
     if uid is not None and uid == OWNER_ID:
         rows.append([InlineKeyboardButton("👑 Owner Panel", callback_data="menu:owner")])
+    elif uid is not None and _is_clone_owner(uid):
+        rows.append([InlineKeyboardButton("🛠️ My Bot Panel", callback_data="menu:owner")])
+    if cur_ctx().is_clone:
+        rows.append(_credit_button_row())
     return InlineKeyboardMarkup(rows)
 
 
@@ -2195,15 +2392,19 @@ async def menu_callbacks(client: Client, query):
     try:
         name = display_name(query.from_user)
         if action == "home":
-            await _safe_edit(query.message, START_TEXT.format(name=name),
+            await _safe_edit(query.message, START_TEXT.format(name=name) + _credit_line(),
                              reply_markup=main_menu_keyboard(query.from_user.id if query.from_user else None))
         elif action == "owner":
             # Owner Panel button — sirf owner use kar sakta hai; baaki
             # sabko alert milta hai, panel kabhi nahi khulta.
-            if query.from_user is None or query.from_user.id != OWNER_ID:
+            if query.from_user is None or not _can_manage(query.from_user.id):
                 await query.answer("Sirf owner ke liye hai 🙂", show_alert=True)
                 return
-            await _safe_edit(query.message, owner_panel_text(), reply_markup=owner_keyboard())
+            if _is_main_owner(query.from_user.id):
+                await _safe_edit(query.message, owner_panel_text(), reply_markup=owner_keyboard())
+            else:
+                await _safe_edit(query.message, _clone_panel_text(),
+                                 reply_markup=_clone_panel_keyboard())
         elif action == "games":
             await _safe_edit(query.message, MENU_GAMES_TEXT, reply_markup=menu_back_keyboard())
         elif action == "economy":
@@ -2216,7 +2417,7 @@ async def menu_callbacks(client: Client, query):
             # v2.6.45: HELP_TEXT is over Telegram's 4096-char limit, so
             # the edit failed and Help from the menu did nothing. Edit in
             # part 1, then send the rest as new messages.
-            _help_parts = _split_long_text(HELP_TEXT)
+            _help_parts = _split_long_text(HELP_TEXT + _credit_line())
             await _safe_edit(query.message, _help_parts[0], reply_markup=menu_back_keyboard())
             for _part in _help_parts[1:]:
                 await safe_reply(query.message, _part)
@@ -3861,7 +4062,7 @@ async def cmd_cancel(client: Client, message: Message):
     user = track_user(message)
     if user is None or is_banned(message.from_user.id):
         return
-    if message.from_user.id == OWNER_ID and _BC_JOB.get("active"):
+    if _can_manage(message.from_user.id) and _BC_JOB.get("active"):
         # v2.6.38: a running broadcast stops after the current batch.
         _BC_JOB["active"] = False
         await safe_reply(message, "Broadcast rok di — current batch ke baad ruk jayega 🙂")
@@ -8270,7 +8471,7 @@ def _ai_raw_key(provider: str) -> str:
     cfg = AI_PROVIDERS.get(provider)
     if not cfg:
         return ""
-    keys = DATA.get("ai_keys") or {}
+    keys = _main_data().get("ai_keys") or {}
     return ((keys.get(provider) or "").strip()
             or os.environ.get(cfg["key_env"], "").strip())
 
@@ -8283,7 +8484,7 @@ def _ai_key_for(provider: str) -> str:
     cfg = AI_PROVIDERS.get(provider)
     if not cfg:
         return ""
-    keys = DATA.get("ai_keys") or {}
+    keys = _main_data().get("ai_keys") or {}
     panel = (keys.get(provider) or "").strip()
     if panel and _ai_key_format_ok(provider, panel):
         return panel
@@ -8295,7 +8496,7 @@ def _ai_key_for(provider: str) -> str:
 
 def ai_provider() -> str:
     """Selected provider (Owner Panel), default openrouter."""
-    p = DATA.get("ai_provider") or "gemini"
+    p = _main_data().get("ai_provider") or "gemini"
     return p if p in AI_PROVIDERS else "gemini"
 
 
@@ -8646,7 +8847,7 @@ def ai_model_order(provider: str | None = None) -> list:
     the selected provider's order (old behaviour)."""
     provider = provider or ai_provider()
     models = AI_PROVIDERS[provider]["models"]
-    chosen = DATA.get("ai_model") or "auto"
+    chosen = _main_data().get("ai_model") or "auto"
     if chosen != "auto" and chosen in models:
         return [chosen] + [m for m in models if m != chosen]
     return list(models)
@@ -8690,8 +8891,9 @@ def _ai_chain(roast_back: bool = False) -> list:
 
 def ai_system_prompt() -> str:
     """The AI's system prompt: the owner's custom one when set via the
-    Owner Panel, else the built-in Chulbuli persona."""
-    custom = (DATA.get("ai_system") or "").strip()
+    Owner Panel, else the built-in Chulbuli persona. Clone bhi main
+    wala hi prompt use karta hai — clone owner use dekh/badla nahi sakta."""
+    custom = (_main_data().get("ai_system") or "").strip()
     return custom if custom else AI_SYSTEM
 
 
@@ -11009,6 +11211,8 @@ def _schedule_background_tasks() -> None:
     """Start the proactive-engagement + math-poster loops once, on first update
     (app.run() has no startup hook — same pattern as _music_schedule_startup)."""
     global _BACKGROUND_STARTED
+    if cur_ctx().is_clone:
+        return  # loops sirf main bot chalata hai
     if _BACKGROUND_STARTED:
         return
     _BACKGROUND_STARTED = True
@@ -11022,6 +11226,7 @@ def _schedule_background_tasks() -> None:
     loop.create_task(_autoengage_loop())  # v2.6.41: daily peak-hour openers
     loop.create_task(_register_bot_commands())  # v2.6.43: Telegram "/" menu
     loop.create_task(_startup_owner_tasks())  # v2.6.48: dm backfill + startup DM
+    loop.create_task(_restore_clones())  # v2.6.80: clones restart ke baad wapas
     loop.create_task(_groups_check_loop())  # v2.6.48: 12-hour groups check
     loop.create_task(_challenge_loop())  # v2.6.51: funny group challenges
     _chess_restore()  # v2.6.2: live chess matches survive a restart
@@ -16056,12 +16261,12 @@ def _import_apply(obj: dict) -> dict:
     """Replace DATA with a validated backup. Saves the current data first
     (file + in-memory copy) and returns the safety info."""
     global _IMPORT_SAFETY
-    _IMPORT_SAFETY = json.loads(json.dumps(DATA))
+    _IMPORT_SAFETY = json.loads(json.dumps(_raw_data()))
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     safety_file = f"{DATA_FILE}.pre-import-{stamp}.json"
     try:
         with open(safety_file, "w", encoding="utf-8") as fh:
-            json.dump(DATA, fh, ensure_ascii=False)
+            json.dump(_raw_data(), fh, ensure_ascii=False)
     except OSError as exc:  # noqa: BLE001
         print(f"[chulbuli] import safety backup failed: {exc!r}")
         safety_file = ""
@@ -16083,8 +16288,16 @@ def _import_apply(obj: dict) -> dict:
     fresh.setdefault("bet_luck", 0)
     if not isinstance(fresh.get("deleted_group_ids"), list):
         fresh["deleted_group_ids"] = []
+    _keep_clones = None
+    if not cur_ctx().is_clone:
+        _keep_clones = (DATA.get("clones"), DATA.get("clone_limit"))
     DATA.clear()
     DATA.update(fresh)
+    if _keep_clones is not None:
+        if _keep_clones[0]:
+            DATA["clones"] = _keep_clones[0]
+        if _keep_clones[1] is not None:
+            DATA["clone_limit"] = _keep_clones[1]
     save_data()
     return {"safety_file": safety_file, "users": len(DATA["users"]), "groups": len(DATA["chats"])}
 
@@ -17014,7 +17227,44 @@ def _gift_code() -> str:
 # (total uses); time limit (expiry) ya no expiry. Users /redeem CODE.
 # Purane gift codes (scope nahi hai) har jagah chalte rahenge.
 # ---------------------------------------------------------------------------
-_RC_DRAFT: dict = {}  # owner ka aadha bana code: scope/group/uses/expiry
+_RC_DRAFTS: dict = {}
+
+
+class _RcDraftProxy(dict):
+    """Har actor (main owner / clone owner) ka apna aadha bana code."""
+
+    def _d(self):
+        return _RC_DRAFTS.setdefault(_pkey(_actor()), {})
+
+    def __getitem__(self, k):
+        return self._d()[k]
+
+    def __setitem__(self, k, v):
+        self._d()[k] = v
+
+    def __contains__(self, k):
+        return k in self._d()
+
+    def __iter__(self):
+        return iter(self._d())
+
+    def __len__(self):
+        return len(self._d())
+
+    def __repr__(self):
+        return repr(self._d())
+
+    def get(self, k, default=None):
+        return self._d().get(k, default)
+
+    def clear(self):
+        self._d().clear()
+
+    def update(self, *a, **kw):
+        self._d().update(*a, **kw)
+
+
+_RC_DRAFT = _RcDraftProxy()  # owner ka aadha bana code: scope/group/uses/expiry
 _RC_SCOPES = ("all", "dm", "group")
 
 
@@ -17224,7 +17474,7 @@ def _rc_draft_text() -> str:
 @guarded
 async def cmd_gencode(client: Client, message: Message):
     user = track_user(message)
-    if user is None or message.from_user.id != OWNER_ID:
+    if user is None or not _can_manage(message.from_user.id):
         await safe_reply(message, "Ye command sirf owner use kar sakta hai 🙂")
         return
     amount = parse_amount(message.command[1], user) if len(message.command) > 1 else None
@@ -17302,7 +17552,7 @@ async def cmd_redeem(client: Client, message: Message):
 @guarded
 async def cmd_delcode(client: Client, message: Message):
     user = track_user(message)
-    if user is None or message.from_user.id != OWNER_ID:
+    if user is None or not _can_manage(message.from_user.id):
         await safe_reply(message, "Ye command sirf owner use kar sakta hai 🙂")
         return
     code = (message.command[1].upper() if len(message.command) > 1 else "")
@@ -17319,7 +17569,7 @@ async def cmd_delcode(client: Client, message: Message):
 @guarded
 async def cmd_cinfo(client: Client, message: Message):
     user = track_user(message)
-    if user is None or message.from_user.id != OWNER_ID:
+    if user is None or not _can_manage(message.from_user.id):
         await safe_reply(message, "Ye command sirf owner use kar sakta hai 🙂")
         return
     code = (message.command[1].upper() if len(message.command) > 1 else "")
@@ -17493,7 +17743,8 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
         [InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem"),
          InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
-        [InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
+        [InlineKeyboardButton("🤖 Clone Bots", callback_data="own:clones"),
+         InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
     ])
 
 
@@ -17567,7 +17818,26 @@ def _fj_keyboard() -> InlineKeyboardMarkup:
 _BC_BATCH = 20           # targets per batch, then _BC_BATCH_PAUSE
 _BC_BATCH_PAUSE = 1.0    # seconds between batches
 _BC_PROGRESS_EVERY = 50  # sends between progress edits
-_BC_JOB: dict = {"active": False}  # running broadcast; /cancel + Cancel button stop it
+class _BcJobProxy(dict):
+    """Broadcast job har bot ka apna — clone ka broadcast main ka
+    broadcast na roke, ulta bhi nahi."""
+
+    _jobs: dict = {}
+
+    def _j(self):
+        return self._jobs.setdefault(cur_ctx().key, {"active": False})
+
+    def __getitem__(self, k):
+        return self._j()[k]
+
+    def __setitem__(self, k, v):
+        self._j()[k] = v
+
+    def get(self, k, default=None):
+        return self._j().get(k, default)
+
+
+_BC_JOB = _BcJobProxy()  # running broadcast; /cancel + Cancel button stop it
 _BC_DRAFT: dict[int, str] = {}     # owner uid -> announcement text awaiting confirm
 _BC_MEDIA_DRAFT: dict[int, dict] = {}  # owner uid -> {"kind": photo|video, "file_id": str}
 # v2.6.46 — DATA SAFETY: "unreachable for sending" is NOT "dead for storage".
@@ -17782,6 +18052,15 @@ async def _scheduled_broadcast_loop() -> None:
         try:
             await asyncio.sleep(_BC_SCHED_CHECK)
             await _scheduled_broadcast_tick()
+            # v2.6.80: clones ke scheduled broadcast bhi chalein
+            for _ctx in list(_CLONE_CTXS.values()):
+                if not _ctx.running:
+                    continue
+                _tok = _CTX_VAR.set(_ctx)
+                try:
+                    await _scheduled_broadcast_tick()
+                finally:
+                    _CTX_VAR.reset(_tok)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -18555,30 +18834,31 @@ def _bc_preview_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-def _bc_preview_text() -> str:
+def _bc_preview_text(uid=None) -> str:
     """The preview body shared by the text + media draft paths."""
-    media = _BC_MEDIA_DRAFT.get(OWNER_ID) or {}
+    media = _BC_MEDIA_DRAFT.get(_pkey(uid or _actor())) or {}
     label = ""
     if media.get("kind") == "photo":
         label = " — Photo ke saath"
     elif media.get("kind") == "video":
         label = " — Video ke saath"
     return (f"📢 **Broadcast Preview**{label}\n\n"
-            f"{_BC_DRAFT.get(OWNER_ID, '')}\n\n"
+            f"{_BC_DRAFT.get(_pkey(uid or _actor()), '')}\n\n"
             f"👥 {len(_dm_user_id_set())} DM users + 👥 {len(DATA['chats'])} groups ko jayega.\nBhejun?")
 
 
 async def _bc_start_send(query, targets: str) -> bool:
     """Preview confirmed for one target set — start the broadcast.
     Returns False when the preview expired."""
-    text = _BC_DRAFT.pop(OWNER_ID, None)
-    media = _BC_MEDIA_DRAFT.pop(OWNER_ID, None) or {}
-    OWNER_PENDING.pop(OWNER_ID, None)
+    _uid = query.from_user.id if query.from_user else OWNER_ID
+    text = _BC_DRAFT.pop(_pkey(_uid), None)
+    media = _BC_MEDIA_DRAFT.pop(_pkey(_uid), None) or {}
+    OWNER_PENDING.pop(_pkey(_uid), None)
     if not text and not media.get("file_id"):
         await query.answer("Preview expire ho gaya — dobara bhejo 🙂", show_alert=True)
         return False
     status = await app.send_message(
-        OWNER_ID, "📢 Broadcast bhej rahi hun…",
+        _uid, "📢 Broadcast bhej rahi hun…",
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("🛑 Cancel", callback_data="own:bc_stop")]]))
     await query.message.edit_text(
@@ -18894,12 +19174,32 @@ async def _panel_edit(client, query, text: str, **kwargs):
     chat_id = query.message.chat.id
     return await client.send_message(chat_id, text, **kwargs)
 
+_CLONE_PANEL_ACTIONS = ("stats", "users", "groups", "broadcast",
+                        "bc_send", "bc_send_users", "bc_send_groups",
+                        "bc_send_active", "bc_sched", "bc_cancel",
+                        "bc_stop", "redeem", "rcnew", "back", "refresh")
+_CLONE_PANEL_PREFIXES = ("groups:", "rcscope:", "rcgroup:", "rcuses:",
+                         "rcexp:", "rchist:", "rcdel:", "rcscopeedit:",
+                         "rcsetgroup:", "rcsetg:", "rcset:")
+
+
+def _clone_panel_allowed(action: str) -> bool:
+    return (action in _CLONE_PANEL_ACTIONS
+            or action.startswith(_CLONE_PANEL_PREFIXES))
+
+
 @app.on_callback_query(filters.regex(r"^own:"))
 async def owner_callbacks(client: Client, query):
-    if query.from_user is None or query.from_user.id != OWNER_ID:
+    if query.from_user is None or not _can_manage(query.from_user.id):
         await query.answer("Sirf owner ke liye hai 🙂", show_alert=True)
         return
     action = query.data.split(":", 1)[1]
+    _ACTOR_VAR.set(query.from_user.id)
+    if not _is_main_owner(query.from_user.id) and not _clone_panel_allowed(action):
+        # Clone owner ko sirf users/groups/broadcast/redeem — AI keys,
+        # prompt, toggles, coins, backup sab main owner ke paas.
+        await query.answer("Ye sirf main owner ke liye hai 🙂", show_alert=True)
+        return
     # v2.6.72: answer ek hi baar (double-answer QUERY_ID_INVALID
     # nigal jata tha); slow branches khud pehle answer karte hain.
     query = _OnceAnswerQuery(query)
@@ -18928,23 +19228,24 @@ async def owner_callbacks(client: Client, query):
             for uid, u in ordered:
                 banned = " 🚫" if u.get("banned") else ""
                 lines.append(f"• {u.get('name') or uid} — {fmt_coins(u.get('coins', 0))}{banned}")
-            lines.append("\nBan karne ke liye 'Ban user' dabao aur user ID bhejo.")
-            await _panel_edit(client, query, 
+            _urows = []
+            if _is_main_owner(query.from_user.id):
+                lines.append("\nBan karne ke liye 'Ban user' dabao aur user ID bhejo.")
+                _urows.append([InlineKeyboardButton("🚫 Ban user", callback_data="own:ban"),
+                               InlineKeyboardButton("✅ Unban user", callback_data="own:unban")])
+            _urows.append([InlineKeyboardButton("⬅️ Back", callback_data="own:back")])
+            await _panel_edit(client, query,
                 "\n".join(lines),
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🚫 Ban user", callback_data="own:ban"),
-                     InlineKeyboardButton("✅ Unban user", callback_data="own:unban")],
-                    [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
-                ]),
+                reply_markup=InlineKeyboardMarkup(_urows),
             )
         elif action == "ban":
-            OWNER_PENDING[OWNER_ID] = "ban"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "ban"
             await _panel_edit(client, query, 
                 "🚫 Ban karne ke liye user ki ID bhejo (jaise: 123456789).\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "unban":
-            OWNER_PENDING[OWNER_ID] = "unban"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "unban"
             await _panel_edit(client, query, 
                 "✅ Unban karne ke liye user ki ID bhejo.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -19157,7 +19458,7 @@ async def owner_callbacks(client: Client, query):
             ])
             await _panel_edit(client, query, "🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
         elif action == "broadcast":
-            OWNER_PENDING[OWNER_ID] = "broadcast"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "broadcast"
             await _panel_edit(client, query, 
                 "📢 **Broadcast** — announcement ka text bhejo.\nYe sab users (DM) aur sab groups me jayega.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -19173,19 +19474,19 @@ async def owner_callbacks(client: Client, query):
             await _bc_start_send(query, "active")
         elif action == "bc_sched":
             # v2.6.39: schedule this draft instead of sending it now.
-            if OWNER_ID not in _BC_DRAFT and OWNER_ID not in _BC_MEDIA_DRAFT:
+            if _pkey(query.from_user.id) not in _BC_DRAFT and _pkey(query.from_user.id) not in _BC_MEDIA_DRAFT:
                 await query.answer("Preview expire ho gaya — dobara bhejo 🙂", show_alert=True)
                 return
-            OWNER_PENDING[OWNER_ID] = "bc_schedule"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "bc_schedule"
             await _panel_edit(client, query, 
                 "⏰ **Broadcast schedule karo** — kab bhejna hai?\n"
                 "• Minute me: `30` (30 min baad)\n• Time: `18:30` (aaj 6:30 baje, nahi to kal)\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
         elif action == "bc_cancel":
-            _BC_DRAFT.pop(OWNER_ID, None)
-            _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
-            OWNER_PENDING.pop(OWNER_ID, None)
+            _BC_DRAFT.pop(_pkey(query.from_user.id), None)
+            _BC_MEDIA_DRAFT.pop(_pkey(query.from_user.id), None)
+            OWNER_PENDING.pop(_pkey(query.from_user.id), None)
             await _panel_edit(client, query, 
                 "📢 Broadcast cancel kar diya 🙂",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -19303,7 +19604,7 @@ async def owner_callbacks(client: Client, query):
             await _panel_edit(client, query, _owner_key_text(),
                                           reply_markup=_owner_key_keyboard())
         elif action == "key_edit":
-            OWNER_PENDING[OWNER_ID] = "key"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "key"
             await _panel_edit(client, query, 
                 f"🔑 **{AI_PROVIDERS[ai_provider()]['label']} ki API key bhejo** — poori key ek message me.\n"
                 "Key save hote hi tumhara ye message delete kar dungi, aur key kabhi poori dikhai nahi jayegi 🙂\n/cancel se rok sakte ho.",
@@ -19320,7 +19621,7 @@ async def owner_callbacks(client: Client, query):
             await _panel_edit(client, query, _owner_prompt_text(),
                                           reply_markup=_owner_prompt_keyboard())
         elif action == "prompt_edit":
-            OWNER_PENDING[OWNER_ID] = "prompt"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "prompt"
             await _panel_edit(client, query, 
                 "✏️ **System Prompt badlo** — Chulbuli ko kaisa bolna/chalna chahiye, wo yahan likh ke bhejo.\n"
                 "Kam se kam 20 characters ka prompt bhejo.\n/cancel se rok sakte ho.",
@@ -19333,7 +19634,7 @@ async def owner_callbacks(client: Client, query):
             await _panel_edit(client, query, _owner_prompt_text(),
                                           reply_markup=_owner_prompt_keyboard())
         elif action == "give":
-            OWNER_PENDING[OWNER_ID] = "give"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "give"
             await _panel_edit(client, query, 
                 "💰 **Coins do** — `<user_id> <amount>` bhejo, jaise: `123456789 500`.\n/cancel se rok sakte ho.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
@@ -19373,7 +19674,7 @@ async def owner_callbacks(client: Client, query):
         elif action == "fj":
             await _panel_edit(client, query, _fj_text(), reply_markup=_fj_keyboard())
         elif action == "fjchan":
-            OWNER_PENDING[OWNER_ID] = "fjchan"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "fjchan"
             await _panel_edit(client, query, 
                 "🔒 **Force-join channel add karo** — channel ka username, link ya ID bhejo.\n"
                 "Jaise: `@channelname`, `https://t.me/channelname`, ya `-1001234567890`.\n"
@@ -19442,7 +19743,7 @@ async def owner_callbacks(client: Client, query):
         elif action.startswith("rcuses:"):
             arg = action.split(":", 1)[1]
             if arg == "custom":
-                OWNER_PENDING[OWNER_ID] = "rc_uses"
+                OWNER_PENDING[_pkey(query.from_user.id)] = "rc_uses"
                 await _panel_edit(client, query,
                     "✏️ Kitne users? Number bhej do, jaise `20` 🙂\n/cancel se rok sakte ho.",
                     reply_markup=InlineKeyboardMarkup(
@@ -19460,7 +19761,7 @@ async def owner_callbacks(client: Client, query):
                 _RC_DRAFT["expiry_secs"] = max(0, int(action.split(":", 1)[1]))
             except ValueError:
                 _RC_DRAFT["expiry_secs"] = 0
-            OWNER_PENDING[OWNER_ID] = "rc_amount"
+            OWNER_PENDING[_pkey(query.from_user.id)] = "rc_amount"
             await _panel_edit(client, query,
                 f"🎟️ {_rc_draft_text()}\n\nAb coins bhejo, jaise `5000`\n"
                 "Apna code naam chahiye to aise: `5000 SANJI100` 🙂\n/cancel se rok sakte ho.",
@@ -19547,16 +19848,27 @@ async def owner_callbacks(client: Client, query):
                 await _panel_edit(client, query, 
                     _logs_text(_lpage),
                     reply_markup=_logs_keyboard(_lpage))
+        elif action == "clones" or action == "clonelimit" or action.startswith(
+                ("cloneinfo:", "clonetoggle:", "clonedel:")):
+            await _owner_clones_action(client, query, action)
         elif action in ("back", "refresh"):
-            OWNER_PENDING.pop(OWNER_ID, None)
+            OWNER_PENDING.pop(_pkey(query.from_user.id), None)
             _RC_DRAFT.clear()
-            await _panel_edit(client, query, owner_panel_text(), reply_markup=owner_keyboard())
+            if _is_main_owner(query.from_user.id):
+                await _panel_edit(client, query, owner_panel_text(), reply_markup=owner_keyboard())
+            else:
+                await _panel_edit(client, query, _clone_panel_text(),
+                                  reply_markup=_clone_panel_keyboard())
         else:
             # Purane panel message ka button jo ab hai hi nahi —
             # chup mat raho, naya panel khol do.
             log_event(f"panel unknown action: {action}")
-            await _panel_edit(client, query, owner_panel_text(),
-                              reply_markup=owner_keyboard())
+            if _is_main_owner(query.from_user.id):
+                await _panel_edit(client, query, owner_panel_text(),
+                                  reply_markup=owner_keyboard())
+            else:
+                await _panel_edit(client, query, _clone_panel_text(),
+                                  reply_markup=_clone_panel_keyboard())
         await query.answer()
     except Exception as exc:  # noqa: BLE001
         # v2.6.72: chup-chaap mat niglo — log + owner ko saaf batao.
@@ -19572,18 +19884,25 @@ async def owner_callbacks(client: Client, query):
 
 
 async def handle_owner_pending(message: Message) -> bool:
-    """Owner's follow-up message for ban/unban/broadcast. True if consumed."""
-    if message.from_user is None or message.from_user.id != OWNER_ID:
+    """Owner's follow-up message for ban/unban/broadcast. True if consumed.
+    Clone owner ke liye sirf broadcast/redeem pending chalte hain."""
+    if message.from_user is None or not _can_manage(message.from_user.id):
         return False
-    pending = OWNER_PENDING.get(OWNER_ID)
+    uid = message.from_user.id
+    _ACTOR_VAR.set(uid)
+    pending = OWNER_PENDING.get(_pkey(uid))
+    if pending and not _is_main_owner(uid) and not (
+            pending in ("broadcast", "bc_preview", "bc_schedule",
+                        "rc_uses", "rc_amount")):
+        return False
     if not pending:
         return False
     text = (message.text or "").strip()
     if text.startswith("/cancel"):
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         _RC_DRAFT.clear()
-        _BC_DRAFT.pop(OWNER_ID, None)
-        _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
+        _BC_DRAFT.pop(_pkey(uid), None)
+        _BC_MEDIA_DRAFT.pop(_pkey(uid), None)
         await safe_reply(message, "Cancel kar diya 🙂")
         return True
     if text.startswith("/"):
@@ -19592,7 +19911,7 @@ async def handle_owner_pending(message: Message) -> bool:
         if len(text) < 20:
             await safe_reply(message, "Prompt thoda chhota hai — kam se kam 20 characters ka prompt bhejo 🙂\n/cancel se rok sakte ho.")
             return True
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         DATA["ai_system"] = text
         save_data()
         await safe_reply(message, f"✏️ System prompt badal diya 🙂\n\n{text[:200]}")
@@ -19601,7 +19920,7 @@ async def handle_owner_pending(message: Message) -> bool:
         if len(text) < 10:
             await safe_reply(message, "Key bahut chhoti hai — poori API key bhejo 🙂\n/cancel se rok sakte ho.")
             return True
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         provider = ai_provider()
         DATA.setdefault("ai_keys", {})[provider] = text
         save_data()
@@ -19618,7 +19937,7 @@ async def handle_owner_pending(message: Message) -> bool:
             await safe_reply(message, f"⚠️ Key save ho gayi (****{text[-4:]}) par ye {AI_PROVIDERS[provider]['label']} ki key jaisi nahi lag rahi — format check karke sahi key bhejo, warna AI isse nahi chalegi 🙂")
         return True
     if pending == "fjchan":
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         ref = text.strip()
         if "t.me/" in ref:
             ref = ref.split("t.me/")[-1].strip("/").split("/")[0].split("?")[0]
@@ -19664,13 +19983,13 @@ async def handle_owner_pending(message: Message) -> bool:
             await safe_reply(message, "Sirf number bhejo, jaise `20` 🙂\n/cancel se rok sakte ho.")
             return True
         _RC_DRAFT["uses"] = uses
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         await safe_reply(message, "⏳ Code ka time limit kitna rakhu? 👇",
                          reply_markup=_rc_expiry_keyboard())
         return True
     if pending == "rc_amount":
         parts = text.split()
-        amount = parse_amount(parts[0], get_user(OWNER_ID)) if parts else None
+        amount = parse_amount(parts[0], get_user(uid)) if parts else None
         if amount is None or amount <= 0:
             await safe_reply(message, "Coins number me bhejo, jaise `5000` ya `5000 SANJI100` 🙂\n/cancel se rok sakte ho.")
             return True
@@ -19684,7 +20003,7 @@ async def handle_owner_pending(message: Message) -> bool:
         if err:
             await safe_reply(message, err + "\nDobara bhejo ya /cancel karo.")
             return True
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         _RC_DRAFT.clear()
         entry = DATA["gift_codes"][code]
         await safe_reply(message,
@@ -19702,7 +20021,7 @@ async def handle_owner_pending(message: Message) -> bool:
         except (ValueError, IndexError):
             await safe_reply(message, "Format: `<user_id> <amount>` — jaise `123456789 500` 🙂")
             return True
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         u = get_user(uid)
         new_bal = add_coins(u, amount)
         save_data()
@@ -19714,11 +20033,11 @@ async def handle_owner_pending(message: Message) -> bool:
         if run_at is None:
             await safe_reply(message, "Time samajh nahi aaya 🙂 Minute me number bhejo (jaise `30`) ya time `18:30` jaise.\n/cancel se rok sakte ho.")
             return True
-        media = _BC_MEDIA_DRAFT.pop(OWNER_ID, None) or {}
-        item = {"text": _BC_DRAFT.pop(OWNER_ID, ""),
+        media = _BC_MEDIA_DRAFT.pop(_pkey(uid), None) or {}
+        item = {"text": _BC_DRAFT.pop(_pkey(uid), ""),
                 "kind": media.get("kind", "text"), "file_id": media.get("file_id"),
                 "targets": "all", "run_at": run_at, "created": int(time.time())}
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         DATA.setdefault("scheduled_broadcasts", []).append(item)
         save_data()
         when = datetime.fromtimestamp(run_at).strftime("%d %b, %H:%M")
@@ -19730,13 +20049,13 @@ async def handle_owner_pending(message: Message) -> bool:
         # v2.6.38: text milte hi bhejo mat — pehle preview + confirm. The
         # announcement goes out only when the owner taps ✅ Bhejo.
         # v2.6.39: a fresh text draft drops any stale media draft.
-        _BC_DRAFT[OWNER_ID] = text
-        _BC_MEDIA_DRAFT.pop(OWNER_ID, None)
-        OWNER_PENDING[OWNER_ID] = "bc_preview"
-        await safe_reply(message, _bc_preview_text(), reply_markup=_bc_preview_keyboard())
+        _BC_DRAFT[_pkey(uid)] = text
+        _BC_MEDIA_DRAFT.pop(_pkey(uid), None)
+        OWNER_PENDING[_pkey(uid)] = "bc_preview"
+        await safe_reply(message, _bc_preview_text(uid), reply_markup=_bc_preview_keyboard())
         return True
     if pending in ("ban", "unban"):
-        OWNER_PENDING.pop(OWNER_ID, None)
+        OWNER_PENDING.pop(_pkey(uid), None)
         try:
             uid = int(text)
         except ValueError:
@@ -20465,6 +20784,8 @@ async def private_text_handler(client: Client, message: Message):
     _music_schedule_startup()
     _schedule_background_tasks()
     _schedule_peer_cache_population()
+    if await handle_clone_pending(message):
+        return
     if await handle_owner_pending(message):
         return
     if await handle_mathquiz_answer(message):
@@ -20507,9 +20828,9 @@ async def private_media_handler(client: Client, message: Message):
     """Owner's photo/video while a broadcast draft is open (v2.6.39 media
     broadcast) — the photo/video becomes the announcement, its caption the
     announcement text. Any other photo/video in DM is ignored."""
-    if message.from_user is None or message.from_user.id != OWNER_ID:
+    if message.from_user is None or not _can_manage(message.from_user.id):
         return
-    if OWNER_PENDING.get(OWNER_ID) != "broadcast":
+    if OWNER_PENDING.get(_pkey(message.from_user.id)) != "broadcast":
         return
     photo = getattr(message, "photo", None)
     video = getattr(message, "video", None)
@@ -20519,10 +20840,586 @@ async def private_media_handler(client: Client, message: Message):
         kind, file_id = "video", video.file_id
     else:
         return
-    _BC_DRAFT[OWNER_ID] = (getattr(message, "caption", None) or "").strip()
-    _BC_MEDIA_DRAFT[OWNER_ID] = {"kind": kind, "file_id": file_id}
-    OWNER_PENDING[OWNER_ID] = "bc_preview"
-    await safe_reply(message, _bc_preview_text(), reply_markup=_bc_preview_keyboard())
+    _uid = message.from_user.id
+    _BC_DRAFT[_pkey(_uid)] = (getattr(message, "caption", None) or "").strip()
+    _BC_MEDIA_DRAFT[_pkey(_uid)] = {"kind": kind, "file_id": file_id}
+    OWNER_PENDING[_pkey(_uid)] = "bc_preview"
+    await safe_reply(message, _bc_preview_text(_uid), reply_markup=_bc_preview_keyboard())
+
+
+# ---------------------------------------------------------------------------
+# Clone Bot (v2.6.80, Sanji): koi bhi user apna BotFather token dekar
+# apna Chulbuli clone chala sakta hai — same code, isliye main bot ka
+# har update clones me apne aap aata hai. Clone owner ko sirf apne bot
+# ke users/DM/groups dekhna, broadcast aur redeem code — bas. AI keys,
+# system prompt, toggles, coins, backup sirf main owner (Sanji) ke
+# paas, aur Sanji ko har clone par full control hai. Har clone ka data
+# alag file me hai. Clone ke /start aur help me main bot ka credit
+# hamesha rehta hai, clone owner use hata nahi sakta.
+# ---------------------------------------------------------------------------
+_CLONE_PENDING: dict = {}   # uid -> True (token ka intezaar)
+_CLONES_RESTORED = False
+_TOKEN_RE = re.compile(r"^\d{6,}:[A-Za-z0-9_\-]{30,}$")
+
+
+def _clone_registry() -> dict:
+    """Registry hamesha MAIN data me (clone data me kabhi nahi)."""
+    return _main_data().setdefault("clones", {})
+
+
+def _clone_limit() -> int:
+    try:
+        return max(0, int(_main_data().get("clone_limit", 2)))
+    except (TypeError, ValueError):
+        return 2
+
+
+def _save_main_data() -> None:
+    token = _CTX_VAR.set(_MAIN_CTX)
+    try:
+        save_data()
+    finally:
+        _CTX_VAR.reset(token)
+
+
+def _clone_data_file(bot_id) -> str:
+    base = os.path.dirname(os.path.abspath(DATA_FILE))
+    return os.path.join(base, "clones", f"{int(bot_id)}.json")
+
+
+def _my_clones(uid: int) -> list:
+    """[(bot_id str, entry)] — Sanji ko saare, baaki ko sirf apne."""
+    out = []
+    for bid, entry in _clone_registry().items():
+        if _is_main_owner(uid) or int(entry.get("owner_id") or 0) == int(uid):
+            out.append((str(bid), entry))
+    out.sort(key=lambda kv: kv[1].get("created", 0))
+    return out
+
+
+def _botapi_get_me(token: str) -> dict:
+    """Bot API getMe — token sahi hai ya nahi, bot ka id/username.
+    Token kabhi log nahi hota."""
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/getMe",
+        headers={"Content-Type": "application/json"}, method="GET")
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    if not body.get("ok"):
+        raise RuntimeError(body.get("description") or "getMe failed")
+    return body.get("result") or {}
+
+
+async def _validate_bot_token(token: str):
+    """(bot_id, username, error) — galat token par saaf error."""
+    token = (token or "").strip()
+    if not _TOKEN_RE.match(token):
+        return 0, "", ("ye token sahi nahi lag raha 🙂 BotFather se mila "
+                       "poora token bhejo, aisa hota hai: "
+                       "`123456789:AAE...`")
+    if token == BOT_TOKEN:
+        return 0, "", "ye to main Chulbuli ka hi token hai 🙂 apne naye bot ka token bhejo"
+    try:
+        me = await asyncio.to_thread(_botapi_get_me, token)
+    except Exception:  # noqa: BLE001 — token galat/revoke ho sakta hai
+        return 0, "", ("token kaam nahi kar raha 🙂 BotFather me check karo "
+                       "token sahi hai ya naya token bana kar bhejo")
+    bot_id = int(me.get("id") or 0)
+    if not bot_id:
+        return 0, "", "token se bot nahi mila 🙂 dusra token try karo"
+    return bot_id, (me.get("username") or ""), ""
+
+
+def _clone_ctx_for(bot_id, entry: dict) -> BotCtx:
+    bid = str(int(bot_id))
+    ctx = _CLONE_CTXS.get(bid)
+    if ctx is None:
+        path = _clone_data_file(bid)
+        ctx = BotCtx(bid, load_data(path), path,
+                     token=entry.get("token", ""),
+                     clone_owner=int(entry.get("owner_id") or 0),
+                     username=entry.get("username", ""),
+                     bot_id=int(bid))
+        # Clone data me registry/keys kabhi nahi ghusne chahiye.
+        ctx.data.pop("clones", None)
+        ctx.data["ai_keys"] = {}
+        _CLONE_CTXS[bid] = ctx
+    else:
+        ctx.token = entry.get("token", ctx.token)
+        ctx.clone_owner = int(entry.get("owner_id") or 0)
+        ctx.username = entry.get("username", ctx.username)
+    return ctx
+
+
+def _wrap_clone_handler(ctx: BotCtx, callback):
+    @functools.wraps(callback)
+    async def wrapper(client, update, *args):
+        token = _CTX_VAR.set(ctx)
+        try:
+            return await callback(client, update, *args)
+        finally:
+            _CTX_VAR.reset(token)
+    return wrapper
+
+
+def _attach_clone_handlers(ctx: BotCtx, client) -> int:
+    """Main client ke saare handlers clone par copy — same code, isliye
+    main ka har update clone me apne aap. Handler crash clone tak hi
+    rehta hai, main bot nahi girta."""
+    count = 0
+    for group, handlers in list(_MAIN_CLIENT.dispatcher.groups.items()):
+        for handler in list(handlers):
+            wrapped = _wrap_clone_handler(ctx, handler.callback)
+            try:
+                client.add_handler(
+                    type(handler)(wrapped, getattr(handler, "filters", None)),
+                    group)
+                count += 1
+            except Exception as exc:  # noqa: BLE001
+                print(f"[chulbuli] clone handler copy fail "
+                      f"({type(handler).__name__}): {type(exc).__name__}")
+    return count
+
+
+async def _start_clone(bot_id) -> tuple:
+    """(ok, error) — clone client chalu karo. Fail ho to main safe."""
+    bid = str(int(bot_id))
+    entry = _clone_registry().get(bid)
+    if not entry:
+        return False, "ye clone mila hi nahi 🙂"
+    ctx = _clone_ctx_for(bid, entry)
+    if ctx.running and ctx.client is not None:
+        return True, ""
+    client = Client(
+        f"chulbuli-clone-{bid}", api_id=API_ID, api_hash=API_HASH,
+        bot_token=entry.get("token", ""), proxy=_proxy_settings(),
+        in_memory=True)
+    ctx.client = client
+    _attach_clone_handlers(ctx, client)
+    await asyncio.sleep(0.05)  # dispatcher tasks flush
+    try:
+        await client.start()
+    except Exception as exc:  # noqa: BLE001
+        ctx.client = None
+        ctx.running = False
+        print(f"[chulbuli] clone @{ctx.username} start fail: "
+              f"{type(exc).__name__}")
+        return False, ("bot chalu nahi ho paya 🙂 token BotFather me "
+                       "check karo, phir Manage My Bots se Start dabao")
+    ctx.running = True
+    entry["enabled"] = True
+    entry["last_error"] = ""
+    _save_main_data()
+    print(f"[chulbuli] clone @{ctx.username} ({bid}) chalu ho gaya")
+    return True, ""
+
+
+async def _stop_clone(bot_id, keep_enabled: bool = False) -> None:
+    bid = str(int(bot_id))
+    ctx = _CLONE_CTXS.get(bid)
+    if ctx is not None and ctx.client is not None:
+        try:
+            await ctx.client.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        ctx.client = None
+        ctx.running = False
+    entry = _clone_registry().get(bid)
+    if entry is not None and not keep_enabled:
+        entry["enabled"] = False
+        _save_main_data()
+
+
+async def _restore_clones() -> None:
+    """Restart ke baad saare enabled clones wapas chalu (tokens main
+    data me save hain). Ek clone fail ho to baaki aur main safe."""
+    global _CLONES_RESTORED
+    if _CLONES_RESTORED:
+        return
+    _CLONES_RESTORED = True
+    for bid, entry in list(_clone_registry().items()):
+        if not entry.get("enabled", True):
+            continue
+        try:
+            ok, _err = await _start_clone(bid)
+            if not ok:
+                entry["last_error"] = "start fail"
+                _save_main_data()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] clone restore fail {bid}: {type(exc).__name__}")
+
+
+async def _create_clone(owner_uid: int, token: str):
+    """(bot_id, username, error) — limit, duplicate aur token check ke
+    saath clone banao aur chalu karo."""
+    bot_id, username, err = await _validate_bot_token(token)
+    if err:
+        return 0, "", err
+    registry = _clone_registry()
+    if str(bot_id) in registry:
+        return 0, "", (f"@{username} pehle se clone bana hua hai 🙂 "
+                       "Manage My Bots me dekho")
+    if not _is_main_owner(owner_uid):
+        mine = [e for e in registry.values()
+                if int(e.get("owner_id") or 0) == int(owner_uid)]
+        if len(mine) >= _clone_limit():
+            return 0, "", (f"tum {_clone_limit()} clone bana chuke ho, "
+                           "itni hi limit hai 🙂 purana delete karke naya banao")
+    registry[str(bot_id)] = {
+        "token": token.strip(), "username": username,
+        "owner_id": int(owner_uid), "created": int(time.time()),
+        "enabled": True, "last_error": ""}
+    _save_main_data()
+    ok, start_err = await _start_clone(bot_id)
+    if not ok:
+        return bot_id, username, start_err
+    return bot_id, username, ""
+
+
+def _clone_stats(bot_id) -> tuple:
+    """(dm_users, groups, running) — clone ke apne data se."""
+    bid = str(int(bot_id))
+    entry = _clone_registry().get(bid) or {}
+    ctx = _clone_ctx_for(bid, entry)
+    users = ctx.data.get("users", {}) or {}
+    dm = sum(1 for u in users.values() if isinstance(u, dict) and u.get("dm"))
+    return dm, len(ctx.data.get("chats", {}) or {}), bool(ctx.running)
+
+
+def _clone_panel_text() -> str:
+    ctx = cur_ctx()
+    dm, groups, _running = _clone_stats(ctx.bot_id) if ctx.is_clone else (0, 0, False)
+    return (f"🛠️ **My Bot Panel** — @{ctx.username}\n\n"
+            f"💬 DM Users: {dm} | 👥 Groups: {groups}\n"
+            f"💕 Version: {VERSION}\n\n"
+            "Tum apne bot ke users/groups dekh sakte ho, broadcast bhej "
+            "sakte ho aur redeem code bana sakte ho 🙂\n"
+            f"💕 Main bot: @{MAIN_BOT_USERNAME}")
+
+
+def _clone_panel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📊 Stats", callback_data="own:stats"),
+         InlineKeyboardButton("👥 Users", callback_data="own:users")],
+        [InlineKeyboardButton("👥 Groups", callback_data="own:groups")],
+        [InlineKeyboardButton("📢 Broadcast", callback_data="own:broadcast"),
+         InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem")],
+        _credit_button_row(),
+        [InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
+    ])
+
+
+def _manage_text(uid: int) -> str:
+    mine = _my_clones(uid)
+    lines = ["🗂️ **Manage My Bots**\n"]
+    if not mine:
+        lines.append("Abhi tumhara koi clone bot nahi hai 🙂\n"
+                     "🤖 Clone Bot dabao aur apne bot ka token bhejo, "
+                     "Chulbuli us par chal jayegi!")
+    for bid, entry in mine:
+        dm, groups, running = _clone_stats(bid)
+        status = "🟢 chalu" if running else "🔴 band"
+        owner_note = (f" • owner `{entry.get('owner_id')}`"
+                      if _is_main_owner(uid) else "")
+        lines.append(f"• @{entry.get('username') or bid} — {status}, "
+                     f"💬 {dm} DM users, 👥 {groups} groups{owner_note}")
+    lines.append(f"\n💕 Main bot: @{MAIN_BOT_USERNAME}")
+    return "\n".join(lines)
+
+
+def _manage_keyboard(uid: int) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton("🤖 Clone Bot", callback_data="clone:new")]]
+    for bid, entry in _my_clones(uid)[:10]:
+        rows.append([InlineKeyboardButton(
+            f"🤖 @{entry.get('username') or bid}",
+            callback_data=f"clone:info:{bid}")])
+    rows.append([InlineKeyboardButton("🏠 Menu", callback_data="menu:home")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _clone_info_text(bot_id) -> str:
+    bid = str(int(bot_id))
+    entry = _clone_registry().get(bid) or {}
+    dm, groups, running = _clone_stats(bid)
+    created = entry.get("created") or 0
+    when = (datetime.fromtimestamp(int(created)).strftime("%d %b %Y")
+            if created else "?")
+    return (f"🤖 **@{entry.get('username') or bid}**\n\n"
+            f"Status: {'🟢 chalu hai' if running else '🔴 band hai'}\n"
+            f"💬 DM Users: {dm}\n👥 Groups: {groups}\n"
+            f"📅 Clone bana: {when}\n💕 Version: {VERSION}\n\n"
+            "Apne bot me jaakar /start karo — wahan My Bot Panel se "
+            "users, broadcast aur redeem code milega 🙂\n"
+            f"💕 Main bot: @{MAIN_BOT_USERNAME}")
+
+
+def _clone_info_keyboard(bot_id) -> InlineKeyboardMarkup:
+    bid = str(int(bot_id))
+    _dm, _groups, running = _clone_stats(bid)
+    toggle = (InlineKeyboardButton("⏸️ Band karo", callback_data=f"clone:stop:{bid}")
+              if running else
+              InlineKeyboardButton("▶️ Chalu karo", callback_data=f"clone:start:{bid}"))
+    return InlineKeyboardMarkup([
+        [toggle,
+         InlineKeyboardButton("🗑️ Delete", callback_data=f"clone:delq:{bid}")],
+        [InlineKeyboardButton("⬅️ Manage My Bots", callback_data="clone:manage")],
+    ])
+
+
+def _clone_owned_by(uid: int, bot_id) -> bool:
+    entry = _clone_registry().get(str(int(bot_id))) or {}
+    return _is_main_owner(uid) or int(entry.get("owner_id") or 0) == int(uid)
+
+
+@app.on_callback_query(filters.regex(r"^clone:"))
+async def clone_callbacks(client: Client, query):
+    if query.from_user is None or is_banned(query.from_user.id):
+        try:
+            await query.answer("🚫", show_alert=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    uid = query.from_user.id
+    _ACTOR_VAR.set(uid)
+    action = query.data.split(":", 1)[1]
+    try:
+        if action == "new":
+            if not _is_main_owner(uid) and len(_my_clones(uid)) >= _clone_limit():
+                await query.answer(
+                    f"Tum {_clone_limit()} clone bana chuke ho, itni hi "
+                    "limit hai 🙂", show_alert=True)
+                return
+            _CLONE_PENDING[uid] = True
+            await _safe_edit(
+                query.message,
+                "🤖 **Clone Bot banao**\n\n"
+                "1. Telegram me @BotFather kholo\n"
+                "2. /newbot bhejo, bot ka naam aur username rakho\n"
+                "3. BotFather jo token dega, wo yahan bhej do\n\n"
+                "Token milte hi tumhare bot par Chulbuli chal jayegi 💕\n"
+                "Tumhe apne bot ke users/groups, broadcast aur redeem "
+                "code ka control milega.\n"
+                "Token kisi aur ko mat dena. Rukna ho to `cancel` likho 🙂",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("⬅️ Back", callback_data="clone:manage")]]))
+        elif action == "manage":
+            _CLONE_PENDING.pop(uid, None)
+            await _safe_edit(query.message, _manage_text(uid),
+                             reply_markup=_manage_keyboard(uid))
+        elif action.startswith(("info:", "start:", "stop:", "delq:", "delok:")):
+            kind, _sep, bid = action.partition(":")
+            if not bid.isdigit() or not _clone_owned_by(uid, bid):
+                await query.answer("Ye bot tumhara nahi hai 🙂", show_alert=True)
+                return
+            if kind == "info":
+                await _safe_edit(query.message, _clone_info_text(bid),
+                                 reply_markup=_clone_info_keyboard(bid))
+            elif kind == "start":
+                await query.answer("Chalu kar rahi hun…")
+                ok, err = await _start_clone(bid)
+                await _safe_edit(
+                    query.message,
+                    _clone_info_text(bid) + ("" if ok else f"\n\n❌ {err}"),
+                    reply_markup=_clone_info_keyboard(bid))
+                return
+            elif kind == "stop":
+                await _stop_clone(bid)
+                await _safe_edit(query.message, _clone_info_text(bid),
+                                 reply_markup=_clone_info_keyboard(bid))
+            elif kind == "delq":
+                entry = _clone_registry().get(bid) or {}
+                await _safe_edit(
+                    query.message,
+                    f"🗑️ **@{entry.get('username') or bid}** delete kar dun?\n"
+                    "Bot band ho jayega aur uska data bhi hat jayega. "
+                    "Pakka hai to neeche dabao 👇",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("🗑️ Haan, delete karo",
+                                              callback_data=f"clone:delok:{bid}")],
+                        [InlineKeyboardButton("⬅️ Nahi, rehne do",
+                                              callback_data=f"clone:info:{bid}")]]))
+            elif kind == "delok":
+                await _stop_clone(bid, keep_enabled=True)
+                _clone_registry().pop(bid, None)
+                _save_main_data()
+                _CLONE_CTXS.pop(bid, None)
+                try:
+                    os.remove(_clone_data_file(bid))
+                except OSError:
+                    pass
+                await _safe_edit(query.message, _manage_text(uid),
+                                 reply_markup=_manage_keyboard(uid))
+        await query.answer()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] clone callback fail: {type(exc).__name__}")
+        try:
+            await query.answer("Kuch gadbad ho gayi, dobara try karo 🙂",
+                               show_alert=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def handle_clone_pending(message: Message) -> bool:
+    """Clone Bot ke baad user ka token wala message. True if consumed.
+    Token wala message turant delete hota hai, token chat me wapas
+    kabhi nahi dikhta."""
+    if message.from_user is None:
+        return False
+    uid = message.from_user.id
+    if not _CLONE_PENDING.get(uid):
+        return False
+    text = (message.text or "").strip()
+    if text.lower() in ("cancel", "/cancel"):
+        _CLONE_PENDING.pop(uid, None)
+        await safe_reply(message, "Clone banana rok diya 🙂",
+                         reply_markup=main_menu_keyboard(uid))
+        return True
+    if text.startswith("/"):
+        return False
+    _CLONE_PENDING.pop(uid, None)
+    try:
+        await message.delete()
+    except Exception:  # noqa: BLE001
+        pass
+    bot_id, username, err = await _create_clone(uid, text)
+    if err and not bot_id:
+        _CLONE_PENDING[uid] = True
+        await safe_reply(message, f"❌ {err}\n\nSahi token bhejo, ya "
+                         "`cancel` likho 🙂")
+        return True
+    if err:
+        await safe_reply(
+            message,
+            f"🤖 @{username} clone ban gaya, par abhi chalu nahi hua: {err}\n"
+            "Manage My Bots se Start dabakar dekho 🙂",
+            reply_markup=_manage_keyboard(uid))
+        return True
+    await safe_reply(
+        message,
+        f"🎉 **Ho gaya!** @{username} par Chulbuli chal gayi 💕\n\n"
+        f"👉 https://t.me/{username} kholo aur /start karo\n"
+        "🛠️ Wahan My Bot Panel se users/groups, broadcast aur redeem "
+        "code milega\n"
+        "👥 Bot ko apne group me add karo, wahan bhi Chulbuli bolegi\n"
+        f"💕 Main bot: @{MAIN_BOT_USERNAME}",
+        reply_markup=_manage_keyboard(uid))
+    if not _is_main_owner(uid):
+        try:
+            await _MAIN_CLIENT.send_message(
+                OWNER_ID,
+                f"🤖 Naya clone bana: @{username} — owner `{uid}` "
+                f"({display_name(message.from_user)})")
+        except Exception:  # noqa: BLE001
+            pass
+    return True
+
+
+@app.on_message(filters.command(["clone", "mybots"]))
+@guarded
+async def cmd_clone(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if message.chat.type != ChatType.PRIVATE:
+        await safe_reply(message, "Clone bot DM me banta hai 🙂 mujhe DM karo")
+        return
+    uid = message.from_user.id
+    if message.command and message.command[0] == "mybots":
+        await safe_reply(message, _manage_text(uid),
+                         reply_markup=_manage_keyboard(uid))
+        return
+    _CLONE_PENDING[uid] = True
+    await safe_reply(
+        message,
+        "🤖 **Clone Bot banao**\n\n@BotFather se /newbot karke jo token "
+        "mile, wo yahan bhej do. Token milte hi tumhare bot par "
+        "Chulbuli chal jayegi 💕 Rukna ho to `cancel` likho 🙂")
+
+
+# --- Sanji ka Owner Panel: saare clones (full control) ---
+def _owner_clones_text() -> str:
+    registry = _clone_registry()
+    lines = [f"🤖 **Clone Bots** — kul {len(registry)} "
+             f"(per user limit: {_clone_limit()})\n"]
+    if not registry:
+        lines.append("Abhi koi clone nahi bana hai 🙂")
+    for bid, entry in list(registry.items())[:15]:
+        dm, groups, running = _clone_stats(bid)
+        lines.append(
+            f"• @{entry.get('username') or bid} — "
+            f"{'🟢 chalu' if running else '🔴 band'}, 💬 {dm}, 👥 {groups}, "
+            f"owner `{entry.get('owner_id')}`")
+    return "\n".join(lines)
+
+
+def _owner_clones_keyboard() -> InlineKeyboardMarkup:
+    rows = []
+    for bid, entry in list(_clone_registry().items())[:10]:
+        _dm, _g, running = _clone_stats(bid)
+        toggle = ("⏸️ Band" if running else "▶️ Chalu")
+        rows.append([
+            InlineKeyboardButton(f"🤖 @{entry.get('username') or bid}",
+                                 callback_data=f"own:cloneinfo:{bid}"),
+            InlineKeyboardButton(toggle,
+                                 callback_data=f"own:clonetoggle:{bid}"),
+            InlineKeyboardButton("🗑️", callback_data=f"own:clonedel:{bid}")])
+    rows.append([InlineKeyboardButton(
+        f"🔢 Per-user limit: {_clone_limit()} (badlo)",
+        callback_data="own:clonelimit")])
+    rows.append([InlineKeyboardButton("⬅️ Back", callback_data="own:back")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _owner_clones_action(client, query, action: str) -> bool:
+    """Owner Panel clone actions. True if handled. Sirf Sanji — gate
+    owner_callbacks me hai, clone owner yahan tak aa hi nahi sakta."""
+    if action == "clones":
+        await _panel_edit(client, query, _owner_clones_text(),
+                          reply_markup=_owner_clones_keyboard())
+        return True
+    if action == "clonelimit":
+        cur = _clone_limit()
+        nxt = {0: 1, 1: 2, 2: 3, 3: 5, 5: 10}.get(cur, 2)
+        _main_data()["clone_limit"] = nxt
+        _save_main_data()
+        await query.answer(f"Per-user clone limit {nxt} kar di ✅",
+                           show_alert=True)
+        await _panel_edit(client, query, _owner_clones_text(),
+                          reply_markup=_owner_clones_keyboard())
+        return True
+    if action.startswith(("cloneinfo:", "clonetoggle:", "clonedel:")):
+        kind, _sep, bid = action.partition(":")
+        if not bid.isdigit() or bid not in _clone_registry():
+            await query.answer("Ye clone mila hi nahi 🙂", show_alert=True)
+            return True
+        if kind == "cloneinfo":
+            await _panel_edit(
+                client, query, _clone_info_text(bid),
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("⬅️ Clone Bots",
+                                         callback_data="own:clones")]]))
+        elif kind == "clonetoggle":
+            _dm, _g, running = _clone_stats(bid)
+            if running:
+                await _stop_clone(bid)
+            else:
+                await _start_clone(bid)
+            await _panel_edit(client, query, _owner_clones_text(),
+                              reply_markup=_owner_clones_keyboard())
+        else:
+            await _stop_clone(bid, keep_enabled=True)
+            _clone_registry().pop(bid, None)
+            _save_main_data()
+            _CLONE_CTXS.pop(bid, None)
+            try:
+                os.remove(_clone_data_file(bid))
+            except OSError:
+                pass
+            await query.answer("Clone delete kar diya 🗑️", show_alert=True)
+            await _panel_edit(client, query, _owner_clones_text(),
+                              reply_markup=_owner_clones_keyboard())
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------

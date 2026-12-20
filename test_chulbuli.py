@@ -12945,7 +12945,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13774,7 +13774,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13801,7 +13801,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13852,7 +13852,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.79", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.80", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -13970,6 +13970,189 @@ async def main():
 
     for _k79 in ("MOON7000", "ALLGRP", "OLDCODE"):
         B.DATA["gift_codes"].pop(_k79, None)
+
+
+    # --- v2.6.80: Clone Bot ---
+    check("v2680 version", B.VERSION == "2.6.80", B.VERSION)
+    check("v2680 dispatch clone/mybots",
+          DISPATCH_MAP.get("clone") == "cmd_clone"
+          and DISPATCH_MAP.get("mybots") == "cmd_clone",
+          str({k: DISPATCH_MAP.get(k) for k in ("clone", "mybots")}))
+    _menu80 = [b.callback_data for row in B.main_menu_keyboard(8001).inline_keyboard
+               for b in row if b.callback_data]
+    check("v2680 menu clone buttons",
+          "clone:new" in _menu80 and "clone:manage" in _menu80, str(_menu80))
+    check("v2680 main par credit nahi", B._credit_line() == "")
+
+    # DATA proxy wapas lagao (tests ne plain dict rakha tha) taaki clone
+    # ctx ka data sach me alag dikhe, jaise production me hota hai.
+    _saved_data80 = B.DATA
+    B._MAIN_CTX.data = _saved_data80
+    B.DATA = B._DataProxy()
+    _saved_getme80 = B._botapi_get_me
+    _saved_start80 = B._start_clone
+    _fake_me80 = {}
+    B._botapi_get_me = lambda tok: _fake_me80[tok]
+    async def _fake_start80(bid):
+        _e = B._clone_registry().get(str(bid)) or {}
+        _c = B._clone_ctx_for(bid, _e)
+        _c.running = True
+        return True, ""
+    B._start_clone = _fake_start80
+    try:
+        _bad80 = await B._validate_bot_token("galat-token")
+        check("v2680 galat token error", bool(_bad80[2]) and _bad80[0] == 0,
+              str(_bad80))
+        _tok1 = "8001001:AAE" + "x" * 32
+        _tok2 = "8001002:AAE" + "y" * 32
+        _tok3 = "8001003:AAE" + "z" * 32
+        _fake_me80[_tok1] = {"id": 8001001, "username": "CloneOneBot"}
+        _fake_me80[_tok2] = {"id": 8001002, "username": "CloneTwoBot"}
+        _fake_me80[_tok3] = {"id": 8001003, "username": "CloneThreeBot"}
+        _c1 = await B._create_clone(8001, _tok1)
+        check("v2680 clone bana", _c1 == (8001001, "CloneOneBot", ""), str(_c1))
+        _cdup = await B._create_clone(8002, _tok1)
+        check("v2680 duplicate clone roka", "pehle se" in _cdup[2], str(_cdup))
+        await B._create_clone(8001, _tok2)
+        _c3 = await B._create_clone(8001, _tok3)
+        check("v2680 limit 2 roka", "limit" in _c3[2], str(_c3))
+        check("v2680 registry main me",
+              "8001001" in B._main_data().get("clones", {}))
+        check("v2680 manage sirf apna",
+              "CloneOneBot" in B._manage_text(8001)
+              and "CloneOneBot" not in B._manage_text(8999)
+              and "CloneOneBot" in B._manage_text(B.OWNER_ID))
+        # data isolation + credit + permission, clone ctx me
+        _ctx80 = B._clone_ctx_for(8001001, B._clone_registry()["8001001"])
+        _tok_ctx80 = B._CTX_VAR.set(_ctx80)
+        try:
+            check("v2680 clone credit line",
+                  "Main bot: @ChulbuliGameBot" in B._credit_line())
+            _kb80 = [b.text for row in B.main_menu_keyboard(8001).inline_keyboard
+                     for b in row]
+            check("v2680 clone menu credit button + My Bot Panel",
+                  any("Main bot: @ChulbuliGameBot" in t for t in _kb80)
+                  and any("My Bot Panel" in t for t in _kb80), str(_kb80))
+            _u80 = B.get_user(8001, "CloneOwner")
+            _u80["coins"] = 777777
+            _u80["dm"] = True
+            B.save_data()
+            _code80, _err80 = B._rc_create(500, 5, scope="dm", custom="CLONEONLY")
+            check("v2680 clone redeem bana", _code80 == "CLONEONLY", str(_err80))
+            # clone owner: allowed panel actions
+            FakeMessage.edits.clear()
+            _msg80 = FakeMessage("panel", uid=8001, chat_id=8001, ctype="private")
+            await B.owner_callbacks(client, FakeCallbackQuery(
+                "own:redeem", uid=8001, message=_msg80))
+            check("v2680 clone owner redeem panel khula",
+                  any("Redeem Codes" in t for _, t, _ in FakeMessage.edits),
+                  str(FakeMessage.edits))
+            FakeMessage.edits.clear()
+            await B.owner_callbacks(client, FakeCallbackQuery(
+                "own:users", uid=8001, message=_msg80))
+            _users_kb80 = str(FakeMessage.edits)
+            check("v2680 clone owner users dekhe, ban button nahi",
+                  "Top DM Users" in _users_kb80 and "own:ban" not in _users_kb80,
+                  _users_kb80[:200])
+            # clone owner: band actions
+            for _act80 in ("own:key", "own:prompt", "own:toggles",
+                           "own:export", "own:give", "own:clones",
+                           "own:betluck", "own:ban"):
+                FakeMessage.edits.clear()
+                _q80 = FakeCallbackQuery(_act80, uid=8001, message=_msg80)
+                await B.owner_callbacks(client, _q80)
+                check(f"v2680 clone owner {_act80} band",
+                      any(a and "main owner" in a for a, _ in _q80.answers)
+                      and not FakeMessage.edits,
+                      str((_q80.answers, FakeMessage.edits))[:200])
+            for _cmd80 in ("/export", "/import", "/addsudo 123"):
+                FakeMessage.outbox.clear()
+                await getattr(B, "cmd_" + _cmd80.split()[0][1:])(
+                    client, FakeMessage(_cmd80, uid=8001, chat_id=8001,
+                                        ctype="private"))
+                check(f"v2680 clone owner {_cmd80} band",
+                      any("sirf owner" in t for _, t in FakeMessage.outbox),
+                      str(FakeMessage.outbox)[:150])
+            # main owner ko clone par bhi full panel
+            FakeMessage.edits.clear()
+            await B.owner_callbacks(client, FakeCallbackQuery(
+                "own:back", uid=B.OWNER_ID, message=_msg80))
+            check("v2680 sanji ko clone par full panel",
+                  any("OWNER PANEL" in t for _, t, _ in FakeMessage.edits),
+                  str(FakeMessage.edits)[:200])
+            # clone /start credit
+            FakeMessage.outbox.clear()
+            await B.cmd_start_help(client, FakeMessage(
+                "/start", uid=8005, chat_id=8005, ctype="private"))
+            check("v2680 clone start credit",
+                  any("Main bot: @ChulbuliGameBot" in t
+                      for _, t in FakeMessage.outbox),
+                  str(FakeMessage.outbox)[:200])
+            # clone broadcast sirf clone ke users ko
+            FakeMessage.outbox.clear()
+            _bc80 = await B.do_broadcast("clone hello", targets="users")
+            _sent80 = [cid for cid, t in FakeMessage.outbox if t == "clone hello"]
+            check("v2680 clone broadcast sirf apne DM users",
+                  _bc80["u_ok"] == 2 and sorted(_sent80) == [8001, 8005],
+                  str((_bc80, _sent80)))
+        finally:
+            B._CTX_VAR.reset(_tok_ctx80)
+        check("v2680 main data alag",
+              B._main_data()["users"].get("8001", {}).get("coins") != 777777
+              and "CLONEONLY" not in B._main_data().get("gift_codes", {}))
+        check("v2680 clone data file alag",
+              os.path.exists(B._clone_data_file(8001001)))
+        # handler copy: saare main handlers clone par, ctx set hota hai
+        class _FakeCloneClient:
+            def __init__(self):
+                self.added = []
+            def add_handler(self, handler, group=0):
+                self.added.append((group, handler))
+        _fc80 = _FakeCloneClient()
+        _n80 = B._attach_clone_handlers(_ctx80, _fc80)
+        check("v2680 handler copy 200+", _n80 >= 200, str(_n80))
+        _seen80 = {}
+        async def _probe80(c, m):
+            _seen80["key"] = B.cur_ctx().key
+        _wrapped80 = B._wrap_clone_handler(_ctx80, _probe80)
+        await _wrapped80(client, _msg80)
+        check("v2680 wrapper ctx set", _seen80.get("key") == "8001001"
+              and B.cur_ctx().key == "main", str(_seen80))
+        # token pending: message delete, token reply me nahi
+        B._CLONE_PENDING[8007] = True
+        _fake_me80["8001007:AAE" + "w" * 32] = {"id": 8001007,
+                                                 "username": "PendingBot"}
+        FakeMessage.outbox.clear()
+        _handled80 = await B.handle_clone_pending(FakeMessage(
+            "8001007:AAE" + "w" * 32, uid=8007, chat_id=8007,
+            ctype="private"))
+        check("v2680 token pending clone bana, token reply me nahi",
+              _handled80
+              and any("PendingBot" in t for _, t in FakeMessage.outbox)
+              and not any("AAE" + "w" * 10 in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox)[:300])
+        # owner panel clones list
+        FakeMessage.edits.clear()
+        await B.owner_callbacks(client, FakeCallbackQuery(
+            "own:clones", uid=B.OWNER_ID,
+            message=FakeMessage("panel", uid=B.OWNER_ID,
+                                chat_id=B.OWNER_ID, ctype="private")))
+        check("v2680 owner clones list",
+              any("Clone Bots" in t and "CloneOneBot" in t
+                  for _, t, _ in FakeMessage.edits),
+              str(FakeMessage.edits)[:200])
+    finally:
+        B._botapi_get_me = _saved_getme80
+        B._start_clone = _saved_start80
+        for _bid80 in ("8001001", "8001002", "8001007"):
+            B._clone_registry().pop(_bid80, None)
+            B._CLONE_CTXS.pop(_bid80, None)
+            try:
+                os.remove(B._clone_data_file(int(_bid80)))
+            except OSError:
+                pass
+        B._CLONE_PENDING.clear()
+        B.DATA = _saved_data80
 
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
