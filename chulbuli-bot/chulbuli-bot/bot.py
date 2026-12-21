@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.88"
+VERSION = "2.6.89"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -8368,45 +8368,207 @@ def is_name_call(text: str) -> bool:
 
 # ---------------------------------------------------------------------------
 # v2.6.65 — auto greeting reply (Sanji: "wo automatically reply kare
-# agar user hii hi helo hello es jese msg kare group me"). Pure
-# greeting (sirf greeting shabd, koi sawal/extra baat nahi) pe group
-# me bina naam liye bhi jawab jata hai — AI se, na mile to canned
-# pool se (chat_reply_ai ka normal flow). Spam rokne ko per-user
-# 5-min + per-group 15-sec cooldown: wahi user hi-hi-hi kare to
-# flood nahi, alag user ko jawab milta hai.
+# agar user hii hi helo hello es jese msg kare group me").
+# v2.6.89 (Sanji, live): log "hi / hii / hiii / hy / helo / hello /
+# he'llo" bhejte hain aur jawab nahi aata tha. Wajah: "hy" aur
+# "he'llo" detection me hi nahi the, baaki par AI call jata tha
+# (slow/fail) aur 5-min per-user + 15-sec group cooldown baaki sab
+# greeting chup kar deta tha. Ab: SAARE greeting variants pakdo aur
+# jawab AI se KABHI nahi — selected canned pool se har baar alag
+# random line, ek hi line lagataar do baar nahi. Cooldown chhota:
+# wahi user 90 sec, group me 4 sec — alag logo ko jawab milta hai,
+# flood bhi nahi hota. Sawaal/extra baat wala message greeting
+# nahi hai, uspe purana rule chalega.
 # ---------------------------------------------------------------------------
 _GREET_STRONG_RE = re.compile(
-    r"^(?:hi+|he+l+o+|hey+|hlo+|hie+|namaste|namaskar|pranam|salaam|"
-    r"salam|adab|gm|gn|radhe|ram)$")
+    r"^(?:hi+|hy+|hey+a?|he+l+o+|h+l+o+|hie+|hola+|namaste+|namaskar+|"
+    r"pranam+|sala+m+|assalamualaikum|adab|gm+|gn+|ge|radhe+|ram|"
+    r"akal|sup|yo+|oye+|morning|evening|"
+    r"नमस्ते|नमस्कार|प्रणाम|राम|राधे|हाय|हैलो|हेलो|सुप्रभात|सलाम)$")
 _GREET_FILLER = {"good", "morning", "evening", "afternoon", "night",
-                 "guys", "dosto", "doston", "friends", "all", "sabko",
-                 "sab", "ji", "chulbuli", "oye", "yo", "jai", "shree",
-                 "krishna", "radhe", "ram"}
-GREET_AUTO_USER_COOLDOWN = 5 * 60   # same user, same group: 5 min
-GREET_AUTO_GROUP_COOLDOWN = 15      # group me do greeting-reply ke beech
+                 "guys", "dosto", "doston", "friends", "friend", "all",
+                 "sabko", "sab", "ji", "chulbuli", "jai", "shree",
+                 "shri", "krishna", "radhe", "ram", "sri", "sat",
+                 "alaikum", "bhai", "behen", "dost", "yaar", "dear",
+                 "everyone", "everybody", "sir", "madam", "maam",
+                 "श्री", "जय", "जी", "सबको", "दोस्तों"}
+GREET_AUTO_USER_COOLDOWN = 90       # same user, same group: 90 sec
+GREET_AUTO_GROUP_COOLDOWN = 4       # group me do greeting-reply ke beech
 _GREET_AUTO_LAST: dict = {}         # (chat_id, uid) -> ts
 _GREET_AUTO_GROUP_LAST: dict = {}   # chat_id -> ts
+_GREET_LAST_REPLY: dict = {}        # chat_id -> last canned line (repeat rokne ko)
+
+# Selected canned greeting replies — short, sweet, lowercase Hinglish,
+# ek line, emoji kabhi-kabhi hi. . , ; : nahi (? chalega).
+GREET_REPLIES = [
+    "hii",
+    "hiii bolo",
+    "hi hi",
+    "helooo",
+    "hlooo kya haal hai?",
+    "haan bolo",
+    "ha bolo kya hua?",
+    "bolo bolo sun rahi hun",
+    "hiee kaise ho?",
+    "hi kaise ho tum?",
+    "arre hii kya kar rahe ho?",
+    "hii main yahin hun bolo",
+    "hello hello bolo na",
+    "hiii aaj bade din baad dikhe",
+    "hi hi kya haal chaal hai?",
+    "haan haan bolo sun rahi hun",
+    "hiee bolo kya baat hai?",
+    "arre waah hii",
+    "hii tum bhi aa gaye",
+    "hello ji bolo",
+    "hiii miss kiya tumhe",
+    "hi bolo kuch mazedaar sunao",
+    "heyy bolo kya chal raha hai?",
+    "hii sab thik hai na?",
+    "arre hii chai piyoge?",
+    "hlooo bolo na chup kyu ho?",
+    "hii mood kaisa hai aaj?",
+    "hello hello main aa gayi",
+    "hiii bolo bolo main sun rahi hun",
+    "hi hi arre tum",
+]
+GREET_REPLIES_NAMED = [
+    "hiee {name}",
+    "hii {name} bolo",
+    "hlooo {name} kya haal hai?",
+    "haan {name} bolo main sun rahi hun",
+    "arre {name} aaj bade din baad yaad aayi meri",
+    "hiee {name} kaise ho? miss kiya tumhe",
+    "hi {name} kya kar rahe ho?",
+    "hello {name} bolo na",
+    "arre {name} tum bhi aa gaye",
+    "hiii {name} sab thik hai na?",
+]
+GREET_REPLIES_MORNING = [
+    "good morning bolo chai ho gayi?",
+    "gm gm uth gaye tum?",
+    "good morning kya haal hai?",
+    "subah subah hii waah",
+    "good morning aaj ka din mast jayega",
+    "gm bolo na kya plan hai aaj?",
+]
+GREET_REPLIES_NIGHT = [
+    "good night so jao ab",
+    "gn gn kal baat karte hain",
+    "good night sapne me milna",
+    "itni raat ko hii? soya nahi tum?",
+    "good night aaram se so jao",
+]
+GREET_REPLIES_EVENING = [
+    "good evening bolo kya haal hai?",
+    "shaam ko hii chai ka time ho gaya",
+    "good evening din kaisa gaya tumhara?",
+]
+GREET_REPLIES_RESPECT = [
+    "namaste ji bolo",
+    "namaste kaise ho aap?",
+    "pranam bolo kya haal hai?",
+    "namaste namaste main yahin hun",
+]
+GREET_REPLIES_RAM = [
+    "ram ram bolo",
+    "radhe radhe kya haal hai?",
+    "jai shree ram bolo na",
+    "radhe radhe main sun rahi hun",
+]
+GREET_REPLIES_SALAAM = [
+    "salaam bolo kya haal hai?",
+    "walaikum salaam kaise ho?",
+    "adab bolo na",
+]
+GREET_REPLIES_ONGOING_NAMED = [
+    "haan {name} bolo",
+    "sun rahi hun {name} bolo kya hua",
+    "haan {name} aur batao",
+    "haan {name} bolo na sun rahi hun main",
+    "bolo {name} main yahin hun",
+]
+GREET_REPLIES_ONGOING = [
+    "haan bolo sun rahi hun",
+    "haan kya hua? bolo na",
+    "sun rahi hun bolo",
+    "haan bolo main yahin hun",
+    "bolo bolo sun rahi hun",
+    "haan aur batao",
+    "arre haan bolo na",
+]
+
+
+def _greeting_tokens(text: str) -> list:
+    # he'llo / he’llo -> hello; emoji/punctuation tokens me nahi aate
+    t = (text or "").lower().replace("'", "").replace("’", "")
+    return re.findall(r"[a-z\u0900-\u097f]+", t)
 
 
 def is_greeting_text(text: str) -> bool:
-    """True jab message sirf greeting ho — 'hii', 'helo', 'hello
-    guys', 'namaste ji', 'good morning', 'ram ram'. Sawaal ya extra
-    baat wala ('hi kya kar rahe ho', 'hello joke sunao') greeting
-    NAHI hai, uspe purana rule (naam lene pe hi jawab) chalega."""
-    tokens = re.findall(r"[a-z]+", (text or "").lower())
-    if not tokens or len(tokens) > 5:
+    """True jab message sirf greeting ho — 'hi', 'hii', 'hiii', 'hy',
+    'helo', 'hello', "he'llo", 'hey', 'hlo', 'namaste ji',
+    'good morning', 'gm', 'ram ram', 'radhe radhe', greeting + naam
+    ('hii chulbuli'), emoji ke saath bhi. Sawaal ya extra baat wala
+    ('hi kya kar rahe ho', 'hello joke sunao') greeting NAHI hai."""
+    tokens = _greeting_tokens(text)
+    if not tokens or len(tokens) > 6:
         return False
+    # clone ka apna naam bhi filler hai ("hii <clone name>")
+    try:
+        name_tokens = set(_greeting_tokens(_bot_name()))
+    except Exception:  # noqa: BLE001
+        name_tokens = set()
     strong = False
     for tok in tokens:
         if _GREET_STRONG_RE.match(tok):
             strong = True
-        elif tok not in _GREET_FILLER:
+        elif tok not in _GREET_FILLER and tok not in name_tokens:
             return False
     if strong:
         return True
     # "good morning/evening/afternoon/night" bina strong token ke bhi
     return tokens[0] == "good" and len(tokens) >= 2 and \
         tokens[1] in ("morning", "evening", "afternoon", "night")
+
+
+def greeting_canned_reply(text: str, user_name: str = "",
+                          chat_id: int | None = None,
+                          ongoing: bool = False) -> str:
+    """Greeting ka jawab selected canned pool se — AI kabhi nahi.
+    Har baar alag random line; wahi line is chat me lagataar do
+    baar nahi jaati. Morning/night/namaste/ram-ram/salaam ka jawab
+    usi andaaz me (mirror), baaki generic sweet pool se."""
+    tokens = _greeting_tokens(text)
+    joined = " ".join(tokens)
+    if ongoing:
+        pool = ([line.format(name=user_name)
+                 for line in GREET_REPLIES_ONGOING_NAMED]
+                if user_name else GREET_REPLIES_ONGOING)
+    elif any(t in tokens for t in ("morning", "gm", "सुप्रभात")):
+        pool = GREET_REPLIES_MORNING
+    elif "night" in tokens or "gn" in tokens:
+        pool = GREET_REPLIES_NIGHT
+    elif "evening" in tokens or "afternoon" in tokens:
+        pool = GREET_REPLIES_EVENING
+    elif any(t.startswith(("namaste", "namaskar", "pranam"))
+             or t in ("नमस्ते", "नमस्कार", "प्रणाम") for t in tokens):
+        pool = GREET_REPLIES_RESPECT
+    elif any(t in tokens for t in ("ram", "radhe", "राम", "राधे")):
+        pool = GREET_REPLIES_RAM
+    elif any(t.startswith("sala") or t in ("adab", "सलाम")
+             or "assalamualaikum" in joined for t in tokens):
+        pool = GREET_REPLIES_SALAAM
+    elif user_name:
+        pool = [line.format(name=user_name)
+                for line in GREET_REPLIES_NAMED]
+    else:
+        pool = GREET_REPLIES
+    last = _GREET_LAST_REPLY.get(chat_id)
+    choices = [line for line in pool if line != last] or list(pool)
+    reply = random.choice(choices)
+    _GREET_LAST_REPLY[chat_id] = reply
+    return reply
 
 
 def _greeting_reply_allowed(chat_id: int | None, uid: int | None,
@@ -8522,7 +8684,8 @@ def chat_reply_text(text: str, user_name: str = "", facts: list | None = None,
     if any(w in t for w in ("i love you", "love you", "pyaar", "i luv u")):
         return random.choice(CHAT_LOVE)
     if is_greeting_text(text):
-        return _continue(user_name) if ongoing else _greet(user_name)
+        # v2.6.89: greeting jawab hamesha selected canned pool se
+        return greeting_canned_reply(text, user_name, ongoing=ongoing)
     if any(w in t for w in ("gussa", "bakwas", "chup", "stupid", "idiot")):
         return random.choice(CHAT_ANGRY)
     if facts and random.random() < 0.3:
@@ -10683,6 +10846,12 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
             # v2.6.41 boundary — explicit 18+ content: deflect playfully
             # in character, never engage, in groups AND in DM.
             reply = random.choice(EXPLICIT_DEFLECTS)
+        elif is_greeting_text(text) and not abusive:
+            # v2.6.89 (Sanji): hi/hii/hy/hello type greeting ka jawab
+            # AI se kabhi nahi — selected canned pool se har baar alag
+            reply = greeting_canned_reply(text, user_name,
+                                          chat_id=chat_id,
+                                          ongoing=ongoing)
         elif is_name_call(text) and not abusive:
             # Bare name call — Baka/Mimi style: short greeting, NO long AI reply.
             # But mid-conversation it is a continuation, never a greeting again.
@@ -21825,10 +21994,11 @@ async def group_text_handler(client: Client, message: Message):
         await send_chat_reply(client, message, reply or random.choice(CHAT_DEFAULT))
         return
     # v2.6.65 (Sanji): group me sirf "hii/hello/helo" type greeting
-    # aaye to bina naam liye bhi automatically jawab — sweet, short,
-    # har baar alag (AI, na mile to canned pool). Kisi aur ko reply
-    # karke bola gaya hi usi ke liye hai, uspe nahi bolti. Bots
-    # track_user pehle hi rok deta hai. Cooldown spam rokta hai.
+    # aaye to bina naam liye bhi automatically jawab.
+    # v2.6.89 (Sanji): jawab AI se KABHI nahi — selected canned pool
+    # se har baar alag line, turant. Kisi aur ko reply karke bola
+    # gaya hi usi ke liye hai, uspe nahi bolti. Bots track_user
+    # pehle hi rok deta hai. Chhota cooldown flood rokta hai.
     _reply_to_other = bool(
         message.reply_to_message and message.reply_to_message.from_user
         and not getattr(message.reply_to_message.from_user, "is_self", False))
@@ -21836,18 +22006,19 @@ async def group_text_handler(client: Client, message: Message):
             _greeting_reply_allowed(message.chat.id, message.from_user.id):
         print(f"[chulbuli] greeting auto-reply in {message.chat.id} "
               f"from {message.from_user.id}")
+        reply = greeting_canned_reply(
+            text, "",
+            chat_id=message.chat.id,
+            ongoing=_conversation_ongoing(message.chat.id,
+                                          message.from_user.id))
         await _send_typing(client, message.chat.id)
+        await send_chat_reply(client, message, reply)
         try:
-            reply = await chat_reply_ai(
-                text, display_name(message.from_user),
-                message.chat.id, message.from_user.id,
-                "group", message.chat.title,
-                member_count=getattr(message.chat, "members_count", None),
-                user_username=getattr(message.from_user, "username", "") or "")
-        except Exception as exc:  # noqa: BLE001 - chat must never go silent
-            print(f"[chulbuli] greeting reply failed: {exc!r}")
-            reply = _greet(display_name(message.from_user))
-        await send_chat_reply(client, message, reply or _greet())
+            record_exchange(message.chat.id, message.from_user.id,
+                            display_name(message.from_user), text, reply,
+                            chat_title=message.chat.title)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @app.on_message(filters.private & filters.text, group=1)

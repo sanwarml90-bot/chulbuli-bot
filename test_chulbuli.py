@@ -3639,16 +3639,16 @@ async def main():
     # v2.6.56: raw error chat me kabhi nahi — debug toggle OFF (default)
     # pe owner ko bhi in-character canned reply, ON pe hi asli error.
     B.DATA["toggles"]["debug_errors"] = False
-    _owner_r268 = await B.chat_reply_ai("hello", "Tester", chat_id=-100301, user_id=B.OWNER_ID)
+    _owner_r268 = await B.chat_reply_ai("aaj kya khaas hai", "Tester", chat_id=-100301, user_id=B.OWNER_ID)
     check("v2656 owner no raw error debug off",
           _owner_r268 and "AI error" not in _owner_r268, _owner_r268)
     B.DATA["toggles"]["debug_errors"] = True
-    _owner_dbg268 = await B.chat_reply_ai("hello", "Tester", chat_id=-100301, user_id=B.OWNER_ID)
+    _owner_dbg268 = await B.chat_reply_ai("aaj kya khaas hai", "Tester", chat_id=-100301, user_id=B.OWNER_ID)
     check("v2656 owner gets real error debug on",
           _owner_dbg268.startswith("⚠️ AI error:") and "429" in _owner_dbg268,
           _owner_dbg268)
     B.DATA["toggles"]["debug_errors"] = False
-    _user_r268 = await B.chat_reply_ai("hello", "Tester", chat_id=-100301, user_id=111)
+    _user_r268 = await B.chat_reply_ai("aaj kya khaas hai", "Tester", chat_id=-100301, user_id=111)
     check("v268 user gets scripted", _user_r268 and "AI error" not in _user_r268)
     check("v268 panel shows last error", "Last AI error" in B.owner_panel_text()
           and "429" in B.owner_panel_text())
@@ -12708,12 +12708,14 @@ async def main():
     # group-gap ke baad allowed, 5 min baad wahi user phir allowed
     B._GREET_AUTO_LAST.clear(); B._GREET_AUTO_GROUP_LAST.clear()
     _t65 = 1_000_000.0
+    # v2.6.89: cooldown chhota (90s user / 4s group) — alag logo ko
+    # jawab mile, wahi user flood na kare
     check("v2665 greeting cooldown",
           B._greeting_reply_allowed(-10065, 111, now=_t65)
           and not B._greeting_reply_allowed(-10065, 111, now=_t65 + 30)
-          and not B._greeting_reply_allowed(-10065, 222, now=_t65 + 5)
-          and B._greeting_reply_allowed(-10065, 222, now=_t65 + 20)
-          and B._greeting_reply_allowed(-10065, 111, now=_t65 + 400))
+          and not B._greeting_reply_allowed(-10065, 222, now=_t65 + 2)
+          and B._greeting_reply_allowed(-10065, 222, now=_t65 + 5)
+          and B._greeting_reply_allowed(-10065, 111, now=_t65 + 100))
     # handler wiring: group handler greeting path use karta hai
     import inspect as _insp65
     _gsrc65 = _insp65.getsource(B.group_text_handler)
@@ -13065,7 +13067,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13894,7 +13896,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13921,7 +13923,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13972,7 +13974,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.88", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.89", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14093,7 +14095,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.88", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.89", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14302,7 +14304,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.88", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.89", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14508,7 +14510,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.88", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.89", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14661,7 +14663,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.88", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.89", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14802,7 +14804,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.88", B.VERSION)
+        check("v2685 version", B.VERSION == "2.6.89", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14912,7 +14914,7 @@ async def main():
 
 
     # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
-    check("v2686 version", B.VERSION == "2.6.88", B.VERSION)
+    check("v2686 version", B.VERSION == "2.6.89", B.VERSION)
     check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
           str(DISPATCH_MAP.get("ss")))
     check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")
@@ -15084,6 +15086,94 @@ async def main():
     B.DATA["toggles"]["auto_secret_event"] = _saved_auto
     B.DATA["last_auto_secret_event"] = _saved_last_auto
 
+
+
+    # ---- v2.6.89: greeting variants, canned jawab, AI kabhi nahi ----
+    check("v2689 version", B.VERSION == "2.6.89", B.VERSION)
+    _greet_yes89 = ["hi", "hii", "hiii", "hiiii", "hy", "hyy", "helo",
+                    "hello", "he'llo", "he’llo", "helloo", "heello",
+                    "hey", "heyy", "hlo", "hllo", "hie", "hiee",
+                    "namaste", "namaskar", "namaste ji", "pranam",
+                    "ram ram", "radhe radhe", "jai shree ram",
+                    "good morning", "gm", "good night", "gn",
+                    "good evening", "salaam", "assalamualaikum",
+                    "HII!!", "hi 👋", "hello guys", "hii chulbuli",
+                    "hi hi hi", "hello dosto", "नमस्ते", "राम राम",
+                    "sat sri akal", "yo", "oye", "morning"]
+    check("v2689 greeting variants sab pakde",
+          all(B.is_greeting_text(x) for x in _greet_yes89),
+          str([x for x in _greet_yes89 if not B.is_greeting_text(x)]))
+    _greet_no89 = ["hi kya kar rahe ho", "hello joke sunao",
+                   "this is nice", "kya haal hai", "match dekha kya",
+                   "hi hello kaise ho sab", "good", "ram ne kaha tha",
+                   "hello bhai kal milte hain", "chulbuli joke sunao",
+                   "hindi me batao", "high score kitna hai"]
+    check("v2689 normal sentence greeting nahi",
+          not any(B.is_greeting_text(x) for x in _greet_no89),
+          str([x for x in _greet_no89 if B.is_greeting_text(x)]))
+    # canned pool bada + saaf (.,;: nahi, ek line, lowercase)
+    _all_pools89 = (B.GREET_REPLIES + B.GREET_REPLIES_NAMED
+                    + B.GREET_REPLIES_MORNING + B.GREET_REPLIES_NIGHT
+                    + B.GREET_REPLIES_EVENING + B.GREET_REPLIES_RESPECT
+                    + B.GREET_REPLIES_RAM + B.GREET_REPLIES_SALAAM
+                    + B.GREET_REPLIES_ONGOING)
+    check("v2689 canned pool bada aur saaf",
+          len(B.GREET_REPLIES) >= 25 and len(_all_pools89) >= 60
+          and all(not any(c in line for c in ".,;:")
+                  and "\n" not in line and line == line.lower()
+                  for line in _all_pools89),
+          str([l for l in _all_pools89
+               if any(c in l for c in ".,;:")]))
+    # variety: 40 baar me kai alag lines, lagataar repeat kabhi nahi
+    B._GREET_LAST_REPLY.pop(-10089, None)
+    _replies89 = [B.greeting_canned_reply("hii", chat_id=-10089)
+                  for _ in range(40)]
+    check("v2689 canned variety no repeat",
+          len(set(_replies89)) >= 10
+          and all(_replies89[i] != _replies89[i - 1]
+                  for i in range(1, len(_replies89))),
+          str(_replies89[:8]))
+    # mirror jawab: morning/night/namaste/ram-ram apne pool se
+    check("v2689 mirror replies",
+          B.greeting_canned_reply("good morning", chat_id=-100891)
+          in B.GREET_REPLIES_MORNING
+          and B.greeting_canned_reply("gn", chat_id=-100892)
+          in B.GREET_REPLIES_NIGHT
+          and B.greeting_canned_reply("namaste ji", chat_id=-100893)
+          in B.GREET_REPLIES_RESPECT
+          and B.greeting_canned_reply("ram ram", chat_id=-100894)
+          in B.GREET_REPLIES_RAM
+          and B.greeting_canned_reply("salaam", chat_id=-100895)
+          in B.GREET_REPLIES_SALAAM)
+    # AI kabhi nahi: chat_reply_ai greeting pe ai_chat_reply call hi na ho
+    _ai_calls89 = []
+    _orig_ai89 = B.ai_chat_reply
+    async def _ai_spy89(*a, **k):
+        _ai_calls89.append(a)
+        return "AI WALA JAWAB"
+    B.ai_chat_reply = _ai_spy89
+    try:
+        _r89 = await B.chat_reply_ai("hiii", "Rahul", -100896, 889001,
+                                     "group", "Test Group")
+        _r89dm = await B.chat_reply_ai("he'llo", "Rahul", 889001,
+                                       889001, "private", None)
+    finally:
+        B.ai_chat_reply = _orig_ai89
+    check("v2689 greeting pe AI call nahi",
+          not _ai_calls89 and _r89 and _r89dm
+          and "AI WALA" not in _r89 and "AI WALA" not in _r89dm,
+          f"{_ai_calls89} {_r89!r} {_r89dm!r}")
+    # handler wiring: group auto path canned use kare, AI nahi
+    import inspect as _insp89
+    _gsrc89 = _insp89.getsource(B.group_text_handler)
+    _greet_part89 = _gsrc89[_gsrc89.index("_reply_to_other"):]
+    check("v2689 group handler canned wired",
+          "greeting_canned_reply" in _greet_part89
+          and "chat_reply_ai" not in _greet_part89)
+    # chat_reply_text bhi canned pool se
+    check("v2689 chat_reply_text canned",
+          B.chat_reply_text("hy") in B.GREET_REPLIES
+          or "Rahul" in B.chat_reply_text("hy", "Rahul"))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
