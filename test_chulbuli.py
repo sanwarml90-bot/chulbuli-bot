@@ -5,6 +5,7 @@ No network, no real Telegram calls. Token never used here.
 import asyncio
 import contextlib
 from datetime import datetime, timezone
+from types import SimpleNamespace
 import glob
 import io
 import json
@@ -13067,7 +13068,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13896,7 +13897,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13923,7 +13924,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13974,7 +13975,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.90", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.91", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14095,7 +14096,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.90", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.91", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14304,7 +14305,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.90", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.91", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14510,7 +14511,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.90", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.91", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14663,7 +14664,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.90", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.91", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14804,7 +14805,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.90", B.VERSION)
+        check("v2685 version", B.VERSION == "2.6.91", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14914,7 +14915,7 @@ async def main():
 
 
     # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
-    check("v2686 version", B.VERSION == "2.6.90", B.VERSION)
+    check("v2686 version", B.VERSION == "2.6.91", B.VERSION)
     check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
           str(DISPATCH_MAP.get("ss")))
     check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")
@@ -15089,7 +15090,7 @@ async def main():
 
 
     # ---- v2.6.89: greeting variants, canned jawab, AI kabhi nahi ----
-    check("v2689 version", B.VERSION == "2.6.90", B.VERSION)
+    check("v2689 version", B.VERSION == "2.6.91", B.VERSION)
     _greet_yes89 = ["hi", "hii", "hiii", "hiiii", "hy", "hyy", "helo",
                     "hello", "he'llo", "he’llo", "helloo", "heello",
                     "hey", "heyy", "hlo", "hllo", "hie", "hiee",
@@ -15176,7 +15177,7 @@ async def main():
           or "Rahul" in B.chat_reply_text("hy", "Rahul"))
 
     # ---- v2.6.90: /online + /tagonline (admin only) ----
-    check("v2690 version", B.VERSION == "2.6.90", B.VERSION)
+    check("v2690 version", B.VERSION == "2.6.91", B.VERSION)
     check("v2690 dispatch online/tagonline",
           DISPATCH_MAP.get("online") == "cmd_online"
           and DISPATCH_MAP.get("tagonline") == "cmd_tagonline",
@@ -15311,7 +15312,7 @@ async def main():
     await B.cmd_tagonline(FakeApp(), FakeMessage(
         "/tagonline", uid=7966027018, name="Sanji", chat_id=_chat90))
     check("v2690 /tagonline usage",
-          any("/tagonline hello" in t for _, t in FakeMessage.outbox))
+          any("/tag hello" in t for _, t in FakeMessage.outbox))
     FakeMessage.outbox.clear()
     await B.cmd_tagonline(FakeApp(), FakeMessage(
         "/tagonline hello sab", uid=7966027018, name="Sanji",
@@ -15358,6 +15359,187 @@ async def main():
     FakeApp.members_override = None
     B._ONLINE_CACHE.clear()
     B._GROUP_LAST_ACTIVE.pop((_chat90, 2), None)
+
+
+    # ---- v2.6.91: /tag alias + tag beech me na ruke ----
+    check("v2691 dispatch tag alias",
+          DISPATCH_MAP.get("tag") == "cmd_tagonline"
+          and DISPATCH_MAP.get("tagonline") == "cmd_tagonline",
+          f"{DISPATCH_MAP.get('tag')}")
+    check("v2691 help/clone-mod/menu-cap",
+          "/tag <message>" in B.HELP_TEXT
+          and "tag" in B.CLONE_FEATURES["moderation"][1]
+          and len(B._collect_bot_commands()) == 100)
+    # /tag admin: progress pehle, phir chunk, phir final count
+    _chat91 = -10090091
+    B._ONLINE_CACHE.clear(); B._ONLINE_TAG_JOBS.clear()
+    B._GROUP_LAST_ACTIVE[(_chat91, 2)] = time.time() - 30
+    FakeApp.members_override = _members90
+    FakeMessage.outbox.clear()
+    await B.cmd_tagonline(FakeApp(), FakeMessage(
+        "/tag hello sab", uid=7966027018, name="Sanji", chat_id=_chat91))
+    _texts91 = [t for _, t in FakeMessage.outbox]
+    _i_prog = next((i for i, t in enumerate(_texts91)
+                    if "dhundh rahi hun" in t), -1)
+    _i_chunk = next((i for i, t in enumerate(_texts91)
+                     if "tg://user?id=1" in t), -1)
+    _i_final = next((i for i, t in enumerate(_texts91)
+                     if "3 online members ko tag kar diya" in t), -1)
+    check("v2691 /tag progress->chunk->final order",
+          0 <= _i_prog < _i_chunk < _i_final, str(_texts91))
+    # /tag non-admin blocked
+    _real_admin91 = B.is_chat_admin
+    B.is_chat_admin = _not_admin90
+    try:
+        FakeMessage.outbox.clear()
+        await B.cmd_tagonline(FakeApp(), FakeMessage(
+            "/tag hello", uid=333, name="Ravi", chat_id=_chat91))
+        check("v2691 /tag non-admin blocked",
+              any("sirf admins" in t for _, t in FakeMessage.outbox)
+              and not any("tg://user?id=" in t
+                          for _, t in FakeMessage.outbox))
+    finally:
+        B.is_chat_admin = _real_admin91
+    # double-run guard: job pehle se chal raha ho to dusra nahi
+    _job91 = B._online_tag_job_acquire(_chat91)
+    try:
+        FakeMessage.outbox.clear()
+        await B.cmd_tagonline(FakeApp(), FakeMessage(
+            "/tag dobara", uid=7966027018, name="Sanji", chat_id=_chat91))
+        check("v2691 double-run guard",
+              any("pehle se chal raha hai" in t
+                  for _, t in FakeMessage.outbox)
+              and not any("tg://user?id=" in t
+                          for _, t in FakeMessage.outbox))
+    finally:
+        B._online_tag_job_release(_job91)
+    # batch parse-error -> plain retry, agla batch normal
+    class _ParseFailClient:
+        def __init__(self):
+            self.calls = []
+        async def send_message(self, chat_id, text, **kwargs):
+            self.calls.append((text, kwargs))
+            if len(self.calls) == 1:
+                raise RuntimeError("Bad Request: can't parse entities")
+            return None
+    _rows91 = [{"id": 200 + i, "name": f"User{i}", "username": "",
+                "online": True, "last_active": 0} for i in range(20)]
+    _pf91 = _ParseFailClient()
+    _buf91 = io.StringIO()
+    with contextlib.redirect_stdout(_buf91):
+        _tagged91, _failed91, _total91 = await B._online_tag_send(
+            _pf91, _chat91, _rows91, "hello")
+    check("v2691 parse-error plain retry",
+          _tagged91 == 20 and _failed91 == 0 and _total91 == 2
+          and _pf91.calls[1][1].get("parse_mode") is B.ParseMode.DISABLED
+          and "tg://user?id=" not in _pf91.calls[1][0]
+          and "tg://user?id=" in _pf91.calls[2][0],
+          str(_pf91.calls))
+    check("v2691 tag logging batches",
+          "tagonline batch sent" in _buf91.getvalue()
+          and "tagonline send done" in _buf91.getvalue()
+          and "plain retry ok" in _buf91.getvalue())
+    # batch generic error -> agla batch phir bhi jaye, count sachha
+    class _GenericFailClient:
+        def __init__(self):
+            self.calls = 0
+        async def send_message(self, chat_id, text, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("peer gone")
+            return None
+    _rows91b = [dict(r, id=300 + i) for i, r in enumerate(_rows91 * 2)][:30]
+    _tagged91b, _failed91b, _total91b = await B._online_tag_send(
+        _GenericFailClient(), _chat91, _rows91b, "hello")
+    check("v2691 generic batch error continues",
+          _tagged91b == 15 and _failed91b == 1 and _total91b == 2,
+          f"{_tagged91b} {_failed91b} {_total91b}")
+    # partial failure par final message sachha count bole
+    _real_scan91 = B._online_scan
+    async def _fake_scan91(client, chat_id, force=False, timeout=None):
+        return list(_rows91b)
+    B._online_scan = _fake_scan91
+    try:
+        FakeMessage.outbox.clear()
+        await B._online_tag_run(
+            _GenericFailClient(),
+            FakeMessage("/tag hello", uid=7966027018, name="Sanji",
+                        chat_id=_chat91), "hello")
+        check("v2691 partial final honest",
+              any("15 online members ko tag kar diya, par 1 batch"
+                  in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+    finally:
+        B._online_scan = _real_scan91
+    # scan timeout -> recent-activity fallback + meta
+    class _SlowClient:
+        async def get_me(self):
+            return FakeUser(8405203833, "Chulbuli")
+        async def get_chat_members(self, chat_id, filter=None):
+            await asyncio.sleep(2)
+            yield FakeChatMember(_u90(42, "Slow", None,
+                                      B.UserStatus.ONLINE), "member")
+    _chat91t = -10090092
+    B._ONLINE_CACHE.clear()
+    B._GROUP_LAST_ACTIVE[(_chat91t, 77)] = time.time() - 20
+    B.DATA.setdefault("users", {})["77"] = {"name": "RecentRani"}
+    _rows91t = await B._online_scan(_SlowClient(), _chat91t, timeout=0.05)
+    _meta91 = B._ONLINE_SCAN_META.get((str(B.cur_ctx().key), _chat91t), {})
+    check("v2691 scan timeout recent fallback",
+          [r["id"] for r in _rows91t] == [77]
+          and _rows91t[0]["name"] == "RecentRani"
+          and _meta91.get("timed_out") is True,
+          f"{_rows91t} {_meta91}")
+    B._GROUP_LAST_ACTIVE.pop((_chat91t, 77), None)
+    # /utag batch sender bhi parse-error par plain retry kare
+    class _UtagParseApp:
+        def __init__(self):
+            self.calls = []
+        async def send_message(self, chat_id, text, **kwargs):
+            self.calls.append((text, kwargs))
+            if len(self.calls) == 1:
+                raise RuntimeError("can't parse entities")
+            return None
+    _saved_app91 = B.app
+    B.app = _UtagParseApp()
+    try:
+        _ok91 = await B._tag_send_batch(
+            _chat91, "hello [x]", ["[Aman](tg://user?id=2)"])
+        check("v2691 utag batch plain retry",
+              _ok91 and len(B.app.calls) == 2
+              and B.app.calls[1][1].get("parse_mode")
+              is B.ParseMode.DISABLED
+              and "Aman" in B.app.calls[1][0]
+              and "tg://user?id=" not in B.app.calls[1][0])
+    finally:
+        B.app = _saved_app91
+    # clone handler copy: RawUpdateHandler (bina filters) bhi copy ho
+    from pyrogram.handlers import MessageHandler as _MH91
+    from pyrogram.handlers import RawUpdateHandler as _RH91
+    async def _cb91(c, u):
+        return None
+    class _FakeClone91:
+        def __init__(self):
+            self.added = []
+        def add_handler(self, handler, group=0):
+            self.added.append(handler)
+    _saved_groups91 = B._MAIN_CLIENT.dispatcher.groups
+    try:
+        B._MAIN_CLIENT.dispatcher.groups = {
+            0: [_RH91(_cb91), _MH91(_cb91, B.filters.command(["tag"]))]}
+        _fc91 = _FakeClone91()
+        _n91 = B._attach_clone_handlers(
+            SimpleNamespace(key="clone91"), _fc91)
+        check("v2691 clone raw handler copy",
+              _n91 == 2
+              and any(isinstance(h, _RH91) for h in _fc91.added)
+              and any(isinstance(h, _MH91) for h in _fc91.added),
+              str(_n91))
+    finally:
+        B._MAIN_CLIENT.dispatcher.groups = _saved_groups91
+    FakeApp.members_override = None
+    B._ONLINE_CACHE.clear(); B._ONLINE_TAG_JOBS.clear()
+    B._GROUP_LAST_ACTIVE.pop((_chat91, 2), None)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

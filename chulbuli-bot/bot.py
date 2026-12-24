@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.90"
+VERSION = "2.6.91"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1496,7 +1496,7 @@ CLONE_FEATURES = {
         "lock", "unlock", "slowmode", "zombies", "link", "ginfo",
         "staff", "nolinks", "lockurl", "blacklist", "blacklist_add",
         "blacklist_remove", "blacklist_clear", "utag", "atag",
-        "online", "tagonline",
+        "online", "tagonline", "tag",
         "reload", "promote", "demote", "title", "auth", "unauth",
         "authlist", "rules", "setrules", "note", "get", "notes",
         "delnote", "report", "runs", "limits", "approve", "unapprove",
@@ -2276,7 +2276,7 @@ START_TEXT = """hiee {name} 💕 main Chulbuli hun — games, masti aur economy,
 🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble /duel /slot /mathquiz /story /topweek /roleplay /mode /hug /kiss /slap /couple /love /streak /crush /dailymsg
 💬 Mujhse baat karo — main hamesha reply dungi!
 💞 Romance: /propose /marry /ship /divorce
-🛡️ Mods (admins): /warn /mute /ban /kick /pin /purge /del /tmute /tban /lock /unlock /slowmode /zombies /link /ginfo /utag /online /tagonline /joining
+🛡️ Mods (admins): /warn /mute /ban /kick /pin /purge /del /tmute /tban /lock /unlock /slowmode /zombies /link /ginfo /utag /online /tagonline /tag /joining
 📊 Rank: /rank /toprank /mystats
 
 Group me add karo aur khelna shuru karo — type /help for details!"""
@@ -2379,6 +2379,7 @@ Mujhe tag karo ya "chulbuli" likho — main jawab dungi!
 /utag /atag — sabko tag karo
 /online — abhi online members ki list (admin only, naam pe tap = profile)
 /tagonline <message> — online members ko tag karke message bhejo (admin only)
+/tag <message> — /tagonline ka chhota naam, wahi kaam (admin only)
 /nolinks — link filter on/off
 /rules /setrules /note /get /notes — rules aur notes
 /filter /filters /stopfilter — auto-reply filters
@@ -5524,12 +5525,35 @@ async def cmd_blacklist_remove(client: Client, message: Message):
 # ---------------------------------------------------------------------------
 # Tagger — one implementation (UserTagger)
 # ---------------------------------------------------------------------------
+def _is_parse_error(exc) -> bool:
+    """Markdown/entity parse failure pehchano — aisi galti par plain
+    text retry kaam karta hai (v2.6.91: tag beech me chup-chaap ruk
+    jata tha, ek kharab naam/message poori tagging gira deta tha)."""
+    blob = f"{type(exc).__name__} {exc}".lower()
+    return any(k in blob for k in
+               ("parse", "entit", "markdown", "can't parse",
+                "messageentities", "bad_request", "bad request"))
+
+
+def _plain_tag_text(text: str, batch: list[str]) -> str:
+    """Markdown mentions ko plain naam me badlo — parse fail ho to
+    message phir bhi jaye (mention kamzor pad sakta hai, par chup
+    rehna usse bura hai)."""
+    names = []
+    for item in batch or []:
+        m = re.match(r"\[(.*)\]\(tg://user\?id=\d+\)$", str(item))
+        names.append(m.group(1).replace("\\", "") if m else str(item))
+    return f"📣 {text}\n" + " ".join(names)
+
+
 async def _tag_send_batch(chat_id: int, text: str, batch: list[str]) -> bool:
     """Send one tag batch. Telegram caps bots at ~20 messages/minute per
     group — with 15 mentions per batch and a 3s gap we stay under it, but a
     FloodWait can still land: on a short one, wait and retry once; on a
     long one, give up honestly instead of blaming admin rights (v2.6.37).
-    Returns False only when Telegram blocks us hard."""
+    v2.6.91: parse error par plain-text retry, baaki galtiyon par log
+    karke False — kabhi exception upar phenk ke tagging beech me
+    chup-chaap nahi maregi. Returns False only when batch nahi gaya."""
     for attempt in (0, 1):
         try:
             await app.send_message(chat_id, f"📣 {text}\n" + " ".join(batch))
@@ -5537,9 +5561,24 @@ async def _tag_send_batch(chat_id: int, text: str, batch: list[str]) -> bool:
         except FloodWait as e:
             secs = getattr(e, "value", 0) or 0
             if secs > 60 or attempt == 1:
-                print(f"[chulbuli] tag batch flood-blocked ({secs}s) — stopping")
+                print(f"[chulbuli] tag batch flood-blocked in {chat_id} "
+                      f"({secs}s) — stopping")
                 return False
             await asyncio.sleep(secs)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] tag batch fail in {chat_id}: {exc!r}")
+            if _is_parse_error(exc):
+                try:
+                    await app.send_message(
+                        chat_id, _plain_tag_text(text, batch),
+                        parse_mode=ParseMode.DISABLED)
+                    print(f"[chulbuli] tag batch plain-text retry ok "
+                          f"in {chat_id}")
+                    return True
+                except Exception as exc2:  # noqa: BLE001
+                    print(f"[chulbuli] tag batch plain retry fail in "
+                          f"{chat_id}: {exc2!r}")
+            return False
     return False
 
 
@@ -5560,6 +5599,10 @@ async def cmd_utag(client: Client, message: Message):
     await safe_reply(message, "📣 Tagging shuru — sab members ko tag kar rahi hun… /cancel se roko 🙂")
     batch: list[str] = []
     count = 0
+    sent_count = 0
+    stopped = False
+    print(f"[chulbuli] utag start chat={message.chat.id} "
+          f"admin={message.from_user.id}")
     try:
         async for member in client.get_chat_members(message.chat.id, filter=ChatMembersFilter.RECENT):
             if not TAG_JOBS.get(message.chat.id, {}).get("active"):
@@ -5570,12 +5613,18 @@ async def cmd_utag(client: Client, message: Message):
             count += 1
             if len(batch) >= 15:
                 if not await _tag_send_batch(message.chat.id, text, batch):
-                    await safe_reply(message, "⏳ Telegram ne tagging rok di (flood limit) — thodi der baad /utag dobara try karo 🙂")
+                    stopped = True
                     break
+                sent_count += len(batch)
+                print(f"[chulbuli] utag batch sent chat={message.chat.id} "
+                      f"tagged_so_far={sent_count}")
                 batch = []
                 await asyncio.sleep(3)
-        if batch and TAG_JOBS.get(message.chat.id, {}).get("active"):
-            await _tag_send_batch(message.chat.id, text, batch)
+        if batch and not stopped and TAG_JOBS.get(message.chat.id, {}).get("active"):
+            if await _tag_send_batch(message.chat.id, text, batch):
+                sent_count += len(batch)
+            else:
+                stopped = True
         # Honest ending: the old code said "Tagging shuru" and then went
         # silent when the member list came back empty — now it says so.
         if count == 0:
@@ -5584,9 +5633,17 @@ async def cmd_utag(client: Client, message: Message):
                 await safe_reply(message, "koi member nahi mila — mujhe group me admin banao, tab tag kar paungi 🙂")
             else:
                 await safe_reply(message, "koi member nahi mila 🙂")
+        elif stopped:
+            await safe_reply(
+                message,
+                f"⏳ tagging beech me ruk gayi — {sent_count} members ko "
+                "tag ho gaya, baaki reh gaye. thodi der baad /utag "
+                "dobara try karo 🙂")
         elif TAG_JOBS.get(message.chat.id, {}).get("active"):
-            await safe_reply(message, f"✅ {count} members ko tag kar diya 🙂")
+            await safe_reply(message, f"✅ {sent_count} members ko tag kar diya 🙂")
     except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] utag fail chat={message.chat.id} "
+              f"tagged_so_far={sent_count}: {exc!r}")
         await _mod_fail(message, "utag", exc, "tagging")
     TAG_JOBS[message.chat.id] = {"active": False}
 
@@ -5639,8 +5696,11 @@ _ONLINE_SCAN_CAP = 1000
 _ONLINE_TAG_CAP = 100
 _ONLINE_TAG_BATCH = 15
 _ONLINE_PENDING_SECS = 120
+_ONLINE_SCAN_TIMEOUT = 45   # v2.6.91: scan latke to recent-activity fallback
 _ONLINE_CACHE: dict[tuple, dict] = {}    # (ctx, chat_id) -> {ts, rows}
 _ONLINE_TAG_PENDING: dict[tuple, float] = {}  # (ctx, chat_id, uid) -> expiry
+_ONLINE_TAG_JOBS: dict[tuple, bool] = {}  # (ctx, chat_id) -> tag chal raha hai
+_ONLINE_SCAN_META: dict[tuple, dict] = {}  # (ctx, chat_id) -> last scan info
 
 
 def _online_escape_md(text) -> str:
@@ -5742,30 +5802,50 @@ def _online_recent_map(chat_id: int, now: float | None = None) -> dict:
     return out
 
 
-async def _online_scan(client, chat_id: int, force: bool = False) -> list[dict]:
+async def _online_scan(client, chat_id: int, force: bool = False,
+                       timeout: float | None = None) -> list[dict]:
     """Online/active list lao (90 sec cache; force = fresh scan).
-    Member scan fail ho jaye to sirf recent-activity wale naam DATA
-    se bante hain — khaali jhoothi list kabhi nahi."""
+    Member scan fail/timeout ho jaye to sirf recent-activity wale naam
+    DATA se bante hain — khaali jhoothi list kabhi nahi, aur scan
+    hamesha latka bhi nahi rehta (v2.6.91: 45s timeout + har stage
+    log, taaki Railway logs se pata chale kahan ruka)."""
     key = (str(cur_ctx().key), int(chat_id))
     now = time.time()
     cached = _ONLINE_CACHE.get(key)
     if not force and cached and now - cached["ts"] <= _ONLINE_CACHE_SECS:
+        print(f"[chulbuli] online scan cache hit chat={chat_id} "
+              f"rows={len(cached['rows'])}")
         return list(cached["rows"])
+    limit = _ONLINE_SCAN_TIMEOUT if timeout is None else timeout
+    t0 = time.time()
+    print(f"[chulbuli] online scan start chat={chat_id} force={force}")
     me_id = None
-    try:
-        me = await client.get_me()
-        me_id = getattr(me, "id", None)
-    except Exception:  # noqa: BLE001
-        me_id = cur_ctx().bot_id or None
     recent_map = _online_recent_map(chat_id, now)
-    members = []
+    members: list = []
     scan_ok = True
-    try:
+    timed_out = False
+
+    async def _collect():
+        nonlocal me_id
+        try:
+            me = await client.get_me()
+            me_id = getattr(me, "id", None)
+        except Exception:  # noqa: BLE001
+            me_id = cur_ctx().bot_id or None
         async for member in client.get_chat_members(
                 chat_id, filter=ChatMembersFilter.RECENT):
             members.append(member)
             if len(members) >= _ONLINE_SCAN_CAP:
                 break
+
+    try:
+        await asyncio.wait_for(_collect(), timeout=limit)
+    except (asyncio.TimeoutError, TimeoutError):
+        scan_ok = False
+        timed_out = True
+        print(f"[chulbuli] online scan TIMEOUT chat={chat_id} "
+              f"after {limit}s members_so_far={len(members)} — "
+              "recent-activity fallback")
     except Exception as exc:  # noqa: BLE001
         scan_ok = False
         print(f"[chulbuli] online scan failed in {chat_id}: {exc!r}")
@@ -5782,9 +5862,15 @@ async def _online_scan(client, chat_id: int, force: bool = False) -> list[dict]:
                          "username": "", "online": False,
                          "last_active": ts})
         rows.sort(key=lambda r: (r["name"].casefold(), r["id"]))
+    dur = time.time() - t0
     _ONLINE_CACHE[key] = {"ts": now, "rows": list(rows)}
+    _ONLINE_SCAN_META[key] = {"scan_ok": scan_ok, "timed_out": timed_out,
+                              "members": len(members), "rows": len(rows),
+                              "duration": dur, "ts": now}
+    print(f"[chulbuli] online scan done chat={chat_id} "
+          f"members={len(members)} rows={len(rows)} ok={scan_ok} "
+          f"timeout={timed_out} took={dur:.1f}s")
     return rows
-
 
 def _online_page(rows: list[dict], page: int) -> tuple[list[dict], int, int]:
     """(page ke rows, sahi page number, total pages) — page clamp hota
@@ -5850,27 +5936,163 @@ def _online_tag_chunks(rows: list[dict], text: str,
     return chunks
 
 
+def _online_tag_plain_chunks(rows: list[dict], text: str,
+                             cap: int = _ONLINE_TAG_CAP,
+                             batch: int = _ONLINE_TAG_BATCH) -> list[str]:
+    """Plain-text version (parse fail par retry ke liye): @username ho
+    to wahi tag karega, warna sirf naam — message rukega nahi."""
+    rows = list(rows or [])[:cap]
+    head = f"📣 {(text or '').strip()}"
+    chunks = []
+    for i in range(0, len(rows), batch):
+        names = " ".join(
+            ("@" + r["username"]) if r.get("username") else r["name"]
+            for r in rows[i:i + batch])
+        chunks.append(f"{head}\n{names}" if i == 0 else names)
+    return chunks
+
+
 async def _online_tag_send(client, chat_id: int, rows: list[dict],
-                           text: str) -> int:
-    """Chunks bhejo (flood-safe). Kitne logo ko tag hua, wo count."""
+                           text: str) -> tuple[int, int, int]:
+    """Chunks bhejo (flood-safe). (tagged, failed_batches, total_batches).
+    v2.6.91: ek batch ki galti poori tagging nahi girayegi — parse
+    error par plain-text retry, baaki galti par log + agla batch.
+    Har batch log hota hai, final count hamesha sachha."""
+    rows = list(rows or [])
     chunks = _online_tag_chunks(rows, text)
-    sent = 0
+    plain = _online_tag_plain_chunks(rows, text)
+    total = len(chunks)
+    tagged = 0
+    failed = 0
+    print(f"[chulbuli] tagonline send start chat={chat_id} "
+          f"rows={len(rows)} batches={total}")
     for i, chunk in enumerate(chunks):
+        batch_n = min(_ONLINE_TAG_BATCH,
+                      min(len(rows), _ONLINE_TAG_CAP) - i * _ONLINE_TAG_BATCH)
+        ok = False
         for attempt in (0, 1):
             try:
                 await client.send_message(chat_id, chunk)
+                ok = True
                 break
             except FloodWait as e:
                 secs = getattr(e, "value", 0) or 0
+                print(f"[chulbuli] tagonline floodwait chat={chat_id} "
+                      f"batch={i + 1}/{total} wait={secs}s")
                 if secs > 60 or attempt == 1:
-                    return sent
+                    break
                 await asyncio.sleep(secs)
-        sent = min(len(rows), _ONLINE_TAG_CAP,
-                   (i + 1) * _ONLINE_TAG_BATCH)
-        if i < len(chunks) - 1:
+            except Exception as exc:  # noqa: BLE001
+                print(f"[chulbuli] tagonline batch fail chat={chat_id} "
+                      f"batch={i + 1}/{total}: {exc!r}")
+                if _is_parse_error(exc) and i < len(plain):
+                    try:
+                        await client.send_message(
+                            chat_id, plain[i],
+                            parse_mode=ParseMode.DISABLED)
+                        ok = True
+                        print(f"[chulbuli] tagonline plain retry ok "
+                              f"chat={chat_id} batch={i + 1}/{total}")
+                    except Exception as exc2:  # noqa: BLE001
+                        print(f"[chulbuli] tagonline plain retry fail "
+                              f"chat={chat_id} batch={i + 1}/{total}: "
+                              f"{exc2!r}")
+                break
+        if ok:
+            tagged += max(0, batch_n)
+            print(f"[chulbuli] tagonline batch sent chat={chat_id} "
+                  f"{i + 1}/{total} tagged_so_far={tagged}")
+        else:
+            failed += 1
+            print(f"[chulbuli] tagonline batch SKIPPED chat={chat_id} "
+                  f"{i + 1}/{total}")
             await asyncio.sleep(1)
-    return sent
+        if i < total - 1:
+            await asyncio.sleep(1)
+    print(f"[chulbuli] tagonline send done chat={chat_id} "
+          f"tagged={tagged} failed_batches={failed}/{total}")
+    return tagged, failed, total
 
+
+def _online_tag_job_acquire(chat_id: int):
+    """Ek chat me ek hi tag job (clone-safe key). Key ya None."""
+    key = (str(cur_ctx().key), int(chat_id))
+    if _ONLINE_TAG_JOBS.get(key):
+        return None
+    _ONLINE_TAG_JOBS[key] = True
+    return key
+
+
+def _online_tag_job_release(key) -> None:
+    if key is not None:
+        _ONLINE_TAG_JOBS.pop(key, None)
+
+
+async def _online_tag_run(client, message, text: str) -> None:
+    """Progress -> scan -> tag -> honest final. /tagonline, /tag aur
+    Tag-button pending teeno yahin se jate hain (v2.6.91) taaki koi
+    rasta chup-chaap beech me na ruke."""
+    chat_id = message.chat.id
+    uid = message.from_user.id if message.from_user else 0
+    print(f"[chulbuli] tagonline start chat={chat_id} admin={uid}")
+    job = _online_tag_job_acquire(chat_id)
+    if job is None:
+        print(f"[chulbuli] tagonline already running chat={chat_id} "
+              f"admin={uid} — dusra job roka")
+        await safe_reply(
+            message,
+            "📣 ek tag pehle se chal raha hai, use khatam hone do 🙂")
+        return
+    try:
+        await safe_reply(message, "📣 online members dhundh rahi hun…")
+        rows = await _online_scan(client, chat_id)
+        meta = _ONLINE_SCAN_META.get((str(cur_ctx().key), int(chat_id)),
+                                     {})
+        if not rows:
+            if meta.get("timed_out"):
+                await safe_reply(
+                    message,
+                    "⏳ member list laane me bahut der lag gayi aur abhi "
+                    "koi active bhi nahi dikha — thodi der baad try karo 🙂")
+            else:
+                await safe_reply(
+                    message,
+                    "abhi koi online/active nahi hai, tag kisko karun 🙂")
+            print(f"[chulbuli] tagonline done chat={chat_id} tagged=0 "
+                  f"(no rows, timeout={bool(meta.get('timed_out'))})")
+            return
+        if meta.get("timed_out"):
+            await safe_reply(
+                message,
+                "⏳ poori member list time par nahi aayi, jo abhi active "
+                f"dikh rahe hain unhi {len(rows)} ko tag kar rahi hun 🙂")
+        tagged, failed, total = await _online_tag_send(
+            client, chat_id, rows, text)
+        if tagged and not failed:
+            await safe_reply(
+                message, f"✅ {tagged} online members ko tag kar diya 🙂")
+        elif tagged:
+            await safe_reply(
+                message,
+                f"✅ {tagged} online members ko tag kar diya, par "
+                f"{failed} batch nahi gaya — thodi der baad dobara "
+                "try karna 🙂")
+        else:
+            await safe_reply(
+                message,
+                "⏳ telegram ne abhi tag rok diya — thodi der baad "
+                "try karo 🙂")
+        print(f"[chulbuli] tagonline done chat={chat_id} "
+              f"tagged={tagged} failed_batches={failed}/{total}")
+    except Exception as exc:  # noqa: BLE001 — final jawab hamesha jaye
+        print(f"[chulbuli] tagonline FAIL chat={chat_id} admin={uid}: "
+              f"{exc!r}")
+        await safe_reply(
+            message,
+            "tag karte hue kuch atak gaya 🙂 thodi der baad dobara "
+            "try karo")
+    finally:
+        _online_tag_job_release(job)
 
 async def _online_admin_gate(client, message) -> bool:
     """Group + admin check dono commands ke liye. True = aage badho."""
@@ -5892,12 +6114,14 @@ async def cmd_online(client: Client, message: Message):
         return
     if not await _online_admin_gate(client, message):
         return
+    print(f"[chulbuli] online cmd chat={message.chat.id} "
+          f"admin={message.from_user.id}")
     rows = await _online_scan(client, message.chat.id)
     text, markup = _online_panel(rows, 0)
     await safe_reply(message, text, reply_markup=markup)
 
 
-@app.on_message(filters.command(["tagonline"]))
+@app.on_message(filters.command(["tagonline", "tag"]))  # /tag = alias (v2.6.91)
 @guarded
 async def cmd_tagonline(client: Client, message: Message):
     user = track_user(message)
@@ -5912,19 +6136,9 @@ async def cmd_tagonline(client: Client, message: Message):
     if not text:
         await safe_reply(
             message,
-            "message bhi likho — jaise `/tagonline hello sab aa jao` 🙂")
+            "message bhi likho — jaise `/tag hello sab aa jao` 🙂")
         return
-    rows = await _online_scan(client, message.chat.id)
-    if not rows:
-        await safe_reply(message, "abhi koi online/active nahi hai, tag kisko karun 🙂")
-        return
-    tagged = await _online_tag_send(client, message.chat.id, rows, text)
-    if tagged:
-        await safe_reply(message, f"✅ {tagged} online members ko tag kar diya 🙂")
-    else:
-        await safe_reply(
-            message,
-            "⏳ telegram ne abhi tag rok diya (flood limit) — thodi der baad try karo 🙂")
+    await _online_tag_run(client, message, text)
 
 
 @app.on_callback_query(filters.regex(r"^onl:"))
@@ -6012,17 +6226,7 @@ async def _handle_online_tag_pending(client, message) -> bool:
                                message.from_user.id):
         await safe_reply(message, "sirf admins tag kar sakte hain 🙂")
         return True
-    rows = await _online_scan(client, message.chat.id)
-    if not rows:
-        await safe_reply(message, "abhi koi online/active nahi hai, tag kisko karun 🙂")
-        return True
-    tagged = await _online_tag_send(client, message.chat.id, rows, text)
-    if tagged:
-        await safe_reply(message, f"✅ {tagged} online members ko tag kar diya 🙂")
-    else:
-        await safe_reply(
-            message,
-            "⏳ telegram ne abhi tag rok diya (flood limit) — thodi der baad try karo 🙂")
+    await _online_tag_run(client, message, text)
     return True
 
 
@@ -22840,9 +23044,17 @@ def _attach_clone_handlers(ctx: BotCtx, client) -> int:
         for handler in list(handlers):
             wrapped = _wrap_clone_handler(ctx, handler.callback)
             try:
-                client.add_handler(
-                    type(handler)(wrapped, getattr(handler, "filters", None)),
-                    group)
+                # v2.6.91: RawUpdateHandler/DisconnectHandler sirf
+                # callback lete hain (filters arg nahi) — unhe filters
+                # dene se TypeError aata tha aur wo handler clone par
+                # copy hi nahi hota tha (live log: "clone handler copy
+                # fail (RawUpdateHandler): TypeError").
+                if type(handler).__init__.__code__.co_argcount > 2:
+                    new_handler = type(handler)(
+                        wrapped, getattr(handler, "filters", None))
+                else:
+                    new_handler = type(handler)(wrapped)
+                client.add_handler(new_handler, group)
                 count += 1
             except Exception as exc:  # noqa: BLE001
                 print(f"[chulbuli] clone handler copy fail "
