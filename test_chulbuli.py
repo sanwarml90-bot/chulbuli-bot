@@ -13067,7 +13067,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13896,7 +13896,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13923,7 +13923,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13974,7 +13974,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.89", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.90", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14095,7 +14095,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.89", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.90", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14304,7 +14304,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.89", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.90", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14510,7 +14510,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.89", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.90", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14663,7 +14663,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.89", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.90", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14804,7 +14804,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.89", B.VERSION)
+        check("v2685 version", B.VERSION == "2.6.90", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14914,7 +14914,7 @@ async def main():
 
 
     # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
-    check("v2686 version", B.VERSION == "2.6.89", B.VERSION)
+    check("v2686 version", B.VERSION == "2.6.90", B.VERSION)
     check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
           str(DISPATCH_MAP.get("ss")))
     check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")
@@ -15089,7 +15089,7 @@ async def main():
 
 
     # ---- v2.6.89: greeting variants, canned jawab, AI kabhi nahi ----
-    check("v2689 version", B.VERSION == "2.6.89", B.VERSION)
+    check("v2689 version", B.VERSION == "2.6.90", B.VERSION)
     _greet_yes89 = ["hi", "hii", "hiii", "hiiii", "hy", "hyy", "helo",
                     "hello", "he'llo", "he’llo", "helloo", "heello",
                     "hey", "heyy", "hlo", "hllo", "hie", "hiee",
@@ -15174,6 +15174,190 @@ async def main():
     check("v2689 chat_reply_text canned",
           B.chat_reply_text("hy") in B.GREET_REPLIES
           or "Rahul" in B.chat_reply_text("hy", "Rahul"))
+
+    # ---- v2.6.90: /online + /tagonline (admin only) ----
+    check("v2690 version", B.VERSION == "2.6.90", B.VERSION)
+    check("v2690 dispatch online/tagonline",
+          DISPATCH_MAP.get("online") == "cmd_online"
+          and DISPATCH_MAP.get("tagonline") == "cmd_tagonline",
+          f"{DISPATCH_MAP.get('online')} {DISPATCH_MAP.get('tagonline')}")
+    check("v2690 help/start/menu/clone-mod",
+          "/online" in B.HELP_TEXT and "/tagonline" in B.HELP_TEXT
+          and "/online" in B.START_TEXT
+          and {"online", "tagonline"} <= B.CLONE_FEATURES["moderation"][1]
+          and {"online", "tagonline"} <= {c for c, _ in B._collect_bot_commands()}
+          and len(B._collect_bot_commands()) == 100)
+
+    def _u90(uid, name, username=None, status=None, is_bot=False,
+             is_deleted=False):
+        u = FakeUser(uid, name, username)
+        u.status = status
+        u.is_bot = is_bot
+        u.is_deleted = is_deleted
+        u.last_name = ""
+        return u
+
+    _now90 = 1_800_000_000.0
+    _members90 = [
+        FakeChatMember(_u90(1, "Zoya", "zoya_x", B.UserStatus.ONLINE), "member"),
+        FakeChatMember(_u90(2, "Aman", None, B.UserStatus.RECENTLY), "member"),
+        FakeChatMember(_u90(3, "Ravi", "ravi", B.UserStatus.OFFLINE), "member"),
+        FakeChatMember(_u90(4, "Botty", "botty", B.UserStatus.ONLINE,
+                            is_bot=True), "member"),
+        FakeChatMember(_u90(5, "Gone", None, B.UserStatus.ONLINE,
+                            is_deleted=True), "member"),
+        FakeChatMember(_u90(8405203833, "Chulbuli", None,
+                            B.UserStatus.ONLINE, is_bot=True), "administrator"),
+        FakeChatMember(_u90(6, "Meera", None, "online"), "member"),
+        FakeChatMember(_u90(1, "Zoya Dup", "zoya_x",
+                            B.UserStatus.ONLINE), "member"),
+    ]
+    _rows90 = B._online_rows_from_members(
+        _members90, {2: _now90 - 60, 3: _now90 - 99999},
+        me_id=8405203833, now=_now90)
+    check("v2690 online filter bots/deleted/self/offline/dup",
+          [r["id"] for r in _rows90] == [6, 1, 2], str(_rows90))
+    check("v2690 online vs recent label sach",
+          _rows90[0]["online"] and _rows90[1]["online"]
+          and not _rows90[2]["online"])
+    check("v2690 profile url username/tg-id",
+          B._online_profile_url(_rows90[1]) == "https://t.me/zoya_x"
+          and B._online_profile_url(_rows90[2]) == "tg://user?id=2")
+    # pagination: 20 rows -> 3 pages, clamp, nav buttons
+    _many90 = [{"id": 100 + i, "name": f"User{i:02d}", "username": "",
+                "online": True, "last_active": 0} for i in range(20)]
+    _p90, _pg90, _pages90 = B._online_page(_many90, 1)
+    check("v2690 pagination slice", len(_p90) == 8 and _p90[0]["id"] == 108
+          and _pg90 == 1 and _pages90 == 3)
+    check("v2690 pagination clamp",
+          B._online_page(_many90, 99)[1] == 2
+          and B._online_page([], 5) == ([], 0, 1))
+    _txt90, _kb90 = B._online_panel(_many90, 1)
+    _btns90 = [b for row in _kb90.inline_keyboard for b in row]
+    check("v2690 panel page+nav+tag+refresh",
+          "Page 2/3" in _txt90 and "Online members — 20" in _txt90
+          and any(b.callback_data == "onl:p:0" for b in _btns90)
+          and any(b.callback_data == "onl:p:2" for b in _btns90)
+          and any(b.callback_data == "onl:t" for b in _btns90)
+          and any(b.callback_data == "onl:r" for b in _btns90)
+          and any(b.url == "tg://user?id=108" for b in _btns90))
+    _txt90a, _kb90a = B._online_panel(_rows90, 0)
+    check("v2690 panel honest recent label",
+          "pakka online: 2" in _txt90a and "abhi active" in _txt90a
+          and not any(b.callback_data and b.callback_data.startswith("onl:p:")
+                      for row in _kb90a.inline_keyboard for b in row))
+    # tag chunks: escaping, batching, cap
+    _evil90 = [{"id": 7, "name": "A[B](x)", "username": "",
+                "online": True, "last_active": 0}]
+    _ch90 = B._online_tag_chunks(_evil90, "hello [click](http://x) *yo*")
+    check("v2690 tag escape markdown",
+          "\\[click\\]" in _ch90[0] and "\\*yo\\*" in _ch90[0]
+          and "[A\\[B\\]\\(x\\)](tg://user?id=7)" in _ch90[0], _ch90[0])
+    _ch90b = B._online_tag_chunks(_many90 * 8, "hi")  # 160 -> cap 100
+    check("v2690 tag chunk cap+batch",
+          len(_ch90b) == 7 and "60 aur online hain" in _ch90b[-1]
+          and _ch90b[0].count("tg://user?id=") == 15)
+
+    # handler level: admin panel, non-admin refusal, DM refusal
+    _chat90 = -10090090
+    B._ONLINE_CACHE.clear()
+    B._GROUP_LAST_ACTIVE[(_chat90, 2)] = time.time() - 30
+    FakeApp.members_override = _members90
+    FakeMessage.outbox.clear(); FakeMessage.outbox_full.clear()
+    await B.cmd_online(FakeApp(), FakeMessage(
+        "/online", uid=7966027018, name="Sanji", chat_id=_chat90))
+    check("v2690 /online admin panel",
+          any("Online members — 3" in t for _, t in FakeMessage.outbox)
+          and any(kw.get("reply_markup") is not None
+                  for _, _, kw in FakeMessage.outbox_full),
+          str(FakeMessage.outbox))
+    _real_admin90 = B.is_chat_admin
+    async def _not_admin90(client, chat_id, user_id):
+        return False
+    B.is_chat_admin = _not_admin90
+    try:
+        FakeMessage.outbox.clear()
+        await B.cmd_online(FakeApp(), FakeMessage(
+            "/online", uid=333, name="Ravi", chat_id=_chat90))
+        check("v2690 /online non-admin blocked",
+              any("sirf admins" in t for _, t in FakeMessage.outbox)
+              and not any("Online members" in t
+                          for _, t in FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_tagonline(FakeApp(), FakeMessage(
+            "/tagonline hello", uid=333, name="Ravi", chat_id=_chat90))
+        check("v2690 /tagonline non-admin blocked",
+              any("sirf admins" in t for _, t in FakeMessage.outbox)
+              and not any("tg://user?id=" in t
+                          for _, t in FakeMessage.outbox))
+        # callback bhi non-admin ke liye band
+        _q90 = FakeCallbackQuery(
+            "onl:t", uid=333,
+            message=FakeMessage("panel", uid=7966027018, chat_id=_chat90))
+        await B.online_callbacks(FakeApp(), _q90)
+        check("v2690 callback non-admin blocked",
+              _q90.answers and _q90.answers[0][1] is True
+              and not B._ONLINE_TAG_PENDING)
+    finally:
+        B.is_chat_admin = _real_admin90
+    FakeMessage.outbox.clear()
+    await B.cmd_online(FakeApp(), FakeMessage(
+        "/online", uid=7966027018, name="Sanji", chat_id=7966027018,
+        ctype="private"))
+    check("v2690 /online DM group-only",
+          any("group me hota hai" in t for _, t in FakeMessage.outbox))
+    # /tagonline bina message = usage; message ke saath tag + count
+    FakeMessage.outbox.clear()
+    await B.cmd_tagonline(FakeApp(), FakeMessage(
+        "/tagonline", uid=7966027018, name="Sanji", chat_id=_chat90))
+    check("v2690 /tagonline usage",
+          any("/tagonline hello" in t for _, t in FakeMessage.outbox))
+    FakeMessage.outbox.clear()
+    await B.cmd_tagonline(FakeApp(), FakeMessage(
+        "/tagonline hello sab", uid=7966027018, name="Sanji",
+        chat_id=_chat90))
+    check("v2690 /tagonline tags online+recent",
+          any("hello sab" in t and "tg://user?id=1" in t
+              and "tg://user?id=2" in t and "tg://user?id=6" in t
+              for _, t in FakeMessage.outbox)
+          and any("3 online members ko tag kar diya" in t
+                  for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # cache: dusri baar scan nahi, force par fresh
+    FakeApp.members_override = [
+        FakeChatMember(_u90(9, "Naya", None, B.UserStatus.ONLINE), "member")]
+    _cached90 = await B._online_scan(FakeApp(), _chat90)
+    check("v2690 cache same list", [r["id"] for r in _cached90] == [6, 1, 2])
+    _fresh90 = await B._online_scan(FakeApp(), _chat90, force=True)
+    check("v2690 refresh fresh scan", [r["id"] for r in _fresh90] == [9])
+    # Tag button -> pending -> agla admin message tag ban jata hai
+    FakeApp.members_override = _members90
+    B._ONLINE_CACHE.clear()
+    FakeMessage.outbox.clear(); FakeMessage.edits.clear()
+    _panel_msg90 = FakeMessage("panel", uid=7966027018, chat_id=_chat90)
+    _q90t = FakeCallbackQuery("onl:t", uid=7966027018, message=_panel_msg90)
+    await B.online_callbacks(FakeApp(), _q90t)
+    check("v2690 tag button pending set",
+          any("apna message bhejo" in t for _, t in FakeMessage.outbox)
+          and len(B._ONLINE_TAG_PENDING) == 1)
+    FakeMessage.outbox.clear()
+    _handled90 = await B._handle_online_tag_pending(
+        FakeApp(), FakeMessage("aa jao sab", uid=7966027018,
+                               name="Sanji", chat_id=_chat90))
+    check("v2690 pending message tags",
+          _handled90 and not B._ONLINE_TAG_PENDING
+          and any("aa jao sab" in t and "tg://user?id=1" in t
+                  for _, t in FakeMessage.outbox))
+    # page callback edits same message
+    FakeMessage.edits.clear()
+    _q90p = FakeCallbackQuery("onl:p:0", uid=7966027018,
+                              message=_panel_msg90)
+    await B.online_callbacks(FakeApp(), _q90p)
+    check("v2690 page callback edit",
+          any("Online members" in t for _, t, _ in FakeMessage.edits))
+    FakeApp.members_override = None
+    B._ONLINE_CACHE.clear()
+    B._GROUP_LAST_ACTIVE.pop((_chat90, 2), None)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

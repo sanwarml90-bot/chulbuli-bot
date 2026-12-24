@@ -233,7 +233,7 @@ _install_log_capture()
 from pyrogram import (Client, ContinuePropagation, StopPropagation, filters,
                       raw, utils)
 from pyrogram.enums import (ChatAction, ChatMemberStatus, ChatMembersFilter,
-                            ChatType, ParseMode)
+                            ChatType, ParseMode, UserStatus)
 from pyrogram.errors import (ChatAdminRequired, ChatWriteForbidden,
                             FloodWait, InputUserDeactivated,
                             MessageNotModified, PeerIdInvalid,
@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.89"
+VERSION = "2.6.90"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1322,6 +1322,7 @@ def grid_text(grid: list[list[str]]) -> str:
 # ---------------------------------------------------------------------------
 GAMES: dict[int, dict] = {}          # chat_id -> {kind: ..., ...}
 TAG_JOBS: dict[int, dict] = {}       # chat_id -> {"active": bool}
+_GROUP_LAST_ACTIVE: dict[tuple, float] = {}  # (chat_id, uid) -> last group msg ts (v2.6.90 /online)
 OWNER_PENDING: dict[int, str] = {}   # owner uid -> "broadcast" | "bc_preview" | "ban" | "unban" | "prompt" | "give"
 MAFIA: dict[int, dict] = {}
 
@@ -1495,6 +1496,7 @@ CLONE_FEATURES = {
         "lock", "unlock", "slowmode", "zombies", "link", "ginfo",
         "staff", "nolinks", "lockurl", "blacklist", "blacklist_add",
         "blacklist_remove", "blacklist_clear", "utag", "atag",
+        "online", "tagonline",
         "reload", "promote", "demote", "title", "auth", "unauth",
         "authlist", "rules", "setrules", "note", "get", "notes",
         "delnote", "report", "runs", "limits", "approve", "unapprove",
@@ -2137,6 +2139,7 @@ def track_user(message: Message) -> dict | None:
         if _members_count:
             chat["members_count"] = _members_count
         chat["last_seen"] = int(time.time())
+        _GROUP_LAST_ACTIVE[(message.chat.id, user.id)] = time.time()
         msgs = chat.setdefault("msgs", {})
         msgs[str(user.id)] = msgs.get(str(user.id), 0) + 1
         # ChatFight-style daily counts (today's messages per user)
@@ -2273,7 +2276,7 @@ START_TEXT = """hiee {name} 💕 main Chulbuli hun — games, masti aur economy,
 🎮 Games: /wordguess /wordgrid /wordchain /rps /cricket /math /bbet /card /number /uno /chess /mines /tap /crash /jumble /charades /bingo /xoxo /mafia /hack /bomb /roulette /bluff /subway /scribble /duel /slot /mathquiz /story /topweek /roleplay /mode /hug /kiss /slap /couple /love /streak /crush /dailymsg
 💬 Mujhse baat karo — main hamesha reply dungi!
 💞 Romance: /propose /marry /ship /divorce
-🛡️ Mods (admins): /warn /mute /ban /kick /pin /purge /del /tmute /tban /lock /unlock /slowmode /zombies /link /ginfo /utag /joining
+🛡️ Mods (admins): /warn /mute /ban /kick /pin /purge /del /tmute /tban /lock /unlock /slowmode /zombies /link /ginfo /utag /online /tagonline /joining
 📊 Rank: /rank /toprank /mystats
 
 Group me add karo aur khelna shuru karo — type /help for details!"""
@@ -2374,6 +2377,8 @@ Mujhe tag karo ya "chulbuli" likho — main jawab dungi!
 /lock /unlock /slowmode /zombies /link /ginfo — lock, slow mode, safai, link, info
 /warns /promote /demote /title — warns dekho, admin banao/hatao
 /utag /atag — sabko tag karo
+/online — abhi online members ki list (admin only, naam pe tap = profile)
+/tagonline <message> — online members ko tag karke message bhejo (admin only)
 /nolinks — link filter on/off
 /rules /setrules /note /get /notes — rules aur notes
 /filter /filters /stopfilter — auto-reply filters
@@ -5606,6 +5611,419 @@ async def cmd_atag(client: Client, message: Message):
             await safe_reply(message, "Koi admin nahi mila 🙂")
     except Exception as exc:  # noqa: BLE001
         await _mod_fail(message, "atag", exc, "tag")
+
+
+# ---------------------------------------------------------------------------
+# /online + /tagonline (v2.6.90, Sanji: "gc me jo jo online hai uski list
+# aaye next button back ho or uska nam ho or click karte hi uske account
+# par ja sake or tag button ho ... sirf admin use kar sake
+# /tagonline hello").
+#
+# Online detection — honest design: Telegram bots ko har user ka asli
+# online status NAHI milta; privacy setting wale users ka status
+# "recently/last week" jaisa chhupa hua aata hai. Isliye list do hisso
+# me banti hai aur panel me saaf label hota hai:
+#   🟢 = Telegram ne sach me ONLINE status diya (User.status == ONLINE)
+#   🕐 = status chhupa hai, par pichhle 15 minute me is group me
+#        message kiya hai (bot-tracked activity) — "abhi active"
+# Dono ko mila ke "online" bolna jhooth hota, isliye label alag hai.
+# Bots, deleted accounts aur bot khud list me kabhi nahi aate.
+# Scan cap 1000 members, list 90 sec cache (Next/Back/Tag ek hi list
+# use karein), /tagonline ek baar me max 100 logo ko tag karta hai
+# (15-15 ke batch, flood limit ke andar).
+# ---------------------------------------------------------------------------
+_ONLINE_PAGE_SIZE = 8
+_ONLINE_CACHE_SECS = 90
+_ONLINE_RECENT_SECS = 15 * 60
+_ONLINE_SCAN_CAP = 1000
+_ONLINE_TAG_CAP = 100
+_ONLINE_TAG_BATCH = 15
+_ONLINE_PENDING_SECS = 120
+_ONLINE_CACHE: dict[tuple, dict] = {}    # (ctx, chat_id) -> {ts, rows}
+_ONLINE_TAG_PENDING: dict[tuple, float] = {}  # (ctx, chat_id, uid) -> expiry
+
+
+def _online_escape_md(text) -> str:
+    """Markdown special chars escape karo — admin ka message ya kisi ka
+    naam [link](url) jaisa ban ke mention tod na de."""
+    out = str(text or "")
+    for ch in ("\\", "[", "]", "(", ")", "*", "_", "`"):
+        out = out.replace(ch, "\\" + ch)
+    return out
+
+
+def _online_user_name(user) -> str:
+    first = (getattr(user, "first_name", "") or "").strip()
+    last = (getattr(user, "last_name", "") or "").strip()
+    name = (first + " " + last).strip()
+    if name:
+        return name[:40]
+    username = (getattr(user, "username", "") or "").strip()
+    return ("@" + username) if username else f"user{getattr(user, 'id', '?')}"
+
+
+def _online_profile_url(row: dict) -> str:
+    """Naam button ka link: username ho to t.me/username (profile
+    khulta hai), warna tg://user?id= (bina username wale bhi khulte
+    hain Telegram app ke andar)."""
+    username = str(row.get("username") or "").strip().lstrip("@")
+    if username:
+        return f"https://t.me/{username}"
+    return f"tg://user?id={int(row.get('id') or 0)}"
+
+
+def _online_is_online_status(status) -> bool:
+    if status is UserStatus.ONLINE:
+        return True
+    val = getattr(status, "value", status)
+    return str(val or "").strip().lower() == "online"
+
+
+def _online_rows_from_members(members, recent_map: dict, me_id=None,
+                              now: float | None = None) -> list[dict]:
+    """Member list + recent-activity map -> online/active rows.
+    Pure helper (unit-testable). Bots/deleted/self bahar, duplicate
+    ek baar, 🟢 online pehle phir 🕐 recent, naam ke hisaab se sort."""
+    now = time.time() if now is None else now
+    rows: dict[int, dict] = {}
+    for member in members or []:
+        user = getattr(member, "user", None)
+        if user is None:
+            continue
+        uid = getattr(user, "id", None)
+        if not uid:
+            continue
+        uid = int(uid)
+        if uid in rows:
+            continue
+        if getattr(user, "is_bot", False) or getattr(user, "is_deleted", False):
+            continue
+        if getattr(user, "is_self", False) or (me_id and uid == int(me_id)):
+            continue
+        online = _online_is_online_status(getattr(user, "status", None))
+        last_active = float((recent_map or {}).get(uid) or 0)
+        recent = bool(last_active and now - last_active <= _ONLINE_RECENT_SECS)
+        if not online and not recent:
+            continue
+        rows[uid] = {
+            "id": uid,
+            "name": _online_user_name(user),
+            "username": (getattr(user, "username", "") or "").strip(),
+            "online": online,
+            "last_active": last_active,
+        }
+    return sorted(rows.values(),
+                  key=lambda r: (0 if r["online"] else 1,
+                                 r["name"].casefold(), r["id"]))
+
+
+def _online_recent_map(chat_id: int, now: float | None = None) -> dict:
+    """Is group me pichhle 15 min me message karne wale: uid -> ts.
+    Sources: in-memory track (har group message) + persisted recent /
+    msg_buffer (restart ke baad bhi pichhli activity yaad rahe)."""
+    now = time.time() if now is None else now
+    out: dict[int, float] = {}
+    for (cid, uid), ts in list(_GROUP_LAST_ACTIVE.items()):
+        if cid == chat_id and now - ts <= _ONLINE_RECENT_SECS:
+            out[int(uid)] = max(out.get(int(uid), 0), float(ts))
+    entries = list((DATA.get("recent", {}) or {}).get(str(chat_id), []) or [])
+    chat = (DATA.get("chats", {}) or {}).get(str(chat_id), {}) or {}
+    entries += list(chat.get("msg_buffer", []) or [])
+    for e in entries:
+        try:
+            if e.get("bot"):
+                continue
+            uid = int(e.get("u") or 0)
+            ts = float(e.get("ts") or 0)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if uid and ts and now - ts <= _ONLINE_RECENT_SECS:
+            out[uid] = max(out.get(uid, 0), ts)
+    return out
+
+
+async def _online_scan(client, chat_id: int, force: bool = False) -> list[dict]:
+    """Online/active list lao (90 sec cache; force = fresh scan).
+    Member scan fail ho jaye to sirf recent-activity wale naam DATA
+    se bante hain — khaali jhoothi list kabhi nahi."""
+    key = (str(cur_ctx().key), int(chat_id))
+    now = time.time()
+    cached = _ONLINE_CACHE.get(key)
+    if not force and cached and now - cached["ts"] <= _ONLINE_CACHE_SECS:
+        return list(cached["rows"])
+    me_id = None
+    try:
+        me = await client.get_me()
+        me_id = getattr(me, "id", None)
+    except Exception:  # noqa: BLE001
+        me_id = cur_ctx().bot_id or None
+    recent_map = _online_recent_map(chat_id, now)
+    members = []
+    scan_ok = True
+    try:
+        async for member in client.get_chat_members(
+                chat_id, filter=ChatMembersFilter.RECENT):
+            members.append(member)
+            if len(members) >= _ONLINE_SCAN_CAP:
+                break
+    except Exception as exc:  # noqa: BLE001
+        scan_ok = False
+        print(f"[chulbuli] online scan failed in {chat_id}: {exc!r}")
+    rows = _online_rows_from_members(members, recent_map, me_id, now)
+    if not scan_ok and not rows:
+        # Scan hi nahi hua — recent activity se naam banao (DATA ke
+        # naam), taaki admin ko kuch to sahi mile. Label 🕐 hi rahega.
+        for uid, ts in recent_map.items():
+            if me_id and uid == int(me_id):
+                continue
+            rec = (DATA.get("users", {}) or {}).get(str(uid), {}) or {}
+            rows.append({"id": int(uid),
+                         "name": str(rec.get("name") or f"user{uid}")[:40],
+                         "username": "", "online": False,
+                         "last_active": ts})
+        rows.sort(key=lambda r: (r["name"].casefold(), r["id"]))
+    _ONLINE_CACHE[key] = {"ts": now, "rows": list(rows)}
+    return rows
+
+
+def _online_page(rows: list[dict], page: int) -> tuple[list[dict], int, int]:
+    """(page ke rows, sahi page number, total pages) — page clamp hota
+    hai, khaali list me bhi 1 page."""
+    pages = max(1, (len(rows) + _ONLINE_PAGE_SIZE - 1) // _ONLINE_PAGE_SIZE)
+    page = max(0, min(int(page or 0), pages - 1))
+    start = page * _ONLINE_PAGE_SIZE
+    return rows[start:start + _ONLINE_PAGE_SIZE], page, pages
+
+
+def _online_panel(rows: list[dict], page: int = 0):
+    """(text, markup) — naam = profile button, neeche Back/Next,
+    Tag aur Refresh. Sirf admin ke liye hai, callback par bhi
+    admin check hota hai."""
+    page_rows, page, pages = _online_page(rows, page)
+    online_n = sum(1 for r in rows if r.get("online"))
+    recent_n = len(rows) - online_n
+    lines = [f"🟢 **Online members — {len(rows)}**"]
+    if recent_n:
+        lines.append(
+            f"🟢 pakka online: {online_n} · 🕐 abhi active "
+            f"(pichhle 15 min me message kiya, status chhupa hai): {recent_n}")
+    lines.append(f"Page {page + 1}/{pages} — naam pe tap karo, profile khulega 🙂")
+    if not rows:
+        lines.append("\nabhi koi online/active nahi dikh raha 🙂")
+    kb: list[list[InlineKeyboardButton]] = []
+    for r in page_rows:
+        dot = "🟢" if r.get("online") else "🕐"
+        kb.append([InlineKeyboardButton(
+            f"{dot} {r['name']}"[:60], url=_online_profile_url(r))])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Back",
+                                        callback_data=f"onl:p:{page - 1}"))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("Next ➡️",
+                                        callback_data=f"onl:p:{page + 1}"))
+    if nav:
+        kb.append(nav)
+    kb.append([InlineKeyboardButton("📣 Tag karo", callback_data="onl:t"),
+               InlineKeyboardButton("🔄 Refresh", callback_data="onl:r")])
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+def _online_tag_chunks(rows: list[dict], text: str,
+                       cap: int = _ONLINE_TAG_CAP,
+                       batch: int = _ONLINE_TAG_BATCH) -> list[str]:
+    """Tag messages banao: pehle admin ka message (escaped), phir
+    15-15 text-mentions (bina username wale bhi tag hote hain).
+    Cap se zyada hon to aakhri message me saaf batao kitne reh gaye."""
+    rows = list(rows or [])
+    tagged = rows[:cap]
+    left = len(rows) - len(tagged)
+    head = f"📣 {_online_escape_md((text or '').strip())}"
+    chunks = []
+    for i in range(0, len(tagged), batch):
+        mentions = " ".join(
+            f"[{_online_escape_md(r['name'])}](tg://user?id={r['id']})"
+            for r in tagged[i:i + batch])
+        chunks.append(f"{head}\n{mentions}" if i == 0 else mentions)
+    if left > 0 and chunks:
+        chunks[-1] += f"\n\n(+{left} aur online hain — ek baar me {cap} hi tag hote hain 🙂)"
+    return chunks
+
+
+async def _online_tag_send(client, chat_id: int, rows: list[dict],
+                           text: str) -> int:
+    """Chunks bhejo (flood-safe). Kitne logo ko tag hua, wo count."""
+    chunks = _online_tag_chunks(rows, text)
+    sent = 0
+    for i, chunk in enumerate(chunks):
+        for attempt in (0, 1):
+            try:
+                await client.send_message(chat_id, chunk)
+                break
+            except FloodWait as e:
+                secs = getattr(e, "value", 0) or 0
+                if secs > 60 or attempt == 1:
+                    return sent
+                await asyncio.sleep(secs)
+        sent = min(len(rows), _ONLINE_TAG_CAP,
+                   (i + 1) * _ONLINE_TAG_BATCH)
+        if i < len(chunks) - 1:
+            await asyncio.sleep(1)
+    return sent
+
+
+async def _online_admin_gate(client, message) -> bool:
+    """Group + admin check dono commands ke liye. True = aage badho."""
+    if message.chat.type == ChatType.PRIVATE:
+        await safe_reply(message, "ye group me hota hai, DM me nahi 🙂")
+        return False
+    if not await _mod_or_admin(client, message.chat.id,
+                               message.from_user.id):
+        await safe_reply(message, "sirf admins ye use kar sakte hain 🙂")
+        return False
+    return True
+
+
+@app.on_message(filters.command(["online"]))
+@guarded
+async def cmd_online(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if not await _online_admin_gate(client, message):
+        return
+    rows = await _online_scan(client, message.chat.id)
+    text, markup = _online_panel(rows, 0)
+    await safe_reply(message, text, reply_markup=markup)
+
+
+@app.on_message(filters.command(["tagonline"]))
+@guarded
+async def cmd_tagonline(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    if not await _online_admin_gate(client, message):
+        return
+    # message.command split hota hai — asli text se command hata ke
+    # baaki jaisa likha tha waisa lo (spacing/emoji same rahein).
+    raw = (message.text or "").strip()
+    text = raw.split(None, 1)[1].strip() if len(raw.split(None, 1)) > 1 else ""
+    if not text:
+        await safe_reply(
+            message,
+            "message bhi likho — jaise `/tagonline hello sab aa jao` 🙂")
+        return
+    rows = await _online_scan(client, message.chat.id)
+    if not rows:
+        await safe_reply(message, "abhi koi online/active nahi hai, tag kisko karun 🙂")
+        return
+    tagged = await _online_tag_send(client, message.chat.id, rows, text)
+    if tagged:
+        await safe_reply(message, f"✅ {tagged} online members ko tag kar diya 🙂")
+    else:
+        await safe_reply(
+            message,
+            "⏳ telegram ne abhi tag rok diya (flood limit) — thodi der baad try karo 🙂")
+
+
+@app.on_callback_query(filters.regex(r"^onl:"))
+async def online_callbacks(client: Client, query):
+    """Panel buttons: Back/Next page, Refresh fresh scan, Tag = agla
+    message tag-message banega (pending), Cancel = pending hatao.
+    Har button par admin check — panel koi bhi dekh sakta hai,
+    use sirf admin karega."""
+    msg = query.message
+    if msg is None or query.from_user is None:
+        try:
+            await query.answer()
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    chat_id = msg.chat.id
+    uid = query.from_user.id
+    if not await _mod_or_admin(client, chat_id, uid):
+        await query.answer("sirf admins ye use kar sakte hain 🙂",
+                           show_alert=True)
+        return
+    data = query.data or ""
+    if data == "onl:c":
+        _ONLINE_TAG_PENDING.pop((str(cur_ctx().key), chat_id, uid), None)
+        await query.answer("tag cancel kar diya 🙂")
+        return
+    if data == "onl:t":
+        rows = await _online_scan(client, chat_id)
+        if not rows:
+            await query.answer("abhi koi online/active nahi hai 🙂",
+                               show_alert=True)
+            return
+        _ONLINE_TAG_PENDING[(str(cur_ctx().key), chat_id, uid)] = \
+            time.time() + _ONLINE_PENDING_SECS
+        await query.answer()
+        await client.send_message(
+            chat_id,
+            f"📣 {display_name(query.from_user)} — ab apna message bhejo, "
+            f"main {min(len(rows), _ONLINE_TAG_CAP)} online members ko "
+            "tag karke wahi bhej dungi 🙂 (2 minute ke andar)",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("❌ Cancel", callback_data="onl:c")]]))
+        return
+    if data == "onl:r":
+        rows = await _online_scan(client, chat_id, force=True)
+        text, markup = _online_panel(rows, 0)
+        try:
+            await _safe_edit(msg, text, reply_markup=markup)
+        except Exception:  # noqa: BLE001 — same content = MessageNotModified
+            pass
+        await query.answer("fresh list aa gayi 🙂")
+        return
+    if data.startswith("onl:p:"):
+        try:
+            page = int(data.split(":")[2])
+        except (IndexError, ValueError):
+            page = 0
+        rows = await _online_scan(client, chat_id)
+        text, markup = _online_panel(rows, page)
+        try:
+            await _safe_edit(msg, text, reply_markup=markup)
+        except Exception:  # noqa: BLE001
+            pass
+        await query.answer()
+        return
+    await query.answer()
+
+
+async def _handle_online_tag_pending(client, message) -> bool:
+    """Tag button ke baad admin ka agla group message = tag message.
+    True = message yahin khatam (chat/game me nahi jayega)."""
+    if message.from_user is None or message.chat is None:
+        return False
+    key = (str(cur_ctx().key), message.chat.id, message.from_user.id)
+    expiry = _ONLINE_TAG_PENDING.get(key)
+    if not expiry:
+        return False
+    _ONLINE_TAG_PENDING.pop(key, None)
+    if time.time() > expiry:
+        return False
+    text = (message.text or "").strip()
+    if not text or text.startswith("/"):
+        return False
+    if not await _mod_or_admin(client, message.chat.id,
+                               message.from_user.id):
+        await safe_reply(message, "sirf admins tag kar sakte hain 🙂")
+        return True
+    rows = await _online_scan(client, message.chat.id)
+    if not rows:
+        await safe_reply(message, "abhi koi online/active nahi hai, tag kisko karun 🙂")
+        return True
+    tagged = await _online_tag_send(client, message.chat.id, rows, text)
+    if tagged:
+        await safe_reply(message, f"✅ {tagged} online members ko tag kar diya 🙂")
+    else:
+        await safe_reply(
+            message,
+            "⏳ telegram ne abhi tag rok diya (flood limit) — thodi der baad try karo 🙂")
+    return True
 
 
 @app.on_message(filters.command(["reload"]))
@@ -11716,6 +12134,8 @@ BOT_COMMANDS: list[tuple[str, str]] = [
     ("report", "message report karo 🚩"),
     ("atag", "sabko tag karo 📣"),
     ("utag", "members ko tag karo 👥"),
+    ("online", "online members dekho 🟢"),
+    ("tagonline", "online members ko tag karo 📣"),
     ("staff", "group staff dekho 👮"),
     ("zombies", "deleted accounts dekho 🧟"),
     ("ginfo", "group ki info dekho ℹ️"),
@@ -11741,8 +12161,6 @@ BOT_COMMANDS: list[tuple[str, str]] = [
     ("cricket", "cricket game khelo 🏏"),
     ("mines", "mines game khelo 💣"),
     ("roulette", "roulette khelo 🎡"),
-    ("board", "chess board dekho ♟️"),
-    ("move", "chess me chaal chalo ♞"),
     ("join", "game join karo 🎮"),
     ("end", "game khatam karo 🏁"),
     ("resign", "chess se haar mano 🏳️"),
@@ -21816,6 +22234,10 @@ async def group_text_handler(client: Client, message: Message):
         return
     text = message.text or ""
     if text.startswith("/"):
+        return
+    # v2.6.90: /online panel ke Tag button ke baad admin ka agla
+    # message tag-message hai — game/chat se pehle yahin khatam.
+    if await _handle_online_tag_pending(client, message):
         return
     _music_schedule_startup()
     _schedule_background_tasks()
