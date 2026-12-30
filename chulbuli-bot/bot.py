@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.91"
+VERSION = "2.6.92"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -2339,7 +2339,9 @@ HELP_TEXT = """💕 **Chulbuli — Help**
 /mode — mera style badlo: Flirty / Sweet / Funny / Savage / Shy
 /autoengage — admin: peak time pe roz ek opener (on/off)
 /hug /kiss /slap — reply karke ya @user likh ke cute action (group + DM)
-/couple — aaj ka couple (group + DM)
+/couple /jodi — aaj ki jodi, compatibility, challenge (group + DM)
+/joditop — jodi leaderboard
+/jodioff /jodion — jodi game me aana hai ya nahi
 /love @user — love % (do users ke liye /love @user1 @user2)
 /streak — apna daily streak dekho 🔥
 /crush @user — apna crush batao (DM me safe), /crushhint — group me anonymous hint
@@ -11634,8 +11636,13 @@ async def cmd_ss(client: Client, message: Message):
 
 RECENT_MAX = 20  # recent group messages kept per chat (for proactive + continuity)
 
-REACT_EMOJIS = ["❤️", "😄", "😂", "👍", "🔥", "🥰"]
-REACT_CHANCE = 0.4  # react to ~4 in 10 chat replies — sparingly, like a real girl
+REACT_EMOJIS = ["❤️", "😄", "😂", "👍", "🔥", "🥰", "🥺"]
+REACT_CHANCE = 0.3  # v2.6.92: kabhi-kabhi reaction, har msg par nahi
+REACT_COOLDOWN = 120  # per chat, seconds
+_REACT_LAST: dict[int, float] = {}
+STICKER_CHANCE = 0.10  # v2.6.92: ~10% chat replies ke sath sticker
+STICKER_COOLDOWN = 600  # per chat 10 min
+_STICKER_LAST: dict[int, float] = {}
 
 PROACTIVE_INTERVAL = 300        # every 5 minutes, check groups for a chat to start
 PROACTIVE_ACTIVE_WINDOW = 600   # group counts as active if a message in the last 10 min
@@ -11665,16 +11672,86 @@ async def _send_typing(client, chat_id: int) -> None:
         pass
 
 
-async def _maybe_react(client, chat_id: int, message_id: int | None) -> None:
+def _reaction_for_text(text: str) -> str:
+    """v2.6.92: msg ke mood ke hisab se reaction emoji."""
+    t = (text or "").lower()
+    if any(w in t for w in ("haha", "hehe", "lol", "😂", "🤣", "maza", "funny")):
+        return "😂"
+    if any(w in t for w in ("love", "pyaar", "pyar", "cute", "miss", "❤", "🥰")):
+        return "❤️"
+    if any(w in t for w in ("sad", "dukh", "rona", "akela", "🥺", "😢")):
+        return "🥺"
+    if any(w in t for w in ("fire", "mast", "badhiya", "super", "🔥", "best")):
+        return "🔥"
+    if any(w in t for w in ("thanks", "thank", "shukriya", "ok", "theek", "sahi")):
+        return "👍"
+    return random.choice(REACT_EMOJIS)
+
+
+async def _maybe_react(client, chat_id: int, message_id: int | None,
+                       text: str = "") -> None:
     """Sparingly react to a message the bot is answering (real-girl feel).
     Pyrogram 2.0.106 has Client.send_reaction (verified in the installed
     package). A failed reaction is ignored — the reply matters, not the emoji."""
     if not message_id or random.random() >= REACT_CHANCE:
         return
+    now = time.time()
+    if now - _REACT_LAST.get(chat_id, 0) < REACT_COOLDOWN:
+        return
+    _REACT_LAST[chat_id] = now
     try:
-        await client.send_reaction(chat_id, message_id, random.choice(REACT_EMOJIS))
+        await client.send_reaction(chat_id, message_id,
+                                   _reaction_for_text(text))
     except Exception:  # noqa: BLE001
         pass
+
+
+def _sticker_pool() -> list[str]:
+    """v2.6.92: valid sticker file_ids — env CHULBULI_STICKER_IDS
+    (comma list, owner set kare) + group/DM me logo ke bheje stickers
+    jo bot ne save kiye (DATA sticker_pool). Khali pool = sticker nahi."""
+    pool = [x.strip() for x in
+            os.environ.get("CHULBULI_STICKER_IDS", "").split(",") if x.strip()]
+    try:
+        pool += [x for x in DATA.get("sticker_pool", []) if x]
+    except Exception:  # noqa: BLE001
+        pass
+    return list(dict.fromkeys(pool))
+
+
+def _remember_sticker(file_id: str) -> None:
+    """Logo ka bheja sticker save karo taaki Chulbuli wahi bhej sake."""
+    if not file_id:
+        return
+    try:
+        pool = DATA.setdefault("sticker_pool", [])
+        if file_id not in pool:
+            pool.append(file_id)
+            del pool[:-60]
+            save_data()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _maybe_sticker(client, message) -> bool:
+    """v2.6.92: kabhi-kabhi text ke sath sticker, asli ladki jaise.
+    Fail ho to chup — text reply pehle hi ja chuka hota hai, raw error
+    kabhi chat me nahi."""
+    pool = _sticker_pool()
+    if not pool or random.random() >= STICKER_CHANCE:
+        return False
+    chat_id = message.chat.id
+    now = time.time()
+    if now - _STICKER_LAST.get(chat_id, 0) < STICKER_COOLDOWN:
+        return False
+    _STICKER_LAST[chat_id] = now
+    try:
+        await client.send_sticker(chat_id, random.choice(pool),
+                                  reply_to_message_id=message.id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] sticker send fail: {exc!r}")
+        return False
 
 
 _SAVE_TASK: asyncio.Task | None = None
@@ -12058,7 +12135,9 @@ async def send_chat_reply(client, message: Message, text: str):
                           reply_to_text=message.text or "",
                           reply_to_id=getattr(message.from_user, "id", None),
                           voice=voiced)
-    await _maybe_react(client, message.chat.id, message.id)
+    await _maybe_react(client, message.chat.id, message.id,
+                       message.text or "")
+    await _maybe_sticker(client, message)
     return sent_parts[-1][0]
 
 
@@ -16371,6 +16450,8 @@ async def group_sticker_handler(client: Client, message: Message):
     if is_banned(message.from_user.id):
         return
     _schedule_background_tasks()
+    _remember_sticker(getattr(getattr(message, "sticker", None),
+                              "file_id", "") or "")
     record_recent(message.chat.id, message.from_user.id,
                   display_name(message.from_user), "[sticker bheja]",
                   message.id)
@@ -16661,24 +16742,189 @@ async def cmd_action(client: Client, message: Message):
     await safe_reply(message, random.choice(ACTION_LINES[action]).format(a=actor, b=display_name(target)))
 
 
-@app.on_message(filters.command(["couple"]))
+# v2.6.92 — Jodi game interesting wala: compatibility, title, funny reason,
+# dono ke liye button challenge, coins, daily jodi, leaderboard, opt-out.
+JODI_TITLES = ["Tom-Jerry jodi 🐱🐭", "Chai-Biscuit jodi ☕🍪",
+               "Hero-Heroine jodi 🎬", "Momos-Chutney jodi 🥟",
+               "Phone-Charger jodi 🔌", "Baarish-Pakode jodi 🌧️",
+               "Sharma ji ke bete wali jodi 😂", "Dhamaal jodi 🔥",
+               "Senti jodi 🥺💕", "Full masti jodi 😂💕"]
+JODI_REASONS = ["ek hasta hai to dusra bina wajah has padta hai 😂",
+                "dono online ek hi time par aate hain, kuch to hai 👀",
+                "ek naraz ho to dusra manane aa jata hai 💕",
+                "group me dono ki timing bilkul milti hai ⏰",
+                "ek chai hai to dusra biscuit, bina ek dusre adhure ☕",
+                "dono ke jokes ek dusre ko hi samajh aate hain 😂",
+                "ladai bhi pyaar se karte hain ye dono 🙈",
+                "aankhon aankhon me baat ho jati hai inki 👀💕"]
+JODI_CHALLENGES = [
+    ("Pehli mulaqat kahan hogi?", ["Chai ki dukaan ☕", "Baarish me 🌧️"]),
+    ("Jodi ka khana kya hoga?", ["Momos 🥟", "Pizza 🍕"]),
+    ("Ladai ho gayi to pehle sorry kaun bolega?", ["Main 🙋", "Wo 😏"]),
+    ("Trip par kahan jaoge?", ["Pahaad ⛰️", "Samundar 🏖️"]),
+    ("Ek dusre ko kya bulaoge?", ["Jaan 💕", "Pagal 😂"]),
+    ("Film konsi dekhoge?", ["Romantic 💕", "Comedy 😂"]),
+    ("Subah pehle message kaun karega?", ["Main 🙋", "Wo 😏"]),
+    ("Jodi ka gaana konsa?", ["Purana gaana 🎵", "Naya wala 🎧"]),
+]
+JODI_TEASE = ["arre wah, ye jodi to group ki shaan banegi 😏💕",
+              "screenshot le lo sab, kal ye jodi famous hogi 😂",
+              "mujhe to pehle se shak tha in dono par 👀",
+              "ab dono sharma rahe honge, pakka 🙈"]
+
+
+def _jodi_seed(chat_id, a, b, date_key=None):
+    return int(hashlib.sha256(
+        f"jodi|{chat_id}|{min(a,b)}|{max(a,b)}|{date_key or _ist_date_key()}"
+        .encode()).hexdigest(), 16)
+
+
+def _jodi_card(chat_id, a, b, n1, n2, state=None):
+    pct = _love_percent(a, b)
+    seed = _jodi_seed(chat_id, a, b)
+    title = JODI_TITLES[seed % len(JODI_TITLES)]
+    reason = JODI_REASONS[(seed // 7) % len(JODI_REASONS)]
+    q, opts = JODI_CHALLENGES[(seed // 13) % len(JODI_CHALLENGES)]
+    bar = "💖" * max(1, pct // 10) + "🤍" * max(0, 10 - pct // 10)
+    text = (f"💕 **AAJ KI JODI** 💕\n\n{n1} ❤️ {n2}\n"
+            f"{title}\nCompatibility: **{pct}%** {bar}\n"
+            f"{_love_verdict(pct)}\nWajah: {reason}\n"
+            f"{JODI_TEASE[seed % len(JODI_TEASE)]}\n\n"
+            f"🎯 **Jodi Challenge:** {q}\n"
+            f"dono apna jawab button se do, jawab mila to dono ko 200 coins!")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton(opts[0], callback_data="jodi:0"),
+                                InlineKeyboardButton(opts[1], callback_data="jodi:1")]])
+    return text, kb, q, opts
+
+
+@app.on_message(filters.command(["couple", "jodi"]))
 @guarded
 async def cmd_couple(client: Client, message: Message):
     user = track_user(message)
     if user is None or is_banned(message.from_user.id):
         return
     if message.chat.type == ChatType.PRIVATE:
-        await safe_reply(message, f"💕 **AAJ KA COUPLE** 💕\n\n{display_name(message.from_user)} ❤️ Chulbuli\n{random.choice(COUPLE_LINES)}")
+        pct = _love_percent(message.from_user.id, 0)
+        await safe_reply(message, f"💕 **AAJ KI JODI** 💕\n\n{display_name(message.from_user)} ❤️ Chulbuli\nCompatibility: **{pct}%**\n{random.choice(COUPLE_LINES)}\ngroup me /jodi karo, wahan asli maza hai 😏")
         return
     chat = _chat_data(message.chat.id)
-    candidates = [int(uid) for uid in (chat.get("msgs") or {}) if uid in DATA.get("users", {})]
+    candidates = [int(uid) for uid in (chat.get("msgs") or {})
+                  if uid in DATA.get("users", {})
+                  and not DATA["users"][uid].get("jodi_optout")]
     pair = _couple_pick(message.chat.id, candidates)
     if pair is None:
-        await safe_reply(message, "couple banane ke liye group me kam se kam 2 logon ko baat karni hogi 🙂")
+        await safe_reply(message, "jodi banane ke liye group me kam se kam 2 logon ko baat karni hogi 🙂")
         return
+    today = _ist_date_key()
+    state = chat.get("jodi") or {}
+    if state.get("date") != today or list(state.get("pair") or []) != list(pair):
+        state = {"date": today, "pair": list(pair), "answers": {}, "done": False}
+        chat["jodi"] = state
+        save_data()
     n1 = DATA["users"].get(str(pair[0]), {}).get("name") or str(pair[0])
     n2 = DATA["users"].get(str(pair[1]), {}).get("name") or str(pair[1])
-    await safe_reply(message, f"💕 **AAJ KA COUPLE** 💕\n\n{n1} ❤️ {n2}\n{random.choice(COUPLE_LINES)}")
+    text, kb, _q, _opts = _jodi_card(message.chat.id, pair[0], pair[1], n1, n2, state)
+    if state.get("done"):
+        text += "\n\n✅ aaj ka challenge ho gaya, kal nayi jodi!"
+        kb = None
+    await safe_reply(message, text, reply_markup=kb)
+
+
+@app.on_callback_query(filters.regex(r"^jodi:"))
+async def jodi_callbacks(client: Client, query):
+    try:
+        choice = int((query.data or "jodi:0").split(":", 1)[1])
+    except ValueError:
+        choice = 0
+    msg = query.message
+    uid = query.from_user.id if query.from_user else 0
+    chat = _chat_data(msg.chat.id)
+    state = chat.get("jodi") or {}
+    pair = list(state.get("pair") or [])
+    if uid not in pair:
+        await query.answer("ye challenge aaj ki jodi ke liye hai 😏 tum kal try karo", show_alert=True)
+        return
+    if state.get("done"):
+        await query.answer("aaj ka challenge ho gaya ✅", show_alert=True)
+        return
+    answers = state.setdefault("answers", {})
+    if str(uid) in answers:
+        await query.answer("tumhara jawab mil gaya, dusre ka intezaar karo 👀", show_alert=True)
+        return
+    answers[str(uid)] = choice
+    save_data()
+    if len(answers) < 2:
+        await query.answer("jawab mil gaya 💕 dusre ka intezaar karo", show_alert=True)
+        return
+    state["done"] = True
+    a, b = pair
+    n1 = DATA["users"].get(str(a), {}).get("name") or str(a)
+    n2 = DATA["users"].get(str(b), {}).get("name") or str(b)
+    seed = _jodi_seed(msg.chat.id, a, b)
+    q, opts = JODI_CHALLENGES[(seed // 13) % len(JODI_CHALLENGES)]
+    same = answers.get(str(a)) == answers.get(str(b))
+    scores = chat.setdefault("jodi_scores", {})
+    key = f"{min(a,b)}_{max(a,b)}"
+    if same:
+        scores[key] = int(scores.get(key, 0)) + 2
+        for u in pair:
+            if str(u) in DATA.get("users", {}):
+                add_coins(DATA["users"][str(u)], 200)
+        result = (f"🎉 **JAWAB MIL GAYA!** dono ne chuna: {opts[answers[str(a)]]}\n"
+                  f"{n1} ❤️ {n2} ko 200-200 coins mile! ye jodi sach me bani hai ek dusre ke liye 💕")
+    else:
+        scores[key] = int(scores.get(key, 0)) + 1
+        for u in pair:
+            if str(u) in DATA.get("users", {}):
+                add_coins(DATA["users"][str(u)], 50)
+        result = (f"😂 **JAWAB ALAG ALAG!** {n1}: {opts[answers[str(a)]]} | {n2}: {opts[answers[str(b)]]}\n"
+                  f"koi baat nahi, ladai me bhi pyaar hai — dono ko 50-50 coins 💕")
+    save_data()
+    await query.answer("challenge pura ho gaya 🎉", show_alert=True)
+    try:
+        await msg.edit_text(result)
+    except Exception:  # noqa: BLE001
+        try:
+            await client.send_message(msg.chat.id, result)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@app.on_message(filters.command(["joditop"]))
+@guarded
+async def cmd_joditop(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    chat = _chat_data(message.chat.id)
+    scores = chat.get("jodi_scores") or {}
+    if not scores:
+        await safe_reply(message, "abhi koi jodi score nahi hai, pehle /jodi karo 💕")
+        return
+    rows = sorted(scores.items(), key=lambda kv: -int(kv[1]))[:10]
+    lines = ["🏆 **JODI LEADERBOARD** 🏆"]
+    for i, (key, sc) in enumerate(rows, 1):
+        try:
+            a, b = (int(x) for x in key.split("_"))
+        except ValueError:
+            continue
+        n1 = DATA["users"].get(str(a), {}).get("name") or str(a)
+        n2 = DATA["users"].get(str(b), {}).get("name") or str(b)
+        lines.append(f"{i}. {n1} ❤️ {n2} — {sc} points")
+    await safe_reply(message, "\n".join(lines))
+
+
+@app.on_message(filters.command(["jodioff", "jodion"]))
+@guarded
+async def cmd_jodi_opt(client: Client, message: Message):
+    user = track_user(message)
+    if user is None or is_banned(message.from_user.id):
+        return
+    off = (message.command or [""])[0] == "jodioff"
+    user["jodi_optout"] = off
+    save_data()
+    await safe_reply(message, "theek hai, tum jodi game me nahi aaoge 🙂" if off
+                     else "welcome back 💕 ab tum jodi game me aa sakte ho")
 
 
 @app.on_message(filters.command(["love"]))

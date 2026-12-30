@@ -2326,6 +2326,7 @@ async def main():
         # reaction: force it on, then force it off
         _real_random = B.random.random
         B.random.random = lambda: 0.0
+        B._REACT_LAST.clear()
         _rc2 = _RecClient()
         _m2 = FakeMessage("chulbuli suno na", uid=111, name="Tester", chat_id=-100700)
         await B.group_text_handler(_rc2, _m2)
@@ -8970,7 +8971,7 @@ async def main():
         await B.cmd_couple(_app2642, FakeMessage("/couple", uid=111, name="Tester", chat_id=-100123))
         _cpl2642 = FakeMessage.outbox[-1][1]
         check("couple picks a pair from group chatters",
-              "AAJ KA COUPLE" in _cpl2642 and "❤️" in _cpl2642
+              "AAJ KI JODI" in _cpl2642 and "❤️" in _cpl2642
               and any(n in _cpl2642 for n in ("Tester", "Ravi", "Meena")), _cpl2642)
         FakeMessage.outbox.clear()
         await B.cmd_couple(_app2642, FakeMessage("/couple", uid=111, name="Tester", chat_id=-100123))
@@ -13068,7 +13069,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13897,7 +13898,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13924,7 +13925,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13975,7 +13976,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2679 version", B.VERSION >= "2.6.91", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14096,7 +14097,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2680 version", B.VERSION >= "2.6.91", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14305,7 +14306,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2681 version", B.VERSION >= "2.6.91", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14511,7 +14512,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2683 version", B.VERSION >= "2.6.91", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14664,7 +14665,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2684 version", B.VERSION >= "2.6.91", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14805,7 +14806,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2685 version", B.VERSION >= "2.6.91", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14915,7 +14916,7 @@ async def main():
 
 
     # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
-    check("v2686 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2686 version", B.VERSION >= "2.6.91", B.VERSION)
     check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
           str(DISPATCH_MAP.get("ss")))
     check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")
@@ -15090,7 +15091,7 @@ async def main():
 
 
     # ---- v2.6.89: greeting variants, canned jawab, AI kabhi nahi ----
-    check("v2689 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2689 version", B.VERSION >= "2.6.91", B.VERSION)
     _greet_yes89 = ["hi", "hii", "hiii", "hiiii", "hy", "hyy", "helo",
                     "hello", "he'llo", "he’llo", "helloo", "heello",
                     "hey", "heyy", "hlo", "hllo", "hie", "hiee",
@@ -15177,7 +15178,7 @@ async def main():
           or "Rahul" in B.chat_reply_text("hy", "Rahul"))
 
     # ---- v2.6.90: /online + /tagonline (admin only) ----
-    check("v2690 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2690 version", B.VERSION >= "2.6.91", B.VERSION)
     check("v2690 dispatch online/tagonline",
           DISPATCH_MAP.get("online") == "cmd_online"
           and DISPATCH_MAP.get("tagonline") == "cmd_tagonline",
@@ -15540,6 +15541,83 @@ async def main():
     FakeApp.members_override = None
     B._ONLINE_CACHE.clear(); B._ONLINE_TAG_JOBS.clear()
     B._GROUP_LAST_ACTIVE.pop((_chat91, 2), None)
+
+
+    # ---- v2.6.92: sticker + reaction + jodi game ----
+    check("v2692 version", B.VERSION == "2.6.92", B.VERSION)
+    check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
+          and DISPATCH_MAP.get("joditop") == "cmd_joditop"
+          and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
+    check("v2692 reaction sentiment",
+          B._reaction_for_text("haha maza aa gaya") == "😂"
+          and B._reaction_for_text("i love you cute") == "❤️"
+          and B._reaction_for_text("bahut sad hu") == "🥺"
+          and B._reaction_for_text("mast best hai") == "🔥")
+    class _ReactApp92:
+        def __init__(self): self.reactions = []; self.stickers = []
+        async def send_reaction(self, chat_id, message_id, emoji):
+            self.reactions.append((chat_id, message_id, emoji))
+        async def send_sticker(self, chat_id, sticker, **kw):
+            self.stickers.append((chat_id, sticker, kw))
+            return SimpleNamespace(id=1)
+    _ra92 = _ReactApp92()
+    _old_chance92 = B.REACT_CHANCE; B.REACT_CHANCE = 1.0
+    B._REACT_LAST.clear()
+    await B._maybe_react(_ra92, -555, 10, "haha")
+    await B._maybe_react(_ra92, -555, 11, "haha")  # cooldown
+    B.REACT_CHANCE = _old_chance92
+    check("v2692 reaction cooldown", len(_ra92.reactions) == 1
+          and _ra92.reactions[0][2] == "😂", str(_ra92.reactions))
+    B.DATA["sticker_pool"] = ["STICKER_ID_1"]
+    B._remember_sticker("STICKER_ID_2"); B._remember_sticker("STICKER_ID_2")
+    check("v2692 sticker pool remember", B.DATA["sticker_pool"].count("STICKER_ID_2") == 1)
+    _old_sc92 = B.STICKER_CHANCE; B.STICKER_CHANCE = 1.0
+    B._STICKER_LAST.clear()
+    _sm92 = FakeMessage("hi", uid=111, chat_id=-777)
+    _ok92 = await B._maybe_sticker(_ra92, _sm92)
+    _ok92b = await B._maybe_sticker(_ra92, _sm92)  # cooldown
+    check("v2692 sticker send + cooldown", _ok92 and not _ok92b
+          and len(_ra92.stickers) == 1, str(_ra92.stickers))
+    class _BadStickerApp92:
+        async def send_sticker(self, *a, **k): raise RuntimeError("bad sticker")
+    B._STICKER_LAST.clear()
+    check("v2692 sticker fail fallback silent",
+          await B._maybe_sticker(_BadStickerApp92(), _sm92) is False)
+    B.STICKER_CHANCE = _old_sc92
+    # jodi card + challenge flow
+    B.DATA["chats"]["-100123"]["msgs"] = {"111": 5, "222": 3, "333": 1}
+    B.DATA["chats"]["-100123"].pop("jodi", None)
+    for _u92 in ("111", "222", "333"):
+        B.DATA["users"][_u92].pop("jodi_optout", None)
+    FakeMessage.outbox.clear(); FakeMessage.outbox_full.clear()
+    await B.cmd_couple(FakeApp(), FakeMessage("/jodi", uid=111, name="Tester", chat_id=-100123))
+    _jt92 = FakeMessage.outbox[-1][1]
+    check("v2692 jodi card interesting", "AAJ KI JODI" in _jt92
+          and "Compatibility:" in _jt92 and "Jodi Challenge" in _jt92
+          and any(t in _jt92 for t in B.JODI_TITLES), _jt92)
+    _pair92 = list(B.DATA["chats"]["-100123"]["jodi"]["pair"])
+    _coins92 = {u: B.DATA["users"][str(u)].get("coins", 0) for u in _pair92}
+    _msg92 = FakeMessage("jodi card", uid=999, chat_id=-100123)
+    _q1 = FakeCallbackQuery("jodi:0", uid=_pair92[0], message=_msg92)
+    await B.jodi_callbacks(FakeApp(), _q1)
+    _q_out = FakeCallbackQuery("jodi:0", uid=999999, message=_msg92)
+    await B.jodi_callbacks(FakeApp(), _q_out)
+    check("v2692 jodi outsider blocked", bool(_q_out.answers)
+          and "aaj ki jodi" in str(_q_out.answers[0][0]))
+    _q2 = FakeCallbackQuery("jodi:0", uid=_pair92[1], message=_msg92)
+    await B.jodi_callbacks(FakeApp(), _q2)
+    check("v2692 jodi same answer coins",
+          B.DATA["chats"]["-100123"]["jodi"]["done"] is True
+          and all(B.DATA["users"][str(u)].get("coins", 0) == _coins92[u] + 200
+                  for u in _pair92), str(_coins92))
+    FakeMessage.outbox.clear()
+    await B.cmd_joditop(FakeApp(), FakeMessage("/joditop", uid=111, chat_id=-100123))
+    check("v2692 joditop leaderboard", "JODI LEADERBOARD" in FakeMessage.outbox[-1][1],
+          str(FakeMessage.outbox))
+    await B.cmd_jodi_opt(FakeApp(), FakeMessage("/jodioff", uid=111, name="Tester", chat_id=-100123))
+    check("v2692 jodi optout", B.DATA["users"]["111"].get("jodi_optout") is True)
+    await B.cmd_jodi_opt(FakeApp(), FakeMessage("/jodion", uid=111, name="Tester", chat_id=-100123))
+    check("v2692 jodi optin", B.DATA["users"]["111"].get("jodi_optout") is False)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
