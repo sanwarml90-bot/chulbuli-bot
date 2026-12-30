@@ -1187,7 +1187,8 @@ async def main():
     B._AI_LAST_429.clear()
     # (c) per-call timeout is 8 s now (was 15 s) — slow models fail fast.
     _bot_src_261 = open(os.path.join(os.path.dirname(B.__file__), "bot.py")).read()
-    check("ai post timeout 8s", "timeout=8" in _bot_src_261
+    check("ai post timeout 8s gemini 5s", "else 8" in _bot_src_261
+          and 'provider == "gemini"' in _bot_src_261
           and "timeout=15" not in _bot_src_261)
     # ---- Name call (Baka/Mimi style): bare "chulbuli" gets a short greeting, NO AI call ----
     check("name call plain", B.is_name_call("chulbuli"))
@@ -3646,9 +3647,9 @@ async def main():
           _owner_r268 and "AI error" not in _owner_r268, _owner_r268)
     B.DATA["toggles"]["debug_errors"] = True
     _owner_dbg268 = await B.chat_reply_ai("aaj kya khaas hai", "Tester", chat_id=-100301, user_id=B.OWNER_ID)
-    check("v2656 owner gets real error debug on",
-          _owner_dbg268.startswith("⚠️ AI error:") and "429" in _owner_dbg268,
-          _owner_dbg268)
+    check("v2693 owner no raw error even debug on",
+          _owner_dbg268 and "AI error" not in _owner_dbg268
+          and "429" not in _owner_dbg268, _owner_dbg268)
     B.DATA["toggles"]["debug_errors"] = False
     _user_r268 = await B.chat_reply_ai("aaj kya khaas hai", "Tester", chat_id=-100301, user_id=111)
     check("v268 user gets scripted", _user_r268 and "AI error" not in _user_r268)
@@ -11848,9 +11849,9 @@ async def main():
             urllib.request.urlopen = _real_uo57
         check("v2657 mistral 402 long cooldown + clear error",
               _r402 is None
-              and "402 subscription/budget activate karo"
+              and "402 (paid plan/budget nahi hai)"
               in B._AI_LAST_POST_ERROR
-              and "Mistral console" in B._AI_LAST_POST_ERROR
+              and "free plan" not in B._AI_LAST_POST_ERROR
               and B._AI_LAST_429["mistral-small-latest"]
               > time.time() + 1500
               and B._AI_LAST_STATUS["mistral"][0]
@@ -13069,7 +13070,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13898,7 +13899,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13925,7 +13926,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15544,14 +15545,14 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION == "2.6.92", B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
     check("v2692 reaction sentiment",
           B._reaction_for_text("haha maza aa gaya") == "😂"
           and B._reaction_for_text("i love you cute") == "❤️"
-          and B._reaction_for_text("bahut sad hu") == "🥺"
+          and B._reaction_for_text("bahut sad hu") == "😭"
           and B._reaction_for_text("mast best hai") == "🔥")
     class _ReactApp92:
         def __init__(self): self.reactions = []; self.stickers = []
@@ -15618,6 +15619,84 @@ async def main():
     check("v2692 jodi optout", B.DATA["users"]["111"].get("jodi_optout") is True)
     await B.cmd_jodi_opt(FakeApp(), FakeMessage("/jodion", uid=111, name="Tester", chat_id=-100123))
     check("v2692 jodi optin", B.DATA["users"]["111"].get("jodi_optout") is False)
+
+    # ---- v2.6.93 regression: sab providers fail => chat me canned,
+    # raw error/provider naam kabhi nahi (group+DM, owner+user, debug ON)
+    _sv93 = (dict(B.DATA.get("ai_keys") or {}), B._ai_post,
+             B.DATA["toggles"].get("debug_errors"), B.DATA["toggles"].get("ai"))
+    B.DATA["ai_keys"] = {}
+    for _k93 in ("GEMINI_API_KEY","OPENROUTER_API_KEY","GROQ_API_KEY","MISTRAL_API_KEY"):
+        os.environ[_k93] = "AIza-test" if _k93=="GEMINI_API_KEY" else ("sk-or-test" if _k93=="OPENROUTER_API_KEY" else ("gsk_test" if _k93=="GROQ_API_KEY" else "mistral-test"))
+    def _fail93(provider, model, messages):
+        B._AI_LAST_POST_ERROR = {"gemini":"timeout","openrouter":"sab cooldown pe","groq":"413 (payload bada tha)","mistral":"402 (paid plan/budget nahi hai)"}[provider]
+        return None
+    B._ai_post = _fail93
+    B.DATA["toggles"]["debug_errors"] = True
+    B.DATA["toggles"]["ai"] = True
+    B._AI_LAST_429.clear()
+    for _uid93, _ct93 in ((B.OWNER_ID,"group"),(111,"group"),(B.OWNER_ID,"private"),(111,"private")):
+        _r93 = await B.chat_reply_ai("aaj kuch naya batao", "Tester",
+                                     chat_id=-100301, user_id=_uid93, chat_type=_ct93)
+        check(f"v2693 canned no raw error {_uid93} {_ct93}",
+              bool(_r93) and not any(x in _r93 for x in
+                  ("AI error","Gemini","OpenRouter","Groq","Mistral","413","402","free plan")), _r93)
+    check("v2693 error panel/logs me hai", "Gemini" in B._AI_LAST_ERROR
+          and "Last AI error" in B.owner_panel_text(), B._AI_LAST_ERROR)
+    _src93 = open(B.__file__).read()
+    check("v2693 no free plan activate text",
+          "free plan on karo" not in _src93.replace('"free plan on karo" in reply',"")
+          and "subscription/budget activate karo" not in _src93)
+    check("v2693 groq trim helper", len(str(B._trim_messages_small(
+          [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
+    check("v2693 version", B.VERSION == "2.6.93", B.VERSION)
+    B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
+    B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
+    B._AI_LAST_429.clear()
+    # v2.6.93 reaction/sticker frequency + persistence
+    check("v2693 react/sticker rates", B.REACT_CHANCE >= 0.25
+          and B.REACT_COOLDOWN <= 90 and B.STICKER_CHANCE >= 0.15
+          and B.STICKER_COOLDOWN <= 240,
+          f"{B.REACT_CHANCE}/{B.REACT_COOLDOWN}/{B.STICKER_CHANCE}/{B.STICKER_COOLDOWN}")
+    check("v2693 react emojis allowed only",
+          not ({"🥺","😄"} & set(B.REACT_EMOJIS)), str(B.REACT_EMOJIS))
+    class _FlakyReact93:
+        def __init__(self): self.calls=[]
+        async def send_reaction(self, chat_id, message_id, emoji):
+            self.calls.append(emoji)
+            if emoji != "👍": raise RuntimeError("REACTION_INVALID")
+    _fr93=_FlakyReact93(); _oc93=B.REACT_CHANCE; B.REACT_CHANCE=1.0
+    B._REACT_LAST.clear()
+    await B._maybe_react(_fr93, -999, 5, "haha")
+    check("v2693 reaction fallback thumbsup", _fr93.calls == ["😂","👍"], str(_fr93.calls))
+    B.REACT_CHANCE=_oc93
+    B.DATA["sticker_pool"]=["PERSIST_STICKER_93"]
+    B.save_data()
+    _reloaded93 = B.load_data()
+    # sticker-in => sticker-out (DM + group cooldown)
+    class _StickerApp93:
+        def __init__(self): self.stickers=[]
+        async def send_sticker(self, chat_id, sticker, **kw):
+            self.stickers.append((chat_id, sticker, kw)); return SimpleNamespace(id=9)
+    _sa93=_StickerApp93()
+    B.DATA["sticker_pool"]=["LEARNED_A","LEARNED_B"]
+    _in93=FakeMessage("", uid=111, chat_id=111, ctype="private")
+    _in93.sticker=SimpleNamespace(file_id="INCOMING_X")
+    B._remember_sticker("INCOMING_X")
+    B._STICKER_REPLY_LAST.clear()
+    _sent93=await B._sticker_reply(_sa93,_in93,group=False)
+    check("v2693 sticker in sticker out DM", _sent93 and len(_sa93.stickers)==1
+          and _sa93.stickers[0][1] in ("LEARNED_A","LEARNED_B")
+          and "INCOMING_X" in B.DATA["sticker_pool"], str(_sa93.stickers))
+    _g93=FakeMessage("", uid=111, chat_id=-4242)
+    _g93.sticker=SimpleNamespace(file_id="INCOMING_X")
+    B._STICKER_REPLY_LAST.clear()
+    await B._sticker_reply(_sa93,_g93,group=True)
+    _n93=len(_sa93.stickers)
+    await B._sticker_reply(_sa93,_g93,group=True)  # 60s cooldown, spam nahi
+    check("v2693 sticker group cooldown", len(_sa93.stickers)==_n93, str(_sa93.stickers))
+    check("v2693 sticker pool persists restart",
+          "PERSIST_STICKER_93" in _reloaded93.get("sticker_pool", []),
+          str(_reloaded93.get("sticker_pool")))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

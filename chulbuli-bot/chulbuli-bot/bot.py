@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.92"
+VERSION = "2.6.93"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -528,7 +528,7 @@ def _blank_data() -> dict:
             "bet_luck": 0, "deleted_group_ids": [],
             # v2.6.80 Clone Bot: registry sirf MAIN data me rehti hai
             # (token yahin save, chat/panel me kabhi nahi dikhta).
-            "clones": {}, "clone_limit": 1}
+            "clones": {}, "clone_limit": 1, "sticker_pool": []}
 
 
 def load_data(path: str | None = None) -> dict:
@@ -566,6 +566,7 @@ def load_data(path: str | None = None) -> dict:
         if not data.get("voice_default_off_v2653"):
             data["toggles"]["voice_reply"] = False
             data["voice_default_off_v2653"] = True
+        data.setdefault("sticker_pool", [])  # v2.6.93: learned stickers restart ke baad bhi
         data.setdefault("banned_users", [])
         data.setdefault("sudos", [])
         data.setdefault("gift_codes", {})
@@ -9586,7 +9587,10 @@ def ai_provider_order() -> list:
         # Apni keys wale clone par sirf wahi providers jin ki key hai.
         return [p for p in AI_PROVIDER_ORDER if _ai_key_for(p)]
     selected = ai_provider()
-    order = [selected]
+    # v2.6.93: Mistral ka koi free API nahi hai — key ho tabhi chain me
+    # aayega, bina key ke selected ho tab bhi nahi (402 churn band).
+    order = [] if (selected == "mistral" and not _ai_key_for(selected)) \
+        else [selected]
     for p in AI_PROVIDER_ORDER:
         if p != selected and _ai_key_for(p):
             order.append(p)
@@ -9917,7 +9921,7 @@ def _continuity_context(chat_id: int | None) -> str:
 
 def debug_errors_on() -> bool:
     """Owner Panel 🐞 Debug Errors toggle (v2.6.56, default OFF) — ON ho
-    tabhi owner ko chat me raw AI error dikhta hai, warna hamesha
+    v2.6.93: chat me raw error kabhi nahi, sirf panel/logs
     in-character canned reply."""
     return bool(DATA.get("toggles", {}).get("debug_errors", False))
 
@@ -10059,6 +10063,26 @@ def _gemini_text(data: dict) -> str:
     return "".join(pt.get("text") or "" for pt in parts).strip()
 
 
+def _trim_messages_small(messages: list) -> list:
+    """v2.6.93: Groq 413 (payload too large) ke liye chhota context —
+    system ka shuru+aakhir hissa, aakhri 4 history turns chhote karke,
+    current user message poora. Persona ka core bacha rehta hai."""
+    out = []
+    hist = [m for m in messages if m.get("role") != "system"]
+    for m in messages:
+        if m.get("role") == "system":
+            t = m.get("content") or ""
+            if len(t) > 4500:
+                t = t[:3200] + "\n...\n" + t[-1200:]
+            out.append({"role": "system", "content": t})
+    for m in hist[-5:]:
+        t = m.get("content") or ""
+        if m is not hist[-1] and len(t) > 300:
+            t = t[-300:]
+        out.append({"role": m.get("role"), "content": t})
+    return out
+
+
 def _ai_post(provider: str, model: str, messages: list,
              quiet: bool = False) -> str | None:
     """Synchronous chat-completions call (runs in a thread). One function
@@ -10078,6 +10102,10 @@ def _ai_post(provider: str, model: str, messages: list,
     cfg = AI_PROVIDERS.get(provider)
     if not cfg:
         return None
+    if provider == "groq" and sum(len(m.get("content") or "")
+                                  for m in messages) > 12000:
+        # v2.6.93: bada prompt Groq pe 413 deta tha — pehle hi trim.
+        messages = _trim_messages_small(messages)
     key = _ai_key_for(provider)
     if not key:
         _AI_LAST_POST_ERROR = "no key"
@@ -10108,13 +10136,21 @@ def _ai_post(provider: str, model: str, messages: list,
     if provider == "openrouter":
         headers["HTTP-Referer"] = "https://t.me/ChulbuliGameBot"
         headers["X-Title"] = "Chulbuli"
-    attempts = 2 if provider == "mistral" else 1
+    attempts = 2 if provider in ("mistral", "groq") else 1
+    _groq_413_retry = False
     for attempt in range(attempts):
+        if _groq_413_retry:
+            # v2.6.93: 413 ke baad aur chhote context se ek retry.
+            _small = _trim_messages_small(messages)
+            body = json.dumps({
+                "model": model, "messages": _small,
+                "max_tokens": 400, "temperature": 0.7,
+            }).encode("utf-8")
         req = urllib.request.Request(
             url, data=body, method="POST", headers=headers,
         )
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with urllib.request.urlopen(req, timeout=5 if provider == "gemini" else 8) as resp:  # v2.6.93: Gemini timeout pe jaldi fallthrough
                 data = json.loads(resp.read().decode("utf-8"))
             if provider == "gemini":
                 content = _gemini_text(data)
@@ -10180,10 +10216,15 @@ def _ai_post(provider: str, model: str, messages: list,
                 # account me API budget/subscription activate nahi hai.
                 # 30 min cooldown + Logs me saaf wajah.
                 _ai_cooldown_model(model, 1800)
-                _AI_LAST_POST_ERROR = (
-                    f"402 subscription/budget activate karo "
-                    f"({AI_PROVIDERS[provider]['label']} console me "
-                    f"free plan on karo)")
+                # v2.6.93: Mistral ka free API hai hi nahi — free plan
+                # activate karne ko kabhi mat bolo (galat salah thi).
+                _AI_LAST_POST_ERROR = "402 (paid plan/budget nahi hai)"
+            elif status == 413:
+                # v2.6.93: payload too large — Groq pe chhote context se
+                # ek retry, baaki providers pe seedha chain aage.
+                _AI_LAST_POST_ERROR = "413 (payload bada tha)"
+                if provider == "groq" and attempt + 1 < attempts:
+                    _groq_413_retry = True
             elif status == 429 and ("free-models-per-day" in _blob
                                     or "per-day" in _blob
                                     or "per day" in _blob
@@ -10228,6 +10269,8 @@ def _ai_post(provider: str, model: str, messages: list,
                 print(f"[chulbuli] AI call failed ({provider}/{model}) "
                       f"status={status} err={_AI_LAST_POST_ERROR} "
                       f"body={err_body[:160]!r}")
+            if _groq_413_retry and attempt + 1 < attempts:
+                continue
             # Mistral transient pe ek short retry, phir chain aage.
             if attempt + 1 < attempts and transient:
                 time.sleep(1.5)
@@ -11504,20 +11547,22 @@ async def chat_reply_ai(text: str, user_name: str = "", chat_id: int | None = No
                 # v2.6.51: AI fail/rate-limit pe bhi gaali ka jawab roast
                 # se — owner ko bhi error line nahi, roast hi milega.
                 reply = chat_reply_text(text, user_name, facts, ongoing=ongoing)
-            elif user_id == OWNER_ID and _AI_LAST_ERROR and debug_errors_on():
-                # v2.6.56 (Sanji live chat me raw error gaya): raw AI
-                # error chat me kabhi nahi — sirf Owner Panel ka
-                # 🐞 Debug Errors toggle ON ho tab owner ko dikhta hai.
-                # Error hamesha logs + panel me rehta hai.
-                reply = f"⚠️ AI error: {_AI_LAST_ERROR}"
             else:
+                # v2.6.93 (Sanji 2026-12-30 group me raw error gaya):
+                # raw AI error chat me KABHI nahi — owner ko bhi nahi,
+                # Debug toggle ON ho tab bhi nahi. Error sirf Owner
+                # Panel Debug + logs me. Chat me hamesha canned reply.
                 reply = chat_reply_text(text, user_name, facts, ongoing=ongoing)
         reply = (reply or "").strip()
-        if not reply:
+        if not reply or reply.startswith("⚠️ AI error") \
+                or "subscription/budget activate" in reply \
+                or "free plan on karo" in reply:
+            # v2.6.93 belt-and-braces: koi bhi raw error text kisi path
+            # se aa jaye to chat me canned line hi jayegi.
             reply = random.choice(CHAT_DEFAULT)
         # v2.6.69: group ek line / DM 2 chhoti lines — AI ho ya canned,
         # 3-line paragraph group me kabhi nahi jayega.
-        if not reply.startswith("⚠️"):
+        if True:
             reply = _shorten_chat_reply(reply, chat_type)
             # v2.6.71: kata tail + punctuation safai har chat reply pe
             # (AI ho ya canned) — fragment/., chat me kabhi nahi.
@@ -11636,12 +11681,14 @@ async def cmd_ss(client: Client, message: Message):
 
 RECENT_MAX = 20  # recent group messages kept per chat (for proactive + continuity)
 
-REACT_EMOJIS = ["❤️", "😄", "😂", "👍", "🔥", "🥰", "🥺"]
+# v2.6.93: sirf Telegram allowed reactions — 🥺/😄 allowed list me
+# nahi hain, isliye reaction chup-chaap fail ho jati thi (Sanji live).
+REACT_EMOJIS = ["❤️", "😂", "👍", "🔥", "🥰", "😍", "🤣", "💯"]
 REACT_CHANCE = 0.3  # v2.6.92: kabhi-kabhi reaction, har msg par nahi
-REACT_COOLDOWN = 120  # per chat, seconds
+REACT_COOLDOWN = 75  # v2.6.93: per chat 75s (120 bahut zyada tha)
 _REACT_LAST: dict[int, float] = {}
-STICKER_CHANCE = 0.10  # v2.6.92: ~10% chat replies ke sath sticker
-STICKER_COOLDOWN = 600  # per chat 10 min
+STICKER_CHANCE = 0.15  # v2.6.93: ~15% chat replies ke sath sticker
+STICKER_COOLDOWN = 210  # v2.6.93: per chat 3.5 min (10 min me ek hi aata tha)
 _STICKER_LAST: dict[int, float] = {}
 
 PROACTIVE_INTERVAL = 300        # every 5 minutes, check groups for a chat to start
@@ -11680,7 +11727,7 @@ def _reaction_for_text(text: str) -> str:
     if any(w in t for w in ("love", "pyaar", "pyar", "cute", "miss", "❤", "🥰")):
         return "❤️"
     if any(w in t for w in ("sad", "dukh", "rona", "akela", "🥺", "😢")):
-        return "🥺"
+        return "😭"  # 🥺 allowed reaction nahi hai
     if any(w in t for w in ("fire", "mast", "badhiya", "super", "🔥", "best")):
         return "🔥"
     if any(w in t for w in ("thanks", "thank", "shukriya", "ok", "theek", "sahi")):
@@ -11693,17 +11740,28 @@ async def _maybe_react(client, chat_id: int, message_id: int | None,
     """Sparingly react to a message the bot is answering (real-girl feel).
     Pyrogram 2.0.106 has Client.send_reaction (verified in the installed
     package). A failed reaction is ignored — the reply matters, not the emoji."""
-    if not message_id or random.random() >= REACT_CHANCE:
+    # v2.6.93: cooldown pehle, chance baad me; fail par log + 👍 retry;
+    # cooldown sirf success par (pehle fail par bhi lag jata tha).
+    if not message_id:
         return
     now = time.time()
     if now - _REACT_LAST.get(chat_id, 0) < REACT_COOLDOWN:
         return
-    _REACT_LAST[chat_id] = now
+    if random.random() >= REACT_CHANCE:
+        return
+    emoji = _reaction_for_text(text)
     try:
-        await client.send_reaction(chat_id, message_id,
-                                   _reaction_for_text(text))
-    except Exception:  # noqa: BLE001
-        pass
+        await client.send_reaction(chat_id, message_id, emoji)
+        _REACT_LAST[chat_id] = now
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] reaction fail {emoji}: {exc!r}")
+        log_event(f"reaction fail {emoji}: {type(exc).__name__}")
+        if emoji != "👍":
+            try:
+                await client.send_reaction(chat_id, message_id, "👍")
+                _REACT_LAST[chat_id] = now
+            except Exception as exc2:  # noqa: BLE001
+                print(f"[chulbuli] reaction retry fail: {exc2!r}")
 
 
 def _sticker_pool() -> list[str]:
@@ -11738,20 +11796,66 @@ async def _maybe_sticker(client, message) -> bool:
     Fail ho to chup — text reply pehle hi ja chuka hota hai, raw error
     kabhi chat me nahi."""
     pool = _sticker_pool()
-    if not pool or random.random() >= STICKER_CHANCE:
+    if not pool:
         return False
     chat_id = message.chat.id
     now = time.time()
     if now - _STICKER_LAST.get(chat_id, 0) < STICKER_COOLDOWN:
         return False
-    _STICKER_LAST[chat_id] = now
+    if random.random() >= STICKER_CHANCE:
+        return False
     try:
         await client.send_sticker(chat_id, random.choice(pool),
                                   reply_to_message_id=message.id)
+        _STICKER_LAST[chat_id] = now  # v2.6.93: cooldown sirf success par
         return True
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] sticker send fail: {exc!r}")
         return False
+
+
+_STICKER_REPLY_LAST: dict[int, float] = {}
+STICKER_REPLY_LINES = ["ye wala mast hai 😂", "hahaha ye kahan se laya",
+                       "cute hai ye wala", "bas sticker hi bhejega kya 😏",
+                       "mera wala bhi dekh", "ye to mera favourite hai"]
+
+
+async def _sticker_reply(client, message, *, group: bool = False) -> bool:
+    """v2.6.93 (Sanji): user sticker bheje to Chulbuli bhi sticker se
+    reply de — seekhe hue pool se random (wahi wala nahi jo abhi aaya,
+    agar dusra hai to), kabhi-kabhi sath me chhoti line. DM me hamesha,
+    group me spam rokne ke liye per-chat 60s cooldown (reply-to-bot par
+    turant). Pool khali ho to chhoti line hi jayegi, chup nahi rahegi."""
+    chat_id = message.chat.id
+    now = time.time()
+    _reply_to_bot = bool(
+        getattr(message, "reply_to_message", None)
+        and getattr(message.reply_to_message, "from_user", None)
+        and getattr(message.reply_to_message.from_user, "is_bot", False))
+    if group and not _reply_to_bot \
+            and now - _STICKER_REPLY_LAST.get(chat_id, 0) < 60:
+        return False
+    pool = _sticker_pool()
+    incoming = getattr(getattr(message, "sticker", None), "file_id", "") or ""
+    choices = [x for x in pool if x != incoming] or pool
+    sent = False
+    if choices:
+        try:
+            await client.send_sticker(chat_id, random.choice(choices),
+                                      reply_to_message_id=message.id)
+            sent = True
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] sticker reply fail: {exc!r}")
+    if not sent or random.random() < 0.3:
+        try:
+            await safe_reply(message, random.choice(STICKER_REPLY_LINES),
+                             reply_to_message_id=message.id)
+            sent = True
+        except Exception:  # noqa: BLE001
+            pass
+    if sent:
+        _STICKER_REPLY_LAST[chat_id] = now
+    return sent
 
 
 _SAVE_TASK: asyncio.Task | None = None
@@ -16455,7 +16559,17 @@ async def group_sticker_handler(client: Client, message: Message):
     record_recent(message.chat.id, message.from_user.id,
                   display_name(message.from_user), "[sticker bheja]",
                   message.id)
-    await _challenge_maybe_trigger(client, message, "", is_sticker=True)
+    if await _challenge_maybe_trigger(client, message, "", is_sticker=True):
+        return
+    # v2.6.93: group me sticker ka jawab sticker se, jab baat-cheet
+    # chal rahi ho ya use reply kiya gaya ho — har sticker par spam nahi.
+    _to_bot = bool(getattr(message, "reply_to_message", None)
+                   and getattr(message.reply_to_message, "from_user", None)
+                   and getattr(message.reply_to_message.from_user,
+                               "is_bot", False))
+    if _to_bot or _conversation_ongoing(message.chat.id,
+                                        message.from_user.id):
+        await _sticker_reply(client, message, group=True)
 
 
 @app.on_message(filters.command(["autoengage"]))
@@ -22893,6 +23007,20 @@ async def group_text_handler(client: Client, message: Message):
             pass
 
 
+@app.on_message(filters.private & filters.sticker, group=1)
+@guarded
+async def private_sticker_handler(client: Client, message: Message):
+    """v2.6.93: DM me bheja sticker bhi seekho (pehle sirf group se
+    seekhti thi, DM pool khali reh jata tha) + kabhi-kabhi wapas sticker."""
+    if message.from_user is None or getattr(message.from_user, "is_bot", False):
+        return
+    _remember_sticker(getattr(getattr(message, "sticker", None),
+                              "file_id", "") or "")
+    await _maybe_react(client, message.chat.id, message.id, "")
+    # v2.6.93: DM me sticker aaye to sticker se hi reply, chup nahi.
+    await _sticker_reply(client, message, group=False)
+
+
 @app.on_message(filters.private & filters.text, group=1)
 async def private_text_handler(client: Client, message: Message):
     if _is_ss_command(message.text):
@@ -23155,17 +23283,9 @@ async def _notify_clone_ai_error(error: str) -> None:
         return
     entry["ai_error_notice_at"] = int(now)
     _save_main_data()
-    if ctx.client is None or not ctx.clone_owner:
-        return
-    try:
-        await ctx.client.send_message(
-            ctx.clone_owner,
-            f"⚠️ **Tumhare bot @{ctx.username} ki AI key me error hai**\n\n"
-            f"{str(error)[:300]}\n\n"
-            "Key check karke Manage My Bots → 🔑 Add Your Own API Keys "
-            "se sahi key dalo 🙂")
-    except Exception:  # noqa: BLE001
-        pass
+    # v2.6.93: raw AI error DM me bhi nahi — sirf clone panel
+    # (last_ai_error) + logs me dikhega.
+    log_event(f"clone AI error (panel me hai): {str(error)[:200]}")
 
 
 def _owner_extend_clone_ai(bot_id, arg: str) -> str:
@@ -23475,8 +23595,8 @@ _CLONE_KEY_GUIDES = {
         "2. **Create new key** dabao\n"
         "3. Key copy karo\n"
         "4. Neeche **🔑 Key bhejta hun** dabakar key yahan bhej do\n\n"
-        "Dhyaan do: Mistral me API budget/free plan activate karna "
-        "pad sakta hai, warna 402 error aayega 🙂"),
+        "Dhyaan do: Mistral ka free API nahi hota, paid plan lagega "
+        "warna 402 error aayega. Free ke liye Gemini/Groq sahi hai 🙂"),
 }
 
 
