@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.92"
+VERSION = "2.6.91"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -9318,57 +9318,9 @@ def chat_reply_text(text: str, user_name: str = "", facts: list | None = None,
     return random.choice(CHAT_DEFAULT)
 
 
-def _welcome_format(text: str, name: str, group: str,
-                    user_id=None, username: str = "") -> str:
-    """Fill placeholders in a custom welcome/goodbye (v2.6.92).
-
-    Case-insensitive — {name} {NAME} {Name} sab chalte hain. Supported:
-    {name}, {group}, {id} / {userid} / {user_id}, {username} (bina @ ke),
-    {mention} (@username ho to wo, warna naam). Pehle sirf lowercase
-    {name}/{group} replace hote the, isliye admin ke {ID}/{NAME} waise ke
-    waise group me dikh jaate the."""
-    uname = (username or "").lstrip("@").strip()
-    values = {
-        "name": name or "dost",
-        "group": group or "group",
-        "id": str(user_id) if user_id is not None else "",
-        "userid": str(user_id) if user_id is not None else "",
-        "user_id": str(user_id) if user_id is not None else "",
-        "username": uname,
-        "mention": f"@{uname}" if uname else (name or "dost"),
-    }
-    return re.sub(r"\{(name|group|id|userid|user_id|username|mention)\}",
-                  lambda m: values[m.group(1).lower()],
-                  text or "", flags=re.IGNORECASE)
-
-
-# v2.6.92: default goodbye ki rotating last lines — sweet/miss-you wali,
-# taunt ya roast kabhi nahi. Har leave par alag line aati hai.
-GOODBYE_LINES = [
-    "koi baat nahi, {group} ka darwaza hamesha khula hai — jab man kare wapas aa jana",
-    "tumhari kami mehsoos hogi, {group} me jab bhi man kare aa jana, hum yahi milenge",
-    "jaate jaate bas itna — apna khayal rakhna, {group} tumhe yaad rakhega",
-    "alvida dost, {group} ki masti tumhare bina thodi kam hogi — kabhi wapas aana",
-    "koi shikwa nahi, bas miss karenge tumhe — {group} ka darwaza tumhare liye khula hai",
-]
-
-
-def _default_goodbye_text(name: str, group: str, user_id=None,
-                          username: str = "", line: str = None) -> str:
-    """v2.6.92: custom goodbye set na ho to ye saaf, pyaara sa default
-    message jaata hai (pehle kuch aata hi nahi tha)."""
-    uname = (username or "").lstrip("@").strip()
-    who = name or "dost"
-    grp = group or "group"
-    id_line = f"🆔 {user_id}" if user_id is not None else ""
-    if uname:
-        id_line = f"{id_line} • @{uname}" if id_line else f"@{uname}"
-    last = (line or random.choice(GOODBYE_LINES)).replace("{group}", grp)
-    parts = [f"👋 {who} ne group chhod diya"]
-    if id_line:
-        parts.append(id_line)
-    parts.append(f"💕 {last}")
-    return "\n".join(parts)
+def _welcome_format(text: str, name: str, group: str) -> str:
+    """Fill {name} / {group} placeholders in a custom welcome/goodbye."""
+    return (text or "").replace("{name}", name or "dost").replace("{group}", group or "group")
 
 
 @app.on_message(filters.new_chat_members)
@@ -9380,11 +9332,7 @@ async def welcome_new(client: Client, message: Message):
         _chat_data(message.chat.id).setdefault("joined_at", {})[str(member.id)] = int(time.time())
         custom = _chat_data(message.chat.id).get("welcome") or ""
         if custom:
-            text = _welcome_format(
-                custom,
-                (getattr(member, "first_name", "") or "").strip() or display_name(member),
-                message.chat.title or "",
-                user_id=member.id, username=getattr(member, "username", "") or "")
+            text = _welcome_format(custom, display_name(member), message.chat.title or "")
         else:
             text = (f"hiee {display_name(member)} 🥂 welcome to {message.chat.title}! 🌟\n"
                     f"rules padh lo, active raho, dost banao aur masti karo! main chulbuli hun — /help se sab seekho 💕")
@@ -9406,22 +9354,16 @@ async def welcome_new(client: Client, message: Message):
 
 @app.on_message(filters.left_chat_member)
 async def goodbye_member(client: Client, message: Message):
-    """v2.6.39 custom goodbye (/setgoodbye); v2.6.92: custom set na ho to
-    default pyaara sa goodbye bhi jaata hai, khaali nahi rehta."""
+    """v2.6.39: custom goodbye — only when an admin set one (/setgoodbye)."""
     member = message.left_chat_member
     if member is None or member.is_bot:
         return
-    name = (getattr(member, "first_name", "") or "").strip() or display_name(member)
-    username = getattr(member, "username", "") or ""
     custom = _chat_data(message.chat.id).get("goodbye") or ""
-    if custom:
-        text = _welcome_format(custom, name, message.chat.title or "",
-                               user_id=member.id, username=username)
-    else:
-        text = _default_goodbye_text(name, message.chat.title or "",
-                                     user_id=member.id, username=username)
+    if not custom:
+        return
     try:
-        await message.reply_text(text)
+        await message.reply_text(
+            _welcome_format(custom, display_name(member), message.chat.title or ""))
     except Exception:  # noqa: BLE001
         pass
 
@@ -18300,7 +18242,7 @@ async def _group_admin_gate(client: Client, message: Message, what: str) -> bool
 @guarded
 async def cmd_setwelcome(client: Client, message: Message):
     """v2.6.39: per-group custom welcome — /setwelcome <text> (admin only).
-    Placeholders (case-insensitive): {name} {group} {id} {username} {mention}."""
+    {name} = new member ka naam, {group} = group ka naam."""
     if not await _group_admin_gate(client, message, "welcome"):
         return
     text = " ".join(message.command[1:]).strip()
@@ -18308,7 +18250,7 @@ async def cmd_setwelcome(client: Client, message: Message):
         cur = _chat_data(message.chat.id).get("welcome") or ""
         await safe_reply(message,
                          f"Welcome message: {cur or 'set nahi hai 🙂'}\n"
-                         "Set karne ke liye: `/setwelcome <text>` — {{name}} {{group}} {{id}} {{username}} {{mention}} use kar sakte ho 🙂")
+                         "Set karne ke liye: `/setwelcome <text>` — {{name}} aur {{group}} use kar sakte ho 🙂")
         return
     _chat_data(message.chat.id)["welcome"] = text
     save_data()
@@ -18329,8 +18271,7 @@ async def cmd_delwelcome(client: Client, message: Message):
 @guarded
 async def cmd_setgoodbye(client: Client, message: Message):
     """v2.6.39: per-group custom goodbye — /setgoodbye <text> (admin only).
-    Placeholders (case-insensitive): {name} {group} {id} {username} {mention}.
-    Custom set na ho to default goodbye jaata hai (v2.6.92)."""
+    {name} = jaane wale ka naam, {group} = group ka naam."""
     if not await _group_admin_gate(client, message, "goodbye"):
         return
     text = " ".join(message.command[1:]).strip()
@@ -18338,8 +18279,7 @@ async def cmd_setgoodbye(client: Client, message: Message):
         cur = _chat_data(message.chat.id).get("goodbye") or ""
         await safe_reply(message,
                          f"Goodbye message: {cur or 'set nahi hai 🙂'}\n"
-                         "Set karne ke liye: `/setgoodbye <text>` — {{name}} {{group}} {{id}} {{username}} {{mention}} use kar sakte ho 🙂\n"
-                         "Custom na rakho to mera default pyaara sa goodbye aayega 💕")
+                         "Set karne ke liye: `/setgoodbye <text>` — {{name}} aur {{group}} use kar sakte ho 🙂")
         return
     _chat_data(message.chat.id)["goodbye"] = text
     save_data()
@@ -18353,7 +18293,7 @@ async def cmd_delgoodbye(client: Client, message: Message):
         return
     _chat_data(message.chat.id)["goodbye"] = ""
     save_data()
-    await safe_reply(message, "✅ Goodbye message hata diya — ab default goodbye aayega 🙂")
+    await safe_reply(message, "✅ Goodbye message hata diya 🙂")
 
 
 @app.on_message(filters.command(["addword"]))
