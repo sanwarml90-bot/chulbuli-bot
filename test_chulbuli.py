@@ -7843,7 +7843,9 @@ async def main():
         _lm = FakeMessage("", uid=999, name="X", chat_id=_wl_chat)
         _lm.left_chat_member = FakeUser(555, "Ravi")
         await B.goodbye_member(client, _lm)
-        check("goodbye silent when not set", FakeMessage.outbox == [], str(FakeMessage.outbox))
+        check("goodbye default text when not set (v2.6.92)",
+              any("Ravi" in t and "555" in t and "chhod diya" in t
+                  for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
         B._chat_data(_wl_chat)["goodbye"] = "Bye {name}, {group} tumhe yaad karega!"
         FakeMessage.outbox.clear()
         await B.goodbye_member(client, _lm)
@@ -7899,6 +7901,67 @@ async def main():
     finally:
         B._chat_data(_wc)["welcome"] = ""
         B._chat_data(_wc)["goodbye"] = ""
+
+    # ---- v2.6.92 goodbye format fix + default goodbye ----
+    _fmt92 = B._welcome_format(
+        "{ID} userid !\n{NAME} name !\n@{username} !\n{mention} {group} {user_id} {USERID}",
+        "Solely", "Moonlight", user_id=123456, username="solely_hers")
+    check("v2692 uppercase {ID}/{NAME} replace hote hain",
+          "123456 userid" in _fmt92 and "Solely name" in _fmt92
+          and "{ID}" not in _fmt92 and "{NAME}" not in _fmt92, _fmt92)
+    check("v2692 {username}/{mention}/{group}/{user_id} sahi",
+          "@solely_hers" in _fmt92 and "Moonlight" in _fmt92
+          and _fmt92.count("123456") == 3, _fmt92)
+    _fmt92b = B._welcome_format("{mention} gaya, @{username}", "Ravi", "Moonlight",
+                                user_id=555, username="")
+    check("v2692 username na ho to mention = naam",
+          _fmt92b.startswith("Ravi gaya"), _fmt92b)
+    _dg92 = B._default_goodbye_text("Solely", "Moonlight", user_id=123456,
+                                    username="solely_hers",
+                                    line=B.GOODBYE_LINES[0])
+    check("v2692 default goodbye me naam+id+username, placeholder nahi bacha",
+          "Solely" in _dg92 and "123456" in _dg92 and "@solely_hers" in _dg92
+          and "Moonlight" in _dg92 and "{" not in _dg92 and "}" not in _dg92,
+          _dg92)
+    _dg92b = B._default_goodbye_text("Ravi", "Moonlight", user_id=555, username="")
+    check("v2692 default goodbye bina username sirf id line",
+          "🆔 555" in _dg92b and "@" not in _dg92b
+          and "{" not in _dg92b and "}" not in _dg92b, _dg92b)
+    check("v2692 goodbye lines 4-5 rotating, sab me {group}",
+          4 <= len(B.GOODBYE_LINES) <= 5
+          and all("{group}" in ln for ln in B.GOODBYE_LINES),
+          str(B.GOODBYE_LINES))
+    _gb92_chat = -100792
+    try:
+        B._chat_data(_gb92_chat)["goodbye"] = "{ID} userid !\n{NAME} name !"
+        FakeMessage.outbox.clear()
+        _lm92 = FakeMessage("", uid=999, name="X", chat_id=_gb92_chat)
+        _lm92.left_chat_member = FakeUser(123456, "Solely", username="solely_hers")
+        await B.goodbye_member(client, _lm92)
+        check("v2692 custom goodbye uppercase placeholders live fill",
+              any("123456 userid" in t and "Solely name" in t
+                  for _, t in FakeMessage.outbox), str(FakeMessage.outbox))
+        B._chat_data(_gb92_chat)["goodbye"] = ""
+        FakeMessage.outbox.clear()
+        await B.goodbye_member(client, _lm92)
+        check("v2692 default goodbye live on leave (naam/id/username)",
+              any("Solely" in t and "123456" in t and "@solely_hers" in t
+                  and "{" not in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_delgoodbye(client, FakeMessage("/delgoodbye", uid=7966027018,
+                                                   name="Sanji", chat_id=_gb92_chat))
+        check("v2692 delgoodbye reply default goodbye bolta hai",
+              any("default goodbye" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        FakeMessage.outbox.clear()
+        await B.cmd_setgoodbye(client, FakeMessage("/setgoodbye", uid=7966027018,
+                                                   name="Sanji", chat_id=_gb92_chat))
+        check("v2692 setgoodbye help me naye placeholders",
+              any("{id}" in t and "{username}" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+    finally:
+        B._chat_data(_gb92_chat)["goodbye"] = ""
 
     # ---- v2.6.39 word filter ----
     _wf = -100702
@@ -13068,7 +13131,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13897,7 +13960,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13924,7 +13987,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -13975,7 +14038,7 @@ async def main():
 
 
     # --- v2.6.79: redeem codes scope/uses/expiry + Owner Panel ---
-    check("v2679 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2679 version", B.VERSION == "2.6.92", B.VERSION)
     _rc_owner = B.OWNER_ID
     B.DATA["chats"]["-100777001"] = {"title": "Moonlight Test", "msgs": {}, "warns": {}}
     B.DATA["chats"]["-100777002"] = {"title": "Dusra Group", "msgs": {}, "warns": {}}
@@ -14096,7 +14159,7 @@ async def main():
 
 
     # --- v2.6.80: Clone Bot ---
-    check("v2680 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2680 version", B.VERSION == "2.6.92", B.VERSION)
     check("v2680 dispatch clone/mybots",
           DISPATCH_MAP.get("clone") == "cmd_clone"
           and DISPATCH_MAP.get("mybots") == "cmd_clone",
@@ -14305,7 +14368,7 @@ async def main():
               str(FakeMessage.edits)[:200])
 
         # --- v2.6.81: 1 clone, 4 din free AI, apni keys, menu ---
-        check("v2681 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2681 version", B.VERSION == "2.6.92", B.VERSION)
         check("v2681 clone limit 1", B._clone_limit() == 1)
         _e81 = B._clone_registry()["8001001"]
         check("v2681 free AI 4 din set",
@@ -14511,7 +14574,7 @@ async def main():
               str([c.command for c in (_fcmd81.commands or [])][:5]))
 
         # --- v2.6.83: clone naam badalna + features chunna ---
-        check("v2683 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2683 version", B.VERSION == "2.6.92", B.VERSION)
         _e83 = B._clone_registry()["8001001"]
         check("v2683 default naam Chulbuli, features sab ON",
               B._clone_display_name(_e83) == "Chulbuli"
@@ -14664,7 +14727,7 @@ async def main():
               B._clone_display_name(_e83) == "Chulbuli")
 
         # --- v2.6.84: clone wizard (token -> naam -> features) ---
-        check("v2684 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2684 version", B.VERSION == "2.6.92", B.VERSION)
         _tok84a = "8001008:AAE" + "a" * 32
         _tok84b = "8001009:AAE" + "b" * 32
         _fake_me80[_tok84a] = {"id": 8001008, "username": "WizardBot"}
@@ -14805,7 +14868,7 @@ async def main():
         B._CLONE_PENDING.pop(8012, None)
 
         # --- v2.6.85: clone boy/girl chunna ---
-        check("v2685 version", B.VERSION == "2.6.91", B.VERSION)
+        check("v2685 version", B.VERSION == "2.6.92", B.VERSION)
         _tok85 = "8001010:AAE" + "c" * 32
         _fake_me80[_tok85] = {"id": 8001010, "username": "AaravBot"}
         B._CLONE_PENDING[8013] = True
@@ -14915,7 +14978,7 @@ async def main():
 
 
     # --- v2.6.86: /ss seedha AI, bina record, bina persona ---
-    check("v2686 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2686 version", B.VERSION == "2.6.92", B.VERSION)
     check("v2686 ss dispatch", DISPATCH_MAP.get("ss") == "cmd_ss",
           str(DISPATCH_MAP.get("ss")))
     check("v2686 ss menu+help", ("ss", "seedha sawal puchho 💬")
@@ -15090,7 +15153,7 @@ async def main():
 
 
     # ---- v2.6.89: greeting variants, canned jawab, AI kabhi nahi ----
-    check("v2689 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2689 version", B.VERSION == "2.6.92", B.VERSION)
     _greet_yes89 = ["hi", "hii", "hiii", "hiiii", "hy", "hyy", "helo",
                     "hello", "he'llo", "he’llo", "helloo", "heello",
                     "hey", "heyy", "hlo", "hllo", "hie", "hiee",
@@ -15177,7 +15240,7 @@ async def main():
           or "Rahul" in B.chat_reply_text("hy", "Rahul"))
 
     # ---- v2.6.90: /online + /tagonline (admin only) ----
-    check("v2690 version", B.VERSION == "2.6.91", B.VERSION)
+    check("v2690 version", B.VERSION == "2.6.92", B.VERSION)
     check("v2690 dispatch online/tagonline",
           DISPATCH_MAP.get("online") == "cmd_online"
           and DISPATCH_MAP.get("tagonline") == "cmd_tagonline",
