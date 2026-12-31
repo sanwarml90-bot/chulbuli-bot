@@ -11795,7 +11795,7 @@ async def main():
         _r57 = await B.ai_chat_reply("hello", "Ravi", chat_id=9257,
                                      user_id=9257, chat_type="private")
         check("v2657 ai ok logged + stat",
-              _r57 == "hieee hero kya haal hai"
+              _r57 == "hieee yaar kya haal hai"
               and any("AI ok openrouter/" in e for e in B._LOG_BUFFER)
               and B._AI_STATS["openrouter"]["ok"] == 1
               and B._AI_LAST_OK["provider"] == "openrouter"
@@ -13087,7 +13087,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13916,7 +13916,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13943,7 +13943,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15562,7 +15562,7 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94"), B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
@@ -15671,7 +15671,7 @@ async def main():
           and "subscription/budget activate karo" not in _src93)
     check("v2693 groq trim helper", len(str(B._trim_messages_small(
           [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
-    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94"), B.VERSION)
+    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95"), B.VERSION)
     B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
     B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
     B._AI_LAST_429.clear()
@@ -15729,7 +15729,7 @@ async def main():
 
 
     # ---- v2.6.94 auto backup: broadcast/cleanup se pehle, daily 24h ----
-    check("v2694 version", B.VERSION == "2.6.94", B.VERSION)
+    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95"), B.VERSION)
     _bk_users = B.DATA["users"]; _bk_chats = B.DATA["chats"]
     _bk_ts = B.DATA.get("last_backup_ts", 0)
     _orig_send94 = FakeApp.send_message
@@ -15909,6 +15909,36 @@ async def main():
     finally:
         B.DATA["secret_word"] = _sw_old
         B.save_data()
+
+    # v2.6.95: 'hero' shabd band (Sanji: sab ko hero kahti hai, pasand nahi)
+    check("v2695 hero filter vocative -> yaar",
+          B._remove_hero_word("hieee Hero, kya haal hai") == "hieee yaar, kya haal hai"
+          and B._remove_hero_word("tu mera HERO hai") == "tu mera yaar hai"
+          and B._remove_hero_word("hieee hiro kya scene") == "hieee yaar kya scene")
+    check("v2695 hero ban raha -> bada ban raha",
+          B._remove_hero_word("gaali deke hero ban raha hai")
+          == "gaali deke bada ban raha hai")
+    check("v2695 clean reply me hero kabhi nahi",
+          "hero" not in B._clean_chat_reply("hieee hero, miss kiya").lower()
+          and "hero" not in B._clean_chat_reply("abe hero ban raha hai").lower())
+    check("v2695 greeting/prompt/jodi me hero nahi",
+          "hero" not in B._group_arrival_greeting(None, "").lower()
+          and "hieee yaar" in B.AI_SYSTEM
+          and "kabhi kisi ko 'hero'" in B.AI_SYSTEM.lower()
+          and all("hero" not in t.lower() for t in B.JODI_TITLES))
+    import inspect as _insp95
+    _src95 = _insp95.getsource(B)
+    _bad95 = [ln for ln in _src95.splitlines()
+              if "hero" in ln.lower()
+              and "_remove_hero_word" not in ln
+              and "kabhi kisi ko" not in ln.lower()
+              and "v2.6.95" not in ln
+              and "hero ban" not in ln.lower()
+              and "(?:hero|hiro)" not in ln
+              and "sab ko hero" not in ln.lower()
+              and "'hero' shabd" not in ln.lower()]
+    check("v2695 outgoing strings me hero zero (filter/prompt-rule chhod ke)",
+          _bad95 == [], str(_bad95[:5]))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

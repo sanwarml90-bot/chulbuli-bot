@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.94"
+VERSION = "2.6.95"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1193,7 +1193,7 @@ def _group_arrival_greeting(uid: int | None, name: str = "") -> str:
     mem = (DATA.get("memory", {}) or {}).get(str(uid)) or {} if uid else {}
     gx = [e for e in (mem.get("group_exchanges") or []) if isinstance(e, dict)]
     title = (mem.get("last_group_title") or "").strip()
-    who = name or "hero"
+    who = name or "yaar"
     if gx and title:
         return (f"aa gaya tu {who} 😏 '{title}' group me baat adhuri reh "
                 "gayi thi, yahan aaram se baat karte hain — bol, kya scene hai")
@@ -8926,7 +8926,7 @@ CHAT_ROAST_BACK = [
     "abe saale, gaali dena aata hai bas? dimaag bhi use kar liya kar kabhi 😂",
     "chutiye, teri gaali sunke hasi aa gayi, itni bekaar bakchodi to koi nahi karta hehe",
     "abe bakchod muh band kar teri gaali se zyada tez meri zabaan hai 😏",
-    "saale gadhe, gaali deke hero ban raha hai? aaina dekh pehle 😂",
+    "saale gadhe, gaali deke bada ban raha hai? aaina dekh pehle 😂",
     "abe ullu, itni gaali aur phir bhi baat me dum nahi, kya karega tu hehe",
     "bakchodi kam kar saale, teri aukaat teri pehli line se hi pata chal gayi 😏",
     "abe chutiye, gussa itna aur dimaag itna sa, balance to seekh le 😂",
@@ -9741,8 +9741,9 @@ AI_SYSTEM = (
     "wali ladki. Har reply me jaan ho — react/tease/comment karo, kabhi apni chhoti baat (chai "
     "pee rahi hu, neend aa rahi hai, bore ho rahi hu). Sukha msg ('ha', 'hmm') pe bhi "
     "mazedaar jawab, baat aage badhao. Ek template repeat mat karo. Lambai badalti "
-    "rahe. Sahi grammar: 'tu kaisa hai', 'tu kaise' kabhi nahi. User ko naam/'hero'/"
-    "'pagal'/'oye' bol ke bulao — dost wali feeling aaye. "
+    "rahe. Sahi grammar: 'tu kaisa hai', 'tu kaise' kabhi nahi. User ko naam/'yaar'/"
+    "'pagal'/'oye' bol ke bulao — dost wali feeling aaye. Kabhi kisi ko 'hero' "
+    "mat bolo, ye shabd bilkul band hai. "
     "AI WALI BHAASHA BILKUL NAHI: formal Hindi kabhi nahi, paragraph ya essay kabhi nahi, "
     "bullet list kabhi nahi, 'main aapki madad...' type assistant wali baat kabhi nahi, "
     "'kripya' kabhi nahi, zyada polite kabhi nahi. Tum dost ho, helpdesk nahi. "
@@ -9752,7 +9753,7 @@ AI_SYSTEM = (
     "User: yani tum ai ho\n"
     "Chulbuli: haan haan main robot hu, battery khatam hone wali hai charge kar de 😂\n"
     "User: hello\n"
-    "Chulbuli: hieee hero, aaj meri yaad kaise aa gayi 😏\n"
+    "Chulbuli: hieee yaar, aaj meri yaad kaise aa gayi 😏\n"
     "User: kya kar rahi hai\n"
     "Chulbuli: chai pee rahi thi, tu bata aaj kya kaand kiya\n"
     "User: ha\n"
@@ -9764,7 +9765,7 @@ AI_SYSTEM = (
     "User: aaj mood bahut kharab hai yaar\n"
     "Chulbuli: arre kya hua, bata na mujhe\n"
     "User: abe chutiye chup kar\n"
-    "Chulbuli: abe saale, gaali deke hero ban raha hai? pehle shakal dekh apni 😂\n"
+    "Chulbuli: abe saale, gaali deke bada ban raha hai? pehle shakal dekh apni 😂\n"
     "User: chut de\n"
     "Chulbuli: abe saale chutiye, apni maa se mang jaake, mere saamne bakchodi mat kar\n"
     "User: madarchod\n"
@@ -10644,6 +10645,19 @@ def _strip_chat_punctuation(text: str) -> str:
     return t.strip() or text
 
 
+def _remove_hero_word(text: str) -> str:
+    """v2.6.95 (Sanji order): 'hero' shabd bilkul band — sab ko hero
+    kehna use pasand nahi. AI reply me aaye to bhej ne se pehle badal
+    do: 'hero ban raha' -> 'bada ban raha', baaki jagah 'yaar'.
+    User ne bola ho tab bhi reply me repeat nahi hoga."""
+    if not text:
+        return text
+    out = re.sub(r"(?i)\b(?:hero|hiro)\s+(ban|banne|banna|bani)\b",
+                 r"bada \1", text)
+    out = re.sub(r"(?i)\b(?:hero|hiro)\b", "yaar", out)
+    return out
+
+
 def _clean_chat_reply(text: str) -> str:
     """Halki safai AI reply pe (v2.6.54): model kabhi markdown bold, header,
     bullet list ya 'Chulbuli:' label bhej deta hai — chat me ye sab AI
@@ -10666,6 +10680,8 @@ def _clean_chat_reply(text: str) -> str:
         if ln:
             lines.append(ln)
     out = " ".join(lines).strip()
+    # v2.6.95: 'hero' shabd kabhi chat me nahi jayega.
+    out = _remove_hero_word(out)
     # v2.6.64: emoji cap — zyada se zyada ek emoji reply me jaye.
     out = _strip_extra_emojis(out, keep=1)
     # v2.6.71: kata hua tail ("..., d") + . , punctuation safai.
@@ -16344,8 +16360,8 @@ CHALLENGES: list[dict] = [
      "text": "🎲 **challenge!** jo pehle 😂 bhejega wo sabse zyada hasne wala ghoshit hoga 😂",
      "tease": "{name} has pada! 😂 group ka sabse zyada hasne wala title tumhara!"},
     {"id": "apna_naam", "kind": "name",
-     "text": "🎲 **challenge!** jo pehle apna naam likhega wo khud ko sabse bada hero samajhta hai 😎",
-     "tease": "{name} ne apna hi naam likh diya 😎 hero banne ka shauk hai, pakde gaye!"},
+     "text": "🎲 **challenge!** jo pehle apna naam likhega wo khud ko sabse bada star samajhta hai 😎",
+     "tease": "{name} ne apna hi naam likh diya 😎 star banne ka shauk hai, pakde gaye!"},
     {"id": "haan_wala", "kind": "contains:haan",
      "text": "🎲 **challenge!** jo pehle 'haan' bolega wo har baat me haan bolne wala hai 🙈",
      "tease": "{name} ne 'haan' bol diya 🙈 ab har baat me haan bolna padega!"},
@@ -16884,7 +16900,7 @@ async def cmd_action(client: Client, message: Message):
 # v2.6.92 — Jodi game interesting wala: compatibility, title, funny reason,
 # dono ke liye button challenge, coins, daily jodi, leaderboard, opt-out.
 JODI_TITLES = ["Tom-Jerry jodi 🐱🐭", "Chai-Biscuit jodi ☕🍪",
-               "Hero-Heroine jodi 🎬", "Momos-Chutney jodi 🥟",
+               "Film wali jodi 🎬", "Momos-Chutney jodi 🥟",
                "Phone-Charger jodi 🔌", "Baarish-Pakode jodi 🌧️",
                "Sharma ji ke bete wali jodi 😂", "Dhamaal jodi 🔥",
                "Senti jodi 🥺💕", "Full masti jodi 😂💕"]
