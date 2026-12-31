@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.95"
+VERSION = "2.6.96"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -2399,6 +2399,9 @@ Mujhe tag karo ya "chulbuli" likho — main jawab dungi!
 /del /tmute /tban — delete karo, time ke liye mute/ban karo
 /lock /unlock /slowmode /zombies /link /ginfo — lock, slow mode, safai, link, info
 /warns /promote /demote /title — warns dekho, admin banao/hatao
+.promote 1 — full admin (ban, add admin, add users, group info sab)
+.promote 2 — halka admin (ban/add admin/add users/info NAHI, sirf delete/pin)
+.demote — admin hatao (reply, @username ya user id se)
 /utag /atag — sabko tag karo
 /online — abhi online members ki list (admin only, naam pe tap = profile)
 /tagonline <message> — online members ko tag karke message bhejo (admin only)
@@ -17876,6 +17879,48 @@ def _mirror_privileges(bot_privs) -> ChatPrivileges:
     )
 
 
+# --- v2.6.96 (Sanji): .promote 1 / .promote 2 levels ---
+# Level 1 = full admin: ban, add admin, add users, change group info, sab.
+# Level 2 = halka admin: ban / add-admin / add-users / change-info NAHI,
+# sirf delete + pin + manage chat. Bare /promote = level 2 (safe default,
+# purana behaviour). Telegram bot se zyada right dene nahi deta, isliye
+# level set bot ke apne rights se cap hota hai aur jo permission bot ke
+# pass nahi, wo reply me saaf bata di jati hai.
+_PROMOTE_LEVELS = {
+    1: {"can_manage_chat": True, "can_delete_messages": True,
+        "can_manage_video_chats": True, "can_restrict_members": True,
+        "can_promote_members": True, "can_change_info": True,
+        "can_post_messages": False, "can_edit_messages": False,
+        "can_invite_users": True, "can_pin_messages": True,
+        "is_anonymous": False},
+    2: {"can_manage_chat": True, "can_delete_messages": True,
+        "can_manage_video_chats": False, "can_restrict_members": False,
+        "can_promote_members": False, "can_change_info": False,
+        "can_post_messages": False, "can_edit_messages": False,
+        "can_invite_users": False, "can_pin_messages": True,
+        "is_anonymous": False},
+}
+_PROMOTE_RIGHT_LABELS = {
+    "can_restrict_members": "ban", "can_promote_members": "add admin",
+    "can_invite_users": "add users", "can_change_info": "change group info",
+    "can_delete_messages": "delete messages", "can_pin_messages": "pin",
+    "can_manage_video_chats": "video chat", "can_manage_chat": "manage chat",
+}
+
+
+def _promote_privileges(level: int, bot_privs=None):
+    """(ChatPrivileges, missing_labels) for a promote level, capped by
+    what the bot itself holds (Telegram rejects granting more)."""
+    want = dict(_PROMOTE_LEVELS.get(int(level), _PROMOTE_LEVELS[2]))
+    missing = []
+    if bot_privs is not None:
+        for key, val in list(want.items()):
+            if val and not bool(getattr(bot_privs, key, False)):
+                want[key] = False
+                missing.append(_PROMOTE_RIGHT_LABELS.get(key, key))
+    return ChatPrivileges(**want), missing
+
+
 def _demote_privileges() -> ChatPrivileges:
     """All rights off (note: ChatPrivileges() defaults can_manage_chat=True,
     so every field must be set False explicitly for a demote)."""
@@ -17886,34 +17931,133 @@ def _demote_privileges() -> ChatPrivileges:
         can_pin_messages=False, is_anonymous=False)
 
 
+def _cmd_args(message) -> list:
+    """Command args for both /promote 1 and .promote 1 (dot handler leaves
+    message.command empty, so fall back to splitting the raw text)."""
+    cmd = getattr(message, "command", None)
+    if cmd:
+        return [str(x) for x in cmd[1:]]
+    parts = (getattr(message, "text", "") or "").strip().split()
+    return parts[1:] if len(parts) > 1 else []
+
+
+def _parse_promote_args(message):
+    """(level, target_token, title). Level 1/2 kahin bhi aa sakta hai,
+    @username ya lambi numeric id target hai, bacha hua title hai."""
+    level, target_token, title_words = 2, None, []
+    for tok in _cmd_args(message):
+        if tok in ("1", "2") and not title_words and target_token is None:
+            level = int(tok)
+        elif (tok.startswith("@") or (tok.isdigit() and len(tok) > 2)) \
+                and target_token is None and not title_words:
+            target_token = tok
+        else:
+            title_words.append(tok)
+    return level, target_token, " ".join(title_words).strip()
+
+
+async def _resolve_mod_target(client, message, target_token):
+    """Reply wala user, ya @username / user id se resolve. None = nahi mila."""
+    target = _target_user(message)
+    if target is not None:
+        return target
+    if not target_token:
+        return None
+    raw = target_token.lstrip("@")
+    try:
+        return await client.get_users(int(raw) if raw.isdigit() else raw)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# Sanji correction (2026-12-31): .promote/.demote SIRF ye do ID chala
+# sakte hain — group owner/admins ko bhi nahi, clone owner ko bhi nahi.
+PROMOTE_ALLOWLIST = {8995379969, 7966027018}
+
+
+async def _can_promote_actor(client, chat_id: int, uid: int) -> bool:
+    """Promote/demote sirf allowlist wale do ID. Baki sab blocked."""
+    return int(uid or 0) in PROMOTE_ALLOWLIST
+
+
+def _is_group_owner_status(status) -> bool:
+    """Pyrogram OWNER status ka value 'creator' hai — dono naam pakdo."""
+    return status == ChatMemberStatus.OWNER or str(
+        getattr(status, "value", status)).lower() in ("owner", "creator")
+
+
+async def _bot_self_id(client):
+    me = getattr(client, "me", None)
+    if me is not None and getattr(me, "id", None):
+        return int(me.id)
+    try:
+        return int((await client.get_me()).id)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+_BOT_NO_PROMOTE_RIGHT = (
+    "mujhe pehle admin banao aur add admin wali permission do "
+    "('Add New Admins' right) — tabhi main admin bana/hata sakti hu 🙂")
+_PROMOTE_DENIED = (
+    "ye kaam sirf owner kar sakta hai yaar, tum nahi 🙂")
+
+
 @app.on_message(filters.command(["promote"]))
 @guarded
 async def cmd_promote(client: Client, message: Message):
     user = track_user(message)
     if user is None or is_banned(message.from_user.id):
         return
-    if not await is_chat_admin(client, message.chat.id, message.from_user.id):
-        await safe_reply(message, "Sirf admins promote kar sakte hain 🙂")
+    if message.chat.type == ChatType.PRIVATE:
+        await safe_reply(message, "admin group me bante hain yaar, DM me nahi 🙂")
         return
-    if not await _require_right(client, message, "can_promote_members", "promote"):
+    if not await _can_promote_actor(client, message.chat.id, message.from_user.id):
+        await safe_reply(message, _PROMOTE_DENIED)
         return
-    target = _target_user(message)
+    level, target_token, title = _parse_promote_args(message)
+    target = await _resolve_mod_target(client, message, target_token)
     if not target:
-        await safe_reply(message, "Kisko promote karna hai? Reply karke /promote likho 🙂")
+        await safe_reply(
+            message,
+            "kisko admin banana hai? uske message pe reply karke "
+            "`.promote 1` (full) ya `.promote 2` (halka) likho, "
+            "ya `.promote 1 @username` 🙂")
+        return
+    if int(target.id) == await _bot_self_id(client):
+        await safe_reply(message, "main to pehle se admin hu yaar 😄")
         return
     bot_privs = await _bot_privileges(client, message.chat.id)
     if bot_privs is None or not getattr(bot_privs, "can_promote_members", False):
-        await safe_reply(
-            message,
-            "Promote nahi kar sakti — mujhe admin banao aur **'Add New Admins'** ka right do 🙂")
+        await safe_reply(message, _BOT_NO_PROMOTE_RIGHT)
         return
+    privs, missing = _promote_privileges(level, bot_privs)
     try:
         await client.promote_chat_member(
-            message.chat.id, target.id, privileges=_mirror_privileges(bot_privs))
-        await safe_reply(message, f"⬆️ {display_name(target)} admin ban gaya! 🎉")
+            message.chat.id, target.id, privileges=privs)
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] promote failed: {exc!r}")
         await _mod_fail(message, "promote", exc, "promote", display_name(target))
+        return
+    if title:
+        try:
+            await client.set_administrator_title(
+                message.chat.id, target.id, title[:16])
+        except Exception:  # noqa: BLE001
+            title = ""
+    if level == 1:
+        text = (f"⬆️ {display_name(target)} full admin ban gaya! 🎉 "
+                f"ban, add admin, add users, group info — sab permission mili")
+    else:
+        text = (f"⬆️ {display_name(target)} admin ban gaya! 🎉 "
+                f"sirf delete aur pin ki permission mili — "
+                f"ban, add admin, add users, group info nahi")
+    if title:
+        text += f" · title: {title[:16]}"
+    if missing:
+        text += (f"\n(ek baat: {', '.join(missing)} wali permission mere pass "
+                 f"khud nahi hai, isliye wo nahi de payi — pehle mujhe wo do)")
+    await safe_reply(message, text)
 
 
 @app.on_message(filters.command(["demote"]))
@@ -17922,14 +18066,37 @@ async def cmd_demote(client: Client, message: Message):
     user = track_user(message)
     if user is None or is_banned(message.from_user.id):
         return
-    if not await is_chat_admin(client, message.chat.id, message.from_user.id):
-        await safe_reply(message, "Sirf admins demote kar sakte hain 🙂")
+    if message.chat.type == ChatType.PRIVATE:
+        await safe_reply(message, "admin group me hatte hain yaar, DM me nahi 🙂")
         return
-    if not await _require_right(client, message, "can_promote_members", "demote"):
+    if not await _can_promote_actor(client, message.chat.id, message.from_user.id):
+        await safe_reply(message, _PROMOTE_DENIED)
         return
-    target = _target_user(message)
+    _level, target_token, _title = _parse_promote_args(message)
+    target = await _resolve_mod_target(client, message, target_token)
     if not target:
-        await safe_reply(message, "Kisko demote karna hai? Reply karke /demote likho 🙂")
+        await safe_reply(
+            message,
+            "kisko admin se hatana hai? uske message pe reply karke "
+            "`.demote` likho, ya `.demote @username` 🙂")
+        return
+    if int(target.id) == await _bot_self_id(client):
+        await safe_reply(message, "mujhe khud ko admin se mat hatao yaar 🥺")
+        return
+    if _can_manage(int(target.id)):
+        await safe_reply(message, "owner ko admin se nahi hata sakti yaar 🙂")
+        return
+    try:
+        member = await client.get_chat_member(message.chat.id, target.id)
+        if _is_group_owner_status(member.status):
+            await safe_reply(
+                message, "group owner ko admin se nahi hata sakte yaar 🙂")
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    bot_privs = await _bot_privileges(client, message.chat.id)
+    if bot_privs is None or not getattr(bot_privs, "can_promote_members", False):
+        await safe_reply(message, _BOT_NO_PROMOTE_RIGHT)
         return
     try:
         await client.promote_chat_member(

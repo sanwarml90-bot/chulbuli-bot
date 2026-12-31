@@ -381,11 +381,13 @@ class FakeApp:
     member_fail = {}
     member_status = {}
     member_privileges = {}  # v2.6.50: chat_id -> ChatPrivileges override
+    member_status_by_user = {}  # v2.6.96: user_id -> status string override
 
     async def get_chat_member(self, chat_id, user_id):
         if chat_id in FakeApp.member_fail:
             raise FakeApp.member_fail[chat_id]
-        status = FakeApp.member_status.get(chat_id, "administrator")
+        status = FakeApp.member_status_by_user.get(
+            user_id, FakeApp.member_status.get(chat_id, "administrator"))
         return FakeChatMember(
             FakeUser(user_id, "Tester"), status,
             privileges=FakeApp.member_privileges.get(
@@ -13087,7 +13089,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13916,7 +13918,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13943,7 +13945,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15562,7 +15564,7 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95"), B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
@@ -15671,7 +15673,7 @@ async def main():
           and "subscription/budget activate karo" not in _src93)
     check("v2693 groq trim helper", len(str(B._trim_messages_small(
           [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
-    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95"), B.VERSION)
+    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
     B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
     B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
     B._AI_LAST_429.clear()
@@ -15729,7 +15731,7 @@ async def main():
 
 
     # ---- v2.6.94 auto backup: broadcast/cleanup se pehle, daily 24h ----
-    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95"), B.VERSION)
+    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96"), B.VERSION)
     _bk_users = B.DATA["users"]; _bk_chats = B.DATA["chats"]
     _bk_ts = B.DATA.get("last_backup_ts", 0)
     _orig_send94 = FakeApp.send_message
@@ -15940,6 +15942,160 @@ async def main():
     check("v2695 outgoing strings me hero zero (filter/prompt-rule chhod ke)",
           _bad95 == [], str(_bad95[:5]))
 
+
+    # ---- v2.6.96: .promote 1 / .promote 2 levels + .demote (Sanji) ----
+    check("v2696 version", B.VERSION == "2.6.96", B.VERSION)
+    _app96 = FakeApp()
+    _tgt96 = FakeMessage("hi", uid=555001, name="Target96", chat_id=-100960)
+    FakeApp.bot_privileges = B.ChatPrivileges(
+        can_manage_chat=True, can_delete_messages=True, can_manage_video_chats=True,
+        can_restrict_members=True, can_promote_members=True, can_change_info=True,
+        can_post_messages=True, can_edit_messages=True, can_invite_users=True,
+        can_pin_messages=True)
+    # level 1: full set exact
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage(".promote 1", uid=_owner, name="Sanji",
+                                           chat_id=-100960, reply_to=_tgt96))
+    _p1 = [c for c in FakeApp.calls if c[0] == "promote"]
+    check("v2696 promote 1 full permissions exact",
+          len(_p1) == 1 and _p1[0][2] == 555001
+          and _p1[0][3].can_restrict_members is True
+          and _p1[0][3].can_promote_members is True
+          and _p1[0][3].can_invite_users is True
+          and _p1[0][3].can_change_info is True
+          and _p1[0][3].can_delete_messages is True
+          and _p1[0][3].can_pin_messages is True
+          and _p1[0][3].can_manage_video_chats is True
+          and _p1[0][3].can_manage_chat is True
+          and _p1[0][3].is_anonymous is False
+          and any("full admin" in t for _, t in FakeMessage.outbox),
+          str(_p1))
+    # level 2: ban/add-admin/add-users/info NAHI, sirf delete/pin/manage
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage(".promote 2", uid=_owner, name="Sanji",
+                                           chat_id=-100960, reply_to=_tgt96))
+    _p2 = [c for c in FakeApp.calls if c[0] == "promote"]
+    check("v2696 promote 2 basic permissions exact",
+          len(_p2) == 1
+          and _p2[0][3].can_restrict_members is False
+          and _p2[0][3].can_promote_members is False
+          and _p2[0][3].can_invite_users is False
+          and _p2[0][3].can_change_info is False
+          and _p2[0][3].can_manage_video_chats is False
+          and _p2[0][3].can_delete_messages is True
+          and _p2[0][3].can_pin_messages is True
+          and _p2[0][3].can_manage_chat is True,
+          str(_p2))
+    # /promote 1 @username + title
+    FakeApp.users_by_name["target96"] = FakeUser(555002, "Target96")
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage("/promote 1 @target96 Star Admin",
+                                           uid=_owner, name="Sanji", chat_id=-100960))
+    _p3 = [c for c in FakeApp.calls if c[0] == "promote"]
+    check("v2696 promote @username + custom title",
+          len(_p3) == 1 and _p3[0][2] == 555002
+          and _p3[0][3].can_promote_members is True
+          and any(c[0] == "title" and c[3] == "Star Admin" for c in FakeApp.calls),
+          str(FakeApp.calls))
+    # unauthorized: aam member promote nahi kar sakta
+    FakeApp.member_status_by_user[555003] = "member"
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage(".promote 1", uid=555003, name="Aam",
+                                           chat_id=-100960, reply_to=_tgt96))
+    check("v2696 unauthorized member blocked",
+          not any(c[0] == "promote" for c in FakeApp.calls)
+          and any("sirf owner kar sakta" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # admin bina add-admin permission ke bhi blocked
+    FakeApp.member_status_by_user[555004] = "administrator"
+    _saved_priv96 = FakeApp.bot_privileges
+    FakeApp.member_privileges[-100961] = B.ChatPrivileges(
+        can_manage_chat=True, can_delete_messages=True, can_promote_members=False)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage(".promote 2", uid=555004, name="HalkaAdmin",
+                                           chat_id=-100961, reply_to=_tgt96))
+    check("v2696 admin without promote right blocked",
+          not any(c[0] == "promote" for c in FakeApp.calls)
+          and any("sirf owner kar sakta" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    FakeApp.member_privileges.pop(-100961, None)
+    # bot ke pass add-admin permission nahi -> saaf Hinglish error
+    FakeApp.bot_privileges = B.ChatPrivileges(
+        can_manage_chat=True, can_delete_messages=True, can_promote_members=False)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage(".promote 1", uid=_owner, name="Sanji",
+                                           chat_id=-100960, reply_to=_tgt96))
+    check("v2696 bot without right clear error",
+          not any(c[0] == "promote" for c in FakeApp.calls)
+          and any("mujhe pehle admin banao aur add admin wali permission do" in t
+                  for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    FakeApp.bot_privileges = _saved_priv96
+    # demote: reply se, all rights off
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_demote(_app96, FakeMessage(".demote", uid=_owner, name="Sanji",
+                                          chat_id=-100960, reply_to=_tgt96))
+    _d96 = [c for c in FakeApp.calls if c[0] == "promote"]
+    check("v2696 demote all rights off",
+          len(_d96) == 1 and _d96[0][2] == 555001 and not any([
+              _d96[0][3].can_manage_chat, _d96[0][3].can_delete_messages,
+              _d96[0][3].can_restrict_members, _d96[0][3].can_promote_members,
+              _d96[0][3].can_change_info, _d96[0][3].can_invite_users,
+              _d96[0][3].can_pin_messages, _d96[0][3].can_manage_video_chats])
+          and any("admin se hata diya" in t for _, t in FakeMessage.outbox),
+          str(_d96))
+    # demote @username se bhi
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_demote(_app96, FakeMessage("/demote @target96", uid=_owner,
+                                          name="Sanji", chat_id=-100960))
+    check("v2696 demote @username",
+          any(c[0] == "promote" and c[2] == 555002 for c in FakeApp.calls),
+          str(FakeApp.calls))
+    # group owner protected
+    FakeApp.member_status_by_user[555005] = "owner"
+    _own96 = FakeMessage("hi", uid=555005, name="GroupOwner", chat_id=-100960)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_demote(_app96, FakeMessage(".demote", uid=_owner, name="Sanji",
+                                          chat_id=-100960, reply_to=_own96))
+    check("v2696 group owner demote protected",
+          not any(c[0] == "promote" for c in FakeApp.calls)
+          and any("group owner ko" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # bot khud protected + bot owner protected
+    _bot96 = FakeMessage("hi", uid=FakeApp.me.id, name="Chulbuli", chat_id=-100960)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_demote(_app96, FakeMessage(".demote", uid=_owner, name="Sanji",
+                                          chat_id=-100960, reply_to=_bot96))
+    check("v2696 bot itself demote protected",
+          not any(c[0] == "promote" for c in FakeApp.calls), str(FakeApp.calls))
+    _sanji96 = FakeMessage("hi", uid=_owner, name="Sanji", chat_id=-100960)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_demote(_app96, FakeMessage(".demote", uid=8995379969, name="DusraOwner",
+                                          chat_id=-100960, reply_to=_sanji96))
+    check("v2696 bot owner demote protected",
+          not any(c[0] == "promote" for c in FakeApp.calls), str(FakeApp.calls))
+    FakeApp.member_status_by_user.pop(555003, None)
+    FakeApp.member_status_by_user.pop(555004, None)
+    FakeApp.member_status_by_user.pop(555005, None)
+    FakeApp.users_by_name.pop("target96", None)
+
+
+    # allowlist: group owner bhi promote nahi kar sakta, dusra ID kar sakta hai
+    FakeApp.member_status_by_user[555006] = "owner"
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage(".promote 1", uid=555006, name="GroupOwner",
+                                           chat_id=-100960, reply_to=_tgt96))
+    check("v2696 group owner promote blocked (allowlist)",
+          not any(c[0] == "promote" for c in FakeApp.calls)
+          and any("sirf owner kar sakta" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app96, FakeMessage(".promote 2", uid=8995379969, name="DusraOwner",
+                                           chat_id=-100960, reply_to=_tgt96))
+    check("v2696 dusra allowlist ID promote kar sakta hai",
+          any(c[0] == "promote" and c[2] == 555001 for c in FakeApp.calls),
+          str(FakeApp.calls))
+    FakeApp.member_status_by_user.pop(555006, None)
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
         print("FAILED:", FAIL)
