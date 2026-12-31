@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.97"
+VERSION = "2.6.98"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1385,6 +1385,7 @@ _MAIN_CLIENT = Client(
     api_hash=API_HASH,
     bot_token=BOT_TOKEN,
     proxy=_proxy_settings(),
+    workers=32,  # v2.6.98: command AI/music ke peeche queue na ho
 )
 _MAIN_CTX.client = _MAIN_CLIENT
 
@@ -1935,11 +1936,50 @@ async def _safe_edit(message, text: str, **kwargs):
     return await message.edit_text(text, **kwargs)
 
 
+
+# --- v2.6.98 (Sanji: "Baka is faster, make chulbuli faster jab bhi koi
+# commands aaye"): member checks ka in-flight dedupe. Pehle har mod
+# command 3-4 sequential get_chat_member API calls karta tha (target,
+# phir bot check, phir bot privileges dobara) — Baka ek call me
+# promote kar deta tha. Ab target+bot checks parallel chalte hain,
+# bot member ek hi baar liya jata hai, aur ek hi pal me aaye duplicate
+# member checks ek API call share karte hain. Result cache NAHI hota:
+# permission badalte hi agla command fresh check karta hai (stale
+# "permission nahi hai" kabhi nahi).
+_MEMBER_INFLIGHT: dict = {}  # (client token, chat_id, user_key) -> Task
+
+
+def _client_token(client):
+    tok = getattr(client, "_chulbuli_cache_token", None)
+    if tok is None:
+        tok = object()
+        try:
+            client._chulbuli_cache_token = tok
+        except Exception:  # noqa: BLE001
+            tok = id(client)
+    return tok
+
+
+async def _get_member_cached(client, chat_id: int, user_key):
+    """get_chat_member with in-flight dedupe (naam purana, kaam naya)."""
+    key = (_client_token(client), chat_id, str(user_key))
+    task = _MEMBER_INFLIGHT.get(key)
+    if task is None or task.done():
+        async def _fetch():
+            return await client.get_chat_member(chat_id, user_key)
+        task = asyncio.ensure_future(_fetch())
+        _MEMBER_INFLIGHT[key] = task
+        task.add_done_callback(
+            lambda _t, k=key: _MEMBER_INFLIGHT.pop(k, None)
+            if _MEMBER_INFLIGHT.get(k) is _t else None)
+    return await asyncio.shield(task)
+
+
 async def is_chat_admin(client: Client, chat_id: int, user_id: int) -> bool:
     if user_id == OWNER_ID:
         return True
     try:
-        member = await client.get_chat_member(chat_id, user_id)
+        member = await _get_member_cached(client, chat_id, user_id)
         return member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
     except Exception:  # noqa: BLE001
         return False
@@ -2008,7 +2048,7 @@ async def _bot_member(client, chat_id: int):
     wahi exception pehle chup-chaap nigal kar "admin banao" ban jata
     tha jabki bot admin tha (v2.6.97 root cause)."""
     try:
-        return await client.get_chat_member(chat_id, "me")
+        return await _get_member_cached(client, chat_id, "me")
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] bot member check fail chat={chat_id}: {exc!r}")
         return None
@@ -2084,6 +2124,15 @@ async def _require_bot_right(client, message, rights, action_label: str) -> bool
     if isinstance(rights, str):
         rights = [rights]
     member = await _bot_member(client, message.chat.id)
+    return await _bot_right_ok(client, message, rights, action_label, member)
+
+
+async def _bot_right_ok(client, message, rights, action_label: str,
+                        member) -> bool:
+    """_require_bot_right ka core — member pehle se ho to wahi reuse
+    (v2.6.98, duplicate get_chat_member nahi)."""
+    if isinstance(rights, str):
+        rights = [rights]
     is_admin, missing = _bot_missing_rights(member, rights)
     if is_admin is None or not missing:
         return True
@@ -2102,7 +2151,7 @@ async def _admin_has_right(client, chat_id: int, user_id: int, right: str):
     if user_id == OWNER_ID:
         return True
     try:
-        member = await client.get_chat_member(chat_id, user_id)
+        member = await _get_member_cached(client, chat_id, user_id)
     except Exception:  # noqa: BLE001
         return None
     if _status_is_owner(member.status):
@@ -2121,13 +2170,17 @@ async def _require_right(client, message, right: str, action_label: str) -> bool
     """Gate a mod command on one specific admin right — bulane wale ka
     bhi aur bot ka apna bhi (v2.6.97: bot ki permission off hone par
     pehle generic "admin banao" aata tha). True = proceed."""
-    has = await _admin_has_right(client, message.chat.id, message.from_user.id, right)
+    # v2.6.98: caller aur bot dono ke checks ek saath (parallel),
+    # ek ke baad ek nahi — command aadha time leta hai.
+    has, _bot_m = await asyncio.gather(
+        _admin_has_right(client, message.chat.id, message.from_user.id, right),
+        _bot_member(client, message.chat.id))
     if has is False:
         await safe_reply(
             message,
             f"❌ Tumhare pass {action_label} karne ki permission nahi hai — group owner se '{_RIGHT_LABELS.get(right, right)}' ka right lo 🙂")
         return False
-    return await _require_bot_right(client, message, right, action_label)
+    return await _bot_right_ok(client, message, right, action_label, _bot_m)
 
 
 async def _target_is_admin(client, chat_id: int, target_id: int) -> bool:
@@ -2326,7 +2379,7 @@ def track_user(message: Message) -> dict | None:
         _uhist[str(_uh)] = _uhist.get(str(_uh), 0) + 1
         rec["hour_hist"] = _uhist
         _streak_touch(rec)
-        save_data()
+        _schedule_save_data(1.0)  # v2.6.98: sync save se command slow tha
     if (message.chat and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
             and not _is_group_deleted(message.chat.id)):
         # v2.6.62: owner-deleted group ka record passive message se
@@ -2376,7 +2429,7 @@ def track_user(message: Message) -> dict | None:
         hist[str(h)] = hist.get(str(h), 0) + 1
         # v2.6.42: any message (DM or group) counts as an active day.
         _streak_touch(rec)
-        save_data()
+        _schedule_save_data(1.0)  # v2.6.98: debounced, event loop free
     return DATA["users"][str(user.id)]
 
 
@@ -12084,26 +12137,40 @@ async def _sticker_reply(client, message, *, group: bool = False) -> bool:
 
 
 _SAVE_TASK: asyncio.Task | None = None
+_SAVE_TASKS: dict = {}  # ctx key -> pending debounced save task
 
 
 def _schedule_save_data(delay: float = 2.0) -> None:
-    """Debounced DATA save (v2.6.51): the group transcript changes on
-    every message, but writing the whole JSON each time would hammer the
-    disk — coalesce saves within a short window instead. track_user and
-    record_exchange still save immediately as before."""
+    """Debounced DATA save (v2.6.51, v2.6.98 me track_user bhi yahi
+    use karta hai): har message par poora JSON sync likhna+fsync event
+    loop ko block karke commands slow karta tha. Ab saves coalesce
+    hote hain aur ~delay sec me disk par jate hain; explicit save_data()
+    calls (backup/cleanup/panel) ab bhi turant sync hain. Har bot
+    (main/clone) ka apna task — ek ka save dusre ke peeche gayab nahi."""
     global _SAVE_TASK
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
+        # Loop nahi (sync context/test): turant save, data loss nahi.
+        save_data()
         return
-    if _SAVE_TASK is not None and not _SAVE_TASK.done():
-        return
+    key = cur_ctx().key
+    now = loop.time()
+    pending = _SAVE_TASKS.get(key)
+    if pending is not None and not pending[0].done() \
+            and pending[1] <= now + delay:
+        return  # pehle se jaldi save scheduled hai
+    if pending is not None and not pending[0].done():
+        pending[0].cancel()
 
     async def _later() -> None:
         await asyncio.sleep(delay)
         save_data()
 
-    _SAVE_TASK = loop.create_task(_later())
+    task = loop.create_task(_later())
+    _SAVE_TASKS[key] = (task, now + delay)
+    if not cur_ctx().is_clone:
+        _SAVE_TASK = task
 
 
 def record_recent(chat_id: int, user_id: int, user_name: str, text: str,
@@ -18221,22 +18288,28 @@ async def cmd_promote(client: Client, message: Message):
     # Target pehle se admin hai aur use kisi aur ne banaya hai to
     # Telegram bot ko use badalne nahi deta (can_be_edited=False) —
     # wahi CHAT_ADMIN_REQUIRED bankar aata tha (v2.6.97).
-    try:
-        _tm = await client.get_chat_member(message.chat.id, target.id)
-        if _status_is_admin(getattr(_tm, "status", None)) \
-                and getattr(_tm, "can_be_edited", None) is False:
-            await safe_reply(
-                message,
-                f"❌ {display_name(target)} pehle se admin hai aur use "
-                f"jisne admin banaya hai wahi uski permissions badal "
-                f"sakta hai — main nahi. Group owner se kaho 🙂")
-            return
-    except Exception:  # noqa: BLE001
-        pass
-    if not await _require_bot_right(client, message,
-                                     "can_promote_members", "promote"):
+    # v2.6.98 fast path: target (fresh — Baka ne abhi promote kiya ho
+    # to sahi "pehle se admin" jawab) aur bot member ek saath
+    # parallel; pehle ye teen sequential API calls the.
+    async def _target_member():
+        try:
+            return await client.get_chat_member(message.chat.id, target.id)
+        except Exception:  # noqa: BLE001
+            return None
+    _tm, _bot_m = await asyncio.gather(
+        _target_member(), _bot_member(client, message.chat.id))
+    if _tm is not None and _status_is_admin(getattr(_tm, "status", None)) \
+            and getattr(_tm, "can_be_edited", None) is False:
+        await safe_reply(
+            message,
+            f"❌ {display_name(target)} pehle se admin hai aur use "
+            f"jisne admin banaya hai wahi uski permissions badal "
+            f"sakta hai — main nahi. Group owner se kaho 🙂")
         return
-    bot_privs = await _bot_privileges(client, message.chat.id)
+    if not await _bot_right_ok(client, message,
+                               "can_promote_members", "promote", _bot_m):
+        return
+    bot_privs = getattr(_bot_m, "privileges", None) if _bot_m else None
     privs, missing = _promote_privileges(level, bot_privs)
     try:
         await client.promote_chat_member(
@@ -18292,16 +18365,19 @@ async def cmd_demote(client: Client, message: Message):
     if _can_manage(int(target.id)):
         await safe_reply(message, "owner ko admin se nahi hata sakti yaar 🙂")
         return
-    try:
-        member = await client.get_chat_member(message.chat.id, target.id)
-        if _is_group_owner_status(member.status):
-            await safe_reply(
-                message, "group owner ko admin se nahi hata sakte yaar 🙂")
-            return
-    except Exception:  # noqa: BLE001
-        pass
-    if not await _require_bot_right(client, message,
-                                     "can_promote_members", "demote"):
+    async def _target_member_d():
+        try:
+            return await client.get_chat_member(message.chat.id, target.id)
+        except Exception:  # noqa: BLE001
+            return None
+    member, _bot_m = await asyncio.gather(
+        _target_member_d(), _bot_member(client, message.chat.id))
+    if member is not None and _is_group_owner_status(member.status):
+        await safe_reply(
+            message, "group owner ko admin se nahi hata sakte yaar 🙂")
+        return
+    if not await _bot_right_ok(client, message,
+                               "can_promote_members", "demote", _bot_m):
         return
     try:
         await client.promote_chat_member(
@@ -20043,6 +20119,24 @@ async def handle_dot_command(client: Client, message: Message) -> bool:
         return False
     await fn(client, message)
     return True
+
+
+# v2.6.98 (Sanji: Baka faster hai): .promote/.ban jaise dot commands
+# pehle group=1 chat pipeline se jate the — track_user + sync save +
+# tag-pending + background scheduling ke BAAD command chalta tha.
+# Ab dot mod command group=0 me seedha execute hota hai (slash
+# commands jaisa fast path) aur StopPropagation se chat/AI pipeline
+# us message par chalti hi nahi. Force-join gate (group=-1) pehle
+# bhi lagta hai, wo band nahi hua.
+_DOT_FAST_RE = r"^[.!](" + "|".join(sorted(DOT_MODS)) + r"|d)\b"
+
+
+@app.on_message(filters.group & filters.regex(_DOT_FAST_RE))
+async def dot_command_fast_path(client: Client, message: Message):
+    if message.from_user is None or message.from_user.is_bot:
+        return
+    if await handle_dot_command(client, message):
+        raise StopPropagation
 
 
 PLUS_ACTIONS = {
@@ -23718,13 +23812,20 @@ async def group_caption_recorder(client: Client, message: Message):
 async def group_text_handler(client: Client, message: Message):
     if _is_ss_command(message.text):
         return  # v2.6.86: /ss record-free hai, yahan kuch save nahi
+    text = message.text or ""
+    # v2.6.98: slash command group=0 me pehle hi chal chuka hota hai —
+    # yahan track_user+save dobara karke kuch nahi milta, sirf delay.
+    if text.startswith("/"):
+        return
+    # Dot mod command seedha (fast path handler normally ise pehle hi
+    # khatam kar deta hai; direct call par bhi chat pipeline skip).
+    if text.startswith((".", "!")) and \
+            await handle_dot_command(client, message):
+        return
     user = track_user(message)
     if user is None:
         return
     if is_banned(message.from_user.id):
-        return
-    text = message.text or ""
-    if text.startswith("/"):
         return
     # v2.6.90: /online panel ke Tag button ke baad admin ka agla
     # message tag-message hai — game/chat se pehle yahin khatam.
@@ -23740,10 +23841,6 @@ async def group_text_handler(client: Client, message: Message):
             await app.send_message(message.chat.id, _wp)
         except Exception:  # noqa: BLE001
             pass
-    # Baka-style . / ! mod commands
-    if text.startswith((".", "!")):
-        if await handle_dot_command(client, message):
-            return
     # v2.6.51: har non-command group message transcript me save karo
     # (sender + reply-to ke saath), taaki reply dene se pehle AI group ki
     # last 20 baatein padh sake. Slash/dot/bare commands skip hote hain.
@@ -23952,13 +24049,13 @@ async def private_sticker_handler(client: Client, message: Message):
 async def private_text_handler(client: Client, message: Message):
     if _is_ss_command(message.text):
         return  # v2.6.86: /ss record-free hai, yahan kuch save nahi
+    text = message.text or ""
+    if text.startswith("/"):
+        return  # v2.6.98: command chal chuka, dobara track/save nahi
     user = track_user(message)
     if user is None:
         return
     if is_banned(message.from_user.id):
-        return
-    text = message.text or ""
-    if text.startswith("/"):
         return
     _music_schedule_startup()
     _schedule_background_tasks()
@@ -24369,7 +24466,7 @@ async def _start_clone(bot_id) -> tuple:
     client = Client(
         f"chulbuli-clone-{bid}", api_id=API_ID, api_hash=API_HASH,
         bot_token=entry.get("token", ""), proxy=_proxy_settings(),
-        in_memory=True)
+        in_memory=True, workers=32)
     ctx.client = client
     _attach_clone_handlers(ctx, client)
     await asyncio.sleep(0.05)  # dispatcher tasks flush

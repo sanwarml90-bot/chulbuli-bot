@@ -13089,7 +13089,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13918,7 +13918,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13945,7 +13945,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15564,7 +15564,7 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96", "2.6.97"), B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96", "2.6.97", "2.6.98"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
@@ -15673,7 +15673,7 @@ async def main():
           and "subscription/budget activate karo" not in _src93)
     check("v2693 groq trim helper", len(str(B._trim_messages_small(
           [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
-    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
+    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
     B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
     B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
     B._AI_LAST_429.clear()
@@ -15731,7 +15731,7 @@ async def main():
 
 
     # ---- v2.6.94 auto backup: broadcast/cleanup se pehle, daily 24h ----
-    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
+    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
     _bk_users = B.DATA["users"]; _bk_chats = B.DATA["chats"]
     _bk_ts = B.DATA.get("last_backup_ts", 0)
     _orig_send94 = FakeApp.send_message
@@ -16254,6 +16254,98 @@ async def main():
                                   "administrator", B.ChatPrivileges(**_full97))
     await B._bot_member(_MeApp97(), -100970)
     check("v2697 bot member check 'me' se", _seen97 == ["me"], str(_seen97))
+
+    # ---- v2.6.98: command speed (Sanji: Baka faster hai) ----
+    check("v2698 version", B.VERSION >= "2.6.98", B.VERSION)
+    _src98 = open(B.__file__).read()
+    check("v2698 workers 32 main+clone", _src98.count("workers=32") >= 2)
+    check("v2698 dot fast path handler registered",
+          "dot_command_fast_path" in _src98 and "_DOT_FAST_RE" in _src98)
+    # counting client: promote me get_chat_member calls ginno
+    class _CountApp98(FakeApp):
+        def __init__(self):
+            self.member_calls = []
+        async def get_chat_member(self, chat_id, user_id):
+            self.member_calls.append(user_id)
+            return await FakeApp.get_chat_member(self, chat_id, user_id)
+    _app98 = _CountApp98()
+    _tgt98 = FakeMessage("hi", uid=555001, name="Target98", chat_id=-100980)
+    FakeApp.member_status_by_user[555001] = "member"
+    FakeMessage.outbox.clear()
+    _msg98 = FakeMessage(".promote 2", uid=7966027018, name="Sanji",
+                         chat_id=-100980, reply_to=_tgt98)
+    _stopped98 = False
+    try:
+        await B.dot_command_fast_path(_app98, _msg98)
+    except B.StopPropagation:
+        _stopped98 = True
+    check("v2698 dot promote fast path + StopPropagation (chat pipeline skip)",
+          _stopped98 and any("admin ban gaya" in t for _c, t in FakeMessage.outbox),
+          str(FakeMessage.outbox[-2:]))
+    check("v2698 promote member calls sirf target+bot (duplicate nahi)",
+          _app98.member_calls == [555001, "me"], str(_app98.member_calls))
+    # dusra promote turant: bot member cache se, sirf target fresh call
+    _app98.member_calls.clear()
+    FakeMessage.outbox.clear()
+    _msg98b = FakeMessage(".promote 2", uid=7966027018, name="Sanji",
+                          chat_id=-100980, reply_to=_tgt98)
+    try:
+        await B.dot_command_fast_path(_app98, _msg98b)
+    except B.StopPropagation:
+        pass
+    check("v2698 dusra promote bhi sirf target+bot parallel calls",
+          _app98.member_calls == [555001, "me"], str(_app98.member_calls))
+    FakeApp.member_status_by_user.pop(555001, None)
+    # pehle se admin (kisi aur ka banaya) — fast sahi jawab
+    class _AdminTgt98(FakeApp):
+        async def get_chat_member(self, chat_id, user_id):
+            m = await FakeApp.get_chat_member(self, chat_id, user_id)
+            if user_id == 555002:
+                m.status = "administrator"
+                m.can_be_edited = False
+            return m
+    _tgt98c = FakeMessage("hi", uid=555002, name="Sakshi98", chat_id=-100981)
+    FakeMessage.outbox.clear()
+    try:
+        await B.dot_command_fast_path(
+            _AdminTgt98(),
+            FakeMessage(".promote 2", uid=7966027018, name="Sanji",
+                        chat_id=-100981, reply_to=_tgt98c))
+    except B.StopPropagation:
+        pass
+    check("v2698 pehle se admin par sahi message",
+          any("pehle se admin hai" in t for _c, t in FakeMessage.outbox),
+          str(FakeMessage.outbox[-2:]))
+    # track_user sync save nahi karta (debounced schedule hota hai)
+    _sched98 = []
+    _real_sched98 = B._schedule_save_data
+    _real_save98 = B.save_data
+    B._schedule_save_data = lambda delay=2.0: _sched98.append(delay)
+    B.save_data = lambda: _sched98.append("sync")
+    try:
+        B.track_user(FakeMessage("hello speed", uid=555003, name="Speed98",
+                                 chat_id=-100982))
+    finally:
+        B._schedule_save_data = _real_sched98
+        B.save_data = _real_save98
+    check("v2698 track_user debounced save, sync save nahi",
+          _sched98 == [1.0], str(_sched98))
+    # slash command group handler me dobara track nahi hota
+    _track98 = []
+    _real_track98 = B.track_user
+    B.track_user = lambda m: _track98.append(1)
+    try:
+        await B.group_text_handler(FakeApp(), FakeMessage(
+            "/bal", uid=555004, name="Slash98", chat_id=-100983))
+    finally:
+        B.track_user = _real_track98
+    check("v2698 slash command par group handler track skip",
+          _track98 == [], str(_track98))
+    for _u98 in ("555001", "555002", "555003", "555004"):
+        B.DATA["users"].pop(_u98, None)
+    for _c98 in ("-100980", "-100981", "-100982", "-100983"):
+        B.DATA["chats"].pop(_c98, None)
+
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
         print("FAILED:", FAIL)
