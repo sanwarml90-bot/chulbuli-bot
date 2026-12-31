@@ -1353,8 +1353,13 @@ async def main():
     }
     check("ai models from live free list", all(m in _live_free for m in B.AI_MODELS),
           str(B.AI_MODELS))
-    check("ai flint live v1.1", "recursive/flint-v1.1:free" in B.AI_MODELS,
-          str(B.AI_MODELS))
+    # v2.6.99: flint/nemotron/lfm empty, muse-ember 404 — chain se bahar
+    check("ai dead empty models removed v2699", not any(m in B.AI_MODELS for m in (
+        "meta/muse-ember-1.1:free", "recursive/flint-v1.1:free",
+        "liquid/lfm-3-1.7b:free", "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3.5-super-vl:free")), str(B.AI_MODELS))
     check("ai no 404 models dec11", not any(m in B.AI_MODELS for m in (
         "baidu/ernie-5.5-flash-preview:free", "particle-ai/particle-1:free",
         "recursive/flint-v1.0:free", "dots-studio/dots-3-note-preview:free",
@@ -3281,8 +3286,8 @@ async def main():
     check("ai big model first", B.AI_MODELS[0] == "google/gemma-4-31b-it:free"
           and B.AI_MODELS[1] == "google/gemma-4-26b-a4b-it:free",
           str(B.AI_MODELS[:3]))
-    check("ai tiny models last",
-          B.AI_MODELS.index("liquid/lfm-3-1.7b:free") > B.AI_MODELS.index("google/gemma-4-31b-it:free"))
+    check("ai tiny empty models gone v2699",
+          "liquid/lfm-3-1.7b:free" not in B.AI_MODELS)
     check("ai models all live-free",
           all(m in _live_free_256 for m in B.AI_MODELS), str(B.AI_MODELS))
     check("ai no lyria music models",
@@ -11542,7 +11547,7 @@ async def main():
                         for x in B.EXPLICIT_DEFLECTS], _r56x)
         # (d) chain expanded: muse-ember in, saare live free models in
         check("v2656 chain expanded muse-ember",
-              "meta/muse-ember-1.1:free" in B.AI_MODELS
+              "meta/muse-ember-1.1:free" not in B.AI_MODELS  # v2.6.99: 404 dead
               and "z-ai/glm-5.3:free" in B.AI_MODELS
               and B.AI_MODELS[-1] == "openrouter/free"
               and len(B.AI_MODELS) == len(set(B.AI_MODELS)))
@@ -12088,9 +12093,13 @@ async def main():
               and len(_chain_r58) == len(set(_chain_r58)),
               str(_chain_r58[:4] + _chain_r58[-2:]))
         B.DATA["ai_provider"] = "groq"
+        # v2.6.99: Gemini key hai to normal chain me Gemini pehle,
+        # selected (groq) uske baad — live logs me openrouter selected
+        # hone se mare model pehle try ho rahe the.
         check("v2658 selected provider still first",
-              B.ai_provider_order()[0] == "groq"
-              and B._ai_chain(roast_back=False)[0][0] == "groq")
+              B.ai_provider_order()[0] == "gemini"
+              and B.ai_provider_order()[1] == "groq"
+              and B._ai_chain(roast_back=False)[0][0] == "gemini")
         B.DATA["ai_provider"] = "gemini"
         # (f) logs summary me gemini status + panel key flow AQ. accepted
         _lt58 = B._logs_text()
@@ -13089,7 +13098,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13918,7 +13927,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13945,7 +13954,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15564,7 +15573,7 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96", "2.6.97", "2.6.98"), B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
@@ -15673,7 +15682,7 @@ async def main():
           and "subscription/budget activate karo" not in _src93)
     check("v2693 groq trim helper", len(str(B._trim_messages_small(
           [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
-    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
+    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
     B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
     B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
     B._AI_LAST_429.clear()
@@ -15731,7 +15740,7 @@ async def main():
 
 
     # ---- v2.6.94 auto backup: broadcast/cleanup se pehle, daily 24h ----
-    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98"), B.VERSION)
+    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
     _bk_users = B.DATA["users"]; _bk_chats = B.DATA["chats"]
     _bk_ts = B.DATA.get("last_backup_ts", 0)
     _orig_send94 = FakeApp.send_message
@@ -16345,6 +16354,110 @@ async def main():
         B.DATA["users"].pop(_u98, None)
     for _c98 in ("-100980", "-100981", "-100982", "-100983"):
         B.DATA["chats"].pop(_c98, None)
+
+
+    # ---- v2.6.99: AI chain budget (live logs 2027-01-01: ek reply me
+    # 13 model, 53 second; openrouter selected tha isliye Gemini aakhir
+    # me, 7 empty model, muse-ember 404, Gemini rude reject) ----
+    check("v2699 budget constants",
+          B.AI_MAX_TRIES == 6 and B.AI_MAX_TRIES_PER_PROVIDER == 2
+          and B.AI_TIME_BUDGET_SECS == 15.0)
+    check("v2699 chain chhoti hai",
+          B.AI_MODELS == ["google/gemma-4-31b-it:free",
+                          "google/gemma-4-26b-a4b-it:free",
+                          "z-ai/glm-5.3:free", "openrouter/free"],
+          str(B.AI_MODELS))
+    # Gemini key ho to normal order me Gemini pehle, selected baad me
+    _sv99 = {k: os.environ.get(k) for k in
+             ("GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY",
+              "MISTRAL_API_KEY")}
+    _sv99p = B.DATA.get("ai_provider")
+    _sv99k = dict(B.DATA.get("ai_keys") or {})
+    try:
+        B.DATA["ai_keys"] = {}
+        os.environ["GEMINI_API_KEY"] = "AIza-test99"
+        os.environ["OPENROUTER_API_KEY"] = "sk-or-test99"
+        os.environ.pop("GROQ_API_KEY", None)
+        os.environ.pop("MISTRAL_API_KEY", None)
+        B.DATA["ai_provider"] = "openrouter"
+        check("v2699 gemini pehle selected openrouter ke baad bhi",
+              B.ai_provider_order() == ["gemini", "openrouter"],
+              str(B.ai_provider_order()))
+        check("v2699 normal chain gemini se shuru",
+              B._ai_chain()[0][0] == "gemini", str(B._ai_chain()[:3]))
+        # Ek reply me max 6 try, provider se max 2 — sab fail mock
+        os.environ["GROQ_API_KEY"] = "gsk_test99"
+        os.environ["MISTRAL_API_KEY"] = "mstrl_test99"
+        B._AI_LAST_429.clear()
+        _calls99 = []
+        _real99 = B._ai_post
+        def _fail99(provider, model, messages, quiet=False):
+            _calls99.append((provider, model))
+            B._AI_LAST_POST_ERROR = "429 (free limit / TPM)"
+            return None
+        B._ai_post = _fail99
+        try:
+            _r99 = await B.ai_chat_reply("kya haal hai dost", "Tester99",
+                                         chat_id=9901, user_id=9901,
+                                         chat_type="private")
+        finally:
+            B._ai_post = _real99
+        from collections import Counter as _C99
+        _cnt99 = _C99(p for p, _m in _calls99)
+        check("v2699 ek reply max 6 try provider max 2",
+              _r99 is None and len(_calls99) <= 6
+              and all(v <= 2 for v in _cnt99.values()),
+              str(_calls99))
+        check("v2699 pehle try gemini ke",
+              _calls99 and _calls99[0][0] == "gemini", str(_calls99))
+        # Rude reply normal mode me chat me nahi jata
+        B._AI_LAST_429.clear()
+        _calls99.clear()
+        def _rude99(provider, model, messages, quiet=False):
+            _calls99.append((provider, model))
+            return "tere paas dimaag ke naam pe sirf ghussa hai abe bsdk"
+        B._ai_post = _rude99
+        try:
+            _r99b = await B.chat_reply_ai("kya haal hai dost", "Tester99",
+                                          chat_id=9902, user_id=9902,
+                                          chat_type="private")
+        finally:
+            B._ai_post = _real99
+        check("v2699 rude reply chat me nahi canned gaya",
+              "bsdk" not in _r99b and "dimaag ke naam" not in _r99b
+              and bool(_r99b), _r99b)
+        # Normal mode prompt me sakht sweet rule jata hai
+        _msgs99 = []
+        B._AI_LAST_429.clear()
+        def _cap99(provider, model, messages, quiet=False):
+            _msgs99.append(messages)
+            return "hieee yaar kya haal hai"
+        B._ai_post = _cap99
+        try:
+            await B.ai_chat_reply("kya haal hai dost", "Tester99",
+                                  chat_id=9903, user_id=9903,
+                                  chat_type="private")
+        finally:
+            B._ai_post = _real99
+        check("v2699 normal mode sakht sweet prompt",
+              bool(_msgs99) and "NORMAL MODE" in _msgs99[0][0]["content"]
+              and "rude, beizzati, gaali ya roast bilkul nahi"
+              in _msgs99[0][0]["content"])
+    finally:
+        for _k99, _v99 in _sv99.items():
+            if _v99 is None:
+                os.environ.pop(_k99, None)
+            else:
+                os.environ[_k99] = _v99
+        if _sv99p is None:
+            B.DATA.pop("ai_provider", None)
+        else:
+            B.DATA["ai_provider"] = _sv99p
+        B.DATA["ai_keys"] = _sv99k
+        B._AI_LAST_429.clear()
+    for _u99 in ("9901", "9902", "9903"):
+        B.DATA["users"].pop(_u99, None)
+        B.DATA.get("history", {}).pop(_u99, None)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

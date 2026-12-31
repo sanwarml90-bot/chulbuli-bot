@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.98"
+VERSION = "2.6.99"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -9757,6 +9757,12 @@ AI_PROVIDERS = {
 # reliable); roast chain me Gemini aakhir me (gaali reject karta hai —
 # dekho _ai_chain). Selected provider panel se badla ho to wahi pehle.
 AI_PROVIDER_ORDER = ["gemini", "openrouter", "groq", "mistral"]
+# v2.6.99: ek reply ke liye AI try ki hadd — zyada se zyada 6 model,
+# ek provider se zyada se zyada 2, kul 15 second. Budget khatam to
+# canned human reply turant; user ko 53 second latkana band.
+AI_MAX_TRIES = 6
+AI_MAX_TRIES_PER_PROVIDER = 2
+AI_TIME_BUDGET_SECS = 15.0
 
 
 # v2.6.9 — key formats are fixed per provider. A key pasted under the
@@ -9843,8 +9849,24 @@ def ai_provider_order() -> list:
     (no HTTP call, no wasted time)."""
     if cur_ctx().is_clone and _clone_own_keys():
         # Apni keys wale clone par sirf wahi providers jin ki key hai.
+        # v2.6.99: Gemini key ho to wahi pehle (sabse sasta/free).
         return [p for p in AI_PROVIDER_ORDER if _ai_key_for(p)]
     selected = ai_provider()
+    # v2.6.99 (live logs 2027-01-01): panel me OpenRouter selected tha
+    # isliye normal chat me OpenRouter ke mare model pehle try ho rahe
+    # the aur Gemini sabse aakhir me aata tha — 53 second ek reply me.
+    # Sanji ka order: Gemini pehle (cheapest/free). Gemini key ho to
+    # normal chain me wahi pehle, selected uske baad. Roast chain me
+    # Gemini aakhir me hi rehta hai (dekho _ai_chain).
+    if _ai_key_for("gemini"):
+        order = ["gemini"]
+        if selected != "gemini" and not (
+                selected == "mistral" and not _ai_key_for(selected)):
+            order.append(selected)
+        for p in AI_PROVIDER_ORDER:
+            if p not in order and _ai_key_for(p):
+                order.append(p)
+        return order
     # v2.6.93: Mistral ka koi free API nahi hai — key ho tabhi chain me
     # aayega, bina key ke selected ho tab bhi nahi (402 churn band).
     order = [] if (selected == "mistral" and not _ai_key_for(selected)) \
@@ -9909,23 +9931,21 @@ def _ai_key_masked(provider: str) -> str:
 # (removed); recursive/flint-v1.0 replaced by the live flint-v1.1.
 # The list is drawn ONLY from the live list (scaledown/toolcall and the
 # ~flint-latest alias skipped — not chat models).
+# v2.6.99 (live logs 2027-01-01 01:07 IST): chain me mare hue model
+# bhare the — ek reply ke liye 53 second me 13 model try hue.
+# meta/muse-ember-1.1:free 404 (model gaya), nemotron ultra/nano-
+# reasoning/lightning/super-vl + flint + lfm sab EMPTY reply de rahe
+# the (reasoning/thinking token budget kha jata hai, content khaali
+# aata hai — Chulbuli ko reasoning model chahiye hi nahi, chhota tez
+# chat model chahiye). Wo sab HATAYE. Ab sirf jo sach me jawab dete
+# hain: gemma dono (429 pe cooldown), glm (roast-back me permissive),
+# aur openrouter/free auto-route aakhir me.
 AI_MODELS = [
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
-    # v2.6.55: z-ai/glm-5.3:free — 2026-12-14 ki live free list me naya.
-    # GLM/Qwen-family gaali mirror karne me sabse permissive hain, isliye
-    # roast-back mode me ye chain me aage aata hai (dekho _ai_chain).
+    # v2.6.55: z-ai/glm-5.3:free — GLM/Qwen-family gaali mirror karne
+    # me sabse permissive hain, roast-back me aage aata hai (_ai_chain).
     "z-ai/glm-5.3:free",
-    # v2.6.56: meta/muse-ember-1.1:free live free list me tha par chain
-    # me missing tha — ek provider down ho to dusra jawab de, isliye
-    # saare live free chat models chain me hain (toolcall/alias chhod ke).
-    "meta/muse-ember-1.1:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3.5-super-vl:free",
-    "recursive/flint-v1.1:free",
-    "liquid/lfm-3-1.7b:free",
     "openrouter/free",
 ]
 AI_PROVIDERS["openrouter"]["models"] = AI_MODELS
@@ -10343,7 +10363,7 @@ def _trim_messages_small(messages: list) -> list:
 
 
 def _ai_post(provider: str, model: str, messages: list,
-             quiet: bool = False) -> str | None:
+             quiet: bool = False, timeout: float | None = None) -> str | None:
     """Synchronous chat-completions call (runs in a thread). One function
     serves all providers — they all speak the OpenAI shape. Returns reply
     or None. The key is never logged.
@@ -10377,12 +10397,18 @@ def _ai_post(provider: str, model: str, messages: list,
                    "Content-Type": "application/json"}
     else:
         url = cfg["url"]
-        body = json.dumps({
+        _payload = {
             "model": model,
             "messages": messages,
             "max_tokens": 400,  # v2.6.71: 150 pe thinking budget kha ke jawab mid-word kat jata tha
             "temperature": 0.7,
-        }).encode("utf-8")
+        }
+        if provider == "openrouter":
+            # v2.6.99: reasoning output band — thinking wale model
+            # content khaali bhej rahe the; hame sirf jawab chahiye,
+            # soch kabhi chat me nahi jayegi.
+            _payload["reasoning"] = {"exclude": True}
+        body = json.dumps(_payload).encode("utf-8")
         headers = {
             "Authorization": "Bearer " + key,
             "Content-Type": "application/json",
@@ -10409,7 +10435,7 @@ def _ai_post(provider: str, model: str, messages: list,
             url, data=body, method="POST", headers=headers,
         )
         try:
-            with urllib.request.urlopen(req, timeout=5 if provider == "gemini" else 8) as resp:  # v2.6.93: Gemini timeout pe jaldi fallthrough
+            with urllib.request.urlopen(req, timeout=(timeout if timeout else (5 if provider == "gemini" else 8))) as resp:  # v2.6.93/99: budget ke andar timeout
                 data = json.loads(resp.read().decode("utf-8"))
             if provider == "gemini":
                 content = _gemini_text(data)
@@ -10434,10 +10460,12 @@ def _ai_post(provider: str, model: str, messages: list,
                 # baar empty de rahe the — 5 min cooldown, chain skip
                 # karegi, har message pe call waste nahi hogi.
                 _AI_LAST_POST_ERROR = "empty reply"
-                _ai_cooldown_model(model, 300)
+                # v2.6.99: empty dene wala model 30 min bahar — 5 min
+                # me wapas aakar har reply me phir call waste karta tha.
+                _ai_cooldown_model(model, 1800)
                 if not quiet:
                     _ai_stat(provider, "fail", model, "empty reply")
-                    log_event(f"AI empty {provider}/{model} (5m cooldown)")
+                    log_event(f"AI empty {provider}/{model} (30m cooldown)")
                     print(f"[chulbuli] AI empty reply ({provider}/{model})")
                 return None
             return content
@@ -10493,8 +10521,9 @@ def _ai_post(provider: str, model: str, messages: list,
                 _ai_cooldown_model(model, 1800)
                 _AI_LAST_POST_ERROR = "429 daily free limit khatam (kal reset)"
             elif status == 429:
-                # Groq TPM type limit: minute bhar me reset hota hai.
-                _ai_cooldown_model(model, 90)
+                # v2.6.99: 90s me model wapas aakar agle reply me phir
+                # 429 khata tha (gemma dono har baar). 10 min bahar.
+                _ai_cooldown_model(model, 600)
                 _AI_LAST_POST_ERROR = "429 (free limit / TPM)"
             elif status == 404:
                 # v2.6.59 (live: gemini-2.5-flash-lite "no longer
@@ -10517,6 +10546,9 @@ def _ai_post(provider: str, model: str, messages: list,
                 _ai_cooldown_model(model, 120)
                 _AI_LAST_POST_ERROR = f"{status} (provider error)"
             elif "timed out" in low or "timeout" in low:
+                # v2.6.99: timeout wala model 5 min bahar, warna har
+                # reply me 5 second wahi khata hai.
+                _ai_cooldown_model(model, 300)
                 _AI_LAST_POST_ERROR = "timeout"
             elif status:
                 _AI_LAST_POST_ERROR = f"{status}" + (f": {msg}" if msg else "")
@@ -11642,6 +11674,16 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
         tail.append(_continuity_context(chat_id))
         if _mode_block:
             tail.append(_mode_block)
+        if not roast_back and _mode != "savage":
+            # v2.6.99 (live logs): Gemini normal mode me rude/roast
+            # reply de raha tha jo gate reject kar raha tha — time
+            # waste. Normal mode ka sakht rule har request me aakhir
+            # me saaf shabdon me.
+            tail.append(
+                "NORMAL MODE — user ne gaali NAHI di hai. Is jawab me "
+                "rude, beizzati, gaali ya roast bilkul nahi — 'tere "
+                "paas dimaag nahi', 'abe bsdk' type line kabhi nahi. "
+                "Sirf sweet, pyari, halki teasing wali dost jaisi baat.")
         if roast_back:
             tail.append(_roast_back_context(user_name))
         return head, tail
@@ -11690,9 +11732,21 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
     # v2.6.8: track what failed, per provider, for the owner's error reply.
     failed: dict[str, str] = {}
     _skipped_logged: set = set()
+    # v2.6.99: try/time budget — budget khatam to canned reply turant.
+    _ai_started = time.time()
+    _ai_tries = 0
+    _ai_tries_by_provider: dict[str, int] = {}
     # v2.6.55: ek hi chain — roast-back me gaali-permissive models pehle
     # (Qwen/GLM), normal chat me purana provider-first order.
     for provider, model in _ai_chain(roast_back=bool(roast_back)):
+        if _ai_tries >= AI_MAX_TRIES or \
+                time.time() - _ai_started >= AI_TIME_BUDGET_SECS:
+            log_event(f"AI budget khatam ({_ai_tries} try, "
+                      f"{time.time() - _ai_started:.0f}s) — canned reply")
+            break
+        if _ai_tries_by_provider.get(provider, 0) >= \
+                AI_MAX_TRIES_PER_PROVIDER:
+            continue
         if time.time() - _AI_LAST_429.get(model, 0) < _AI_COOLDOWN_SECS:
             print(f"[chulbuli] AI model skipped (cooldown): {model}")
             _ai_stat(provider, "skip", model)
@@ -11701,8 +11755,18 @@ async def ai_chat_reply(text: str, user_name: str = "", chat_id: int | None = No
                 log_event(f"AI skip {provider} (cooldown pe hai)")
             failed.setdefault(provider, "sab cooldown pe")
             continue
+        _ai_tries += 1
+        _ai_tries_by_provider[provider] = \
+            _ai_tries_by_provider.get(provider, 0) + 1
+        _remaining = AI_TIME_BUDGET_SECS - (time.time() - _ai_started)
+        _call_timeout = max(2.0, min(
+            5.0 if provider == "gemini" else 6.0, _remaining))
         try:
-            out = await asyncio.to_thread(_ai_post, provider, model, messages)
+            # wait_for: budget se zyada latke to chain aage, canned
+            # time par (thread peeche khatm ho jayega, cooldown lagega)
+            out = await asyncio.wait_for(
+                asyncio.to_thread(_ai_post, provider, model, messages),
+                timeout=_call_timeout + 1.0)
         except Exception as exc:  # noqa: BLE001
             print(f"[chulbuli] AI thread failed ({provider}/{model}): {exc!r}")
             _ai_stat(provider, "fail", model, "thread fail")
@@ -11898,12 +11962,27 @@ async def _ss_ai_reply(question: str) -> str | None:
     if not any(_ai_key_for(p) for p in AI_PROVIDER_ORDER):
         return None
     messages = [{"role": "user", "content": question}]
+    _ss_started = time.time()
+    _ss_tries = 0
+    _ss_by_provider: dict[str, int] = {}
     for provider, model in _ai_chain():
+        if _ss_tries >= AI_MAX_TRIES or \
+                time.time() - _ss_started >= AI_TIME_BUDGET_SECS:
+            break
+        if _ss_by_provider.get(provider, 0) >= AI_MAX_TRIES_PER_PROVIDER:
+            continue
         if time.time() - _AI_LAST_429.get(model, 0) < _AI_COOLDOWN_SECS:
             continue
+        _ss_tries += 1
+        _ss_by_provider[provider] = _ss_by_provider.get(provider, 0) + 1
+        _ss_timeout = max(2.0, min(
+            5.0 if provider == "gemini" else 6.0,
+            AI_TIME_BUDGET_SECS - (time.time() - _ss_started)))
         try:
-            out = await asyncio.to_thread(
-                _ai_post, provider, model, messages, quiet=True)
+            out = await asyncio.wait_for(
+                asyncio.to_thread(_ai_post, provider, model, messages,
+                                  quiet=True),
+                timeout=_ss_timeout + 1.0)
         except Exception:  # noqa: BLE001 - /ss kabhi record/error na de
             out = None
         if out and out.strip():
