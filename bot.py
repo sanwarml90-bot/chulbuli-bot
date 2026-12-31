@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.93"
+VERSION = "2.6.94"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -515,7 +515,7 @@ def _normalize_user_economy(user: dict) -> None:
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "auto_math": True, "auto_secret_event": True, "voice_reply": False, "debug_errors": False, "dm_invite": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "auto_math": True, "auto_secret_event": True, "voice_reply": False, "debug_errors": False, "dm_invite": True, "daily_backup": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -552,6 +552,7 @@ def load_data(path: str | None = None) -> dict:
         data["toggles"].setdefault("debug_errors", False)
         # v2.6.60: group me 10-15 baaton ke baad DM invite (Sanji).
         data["toggles"].setdefault("dm_invite", True)
+        data["toggles"].setdefault("daily_backup", True)  # v2.6.94
         # v2.6.53: Sanji ne kaha "abhi ke liye voice wala rahne do" —
         # v2.6.52 ne voice_reply=True data.json me save kar diya hoga,
         # isliye ek-baari migration: pehli baar force OFF, uske baad
@@ -567,9 +568,13 @@ def load_data(path: str | None = None) -> dict:
             data["toggles"]["voice_reply"] = False
             data["voice_default_off_v2653"] = True
         data.setdefault("sticker_pool", [])  # v2.6.93: learned stickers restart ke baad bhi
+        data.setdefault("last_backup_ts", 0)  # v2.6.94: daily backup 24h hisaab
+        data.setdefault("last_backup_reason", "")
+        data.setdefault("last_backup_error", "")
         data.setdefault("banned_users", [])
         data.setdefault("sudos", [])
         data.setdefault("gift_codes", {})
+        data.setdefault("secret_word", {})  # v2.6.94 secret word reward
         data.setdefault("meta", {"started_at": int(time.time()), "games_played": 0})
         data.setdefault("memory", {})
         data.setdefault("history", {})
@@ -1850,6 +1855,21 @@ def _botapi_call_sync(method: str, params: dict) -> dict:
         except Exception:  # noqa: BLE001
             desc = f"HTTP {e.code}"
         raise RuntimeError(f"Bot API {method} HTTP {e.code}: {desc}") from e
+
+
+async def _botapi_set_reaction(chat_id: int, message_id: int,
+                               emoji: str) -> dict:
+    """Bot API setMessageReaction (v2.6.94) — bots ke liye sahi rasta.
+    Payload: chat_id, message_id, reaction=[{type: emoji, emoji}]."""
+    params = {"chat_id": chat_id, "message_id": message_id,
+              "reaction": [{"type": "emoji", "emoji": emoji}]}
+    result = await asyncio.to_thread(
+        _botapi_call_sync, "setMessageReaction", params)
+    if not result.get("ok"):
+        raise RuntimeError(
+            f"Bot API setMessageReaction failed: "
+            f"{result.get('description', result)}")
+    return result
 
 
 async def _botapi_send_message(chat_id: int, text: str, reply_markup=None,
@@ -11687,6 +11707,7 @@ REACT_EMOJIS = ["❤️", "😂", "👍", "🔥", "🥰", "😍", "🤣", "💯"
 REACT_CHANCE = 0.3  # v2.6.92: kabhi-kabhi reaction, har msg par nahi
 REACT_COOLDOWN = 75  # v2.6.93: per chat 75s (120 bahut zyada tha)
 _REACT_LAST: dict[int, float] = {}
+_REACT_FAIL_LOGGED = False  # v2.6.94: reaction fail log ek hi baar
 STICKER_CHANCE = 0.15  # v2.6.93: ~15% chat replies ke sath sticker
 STICKER_COOLDOWN = 210  # v2.6.93: per chat 3.5 min (10 min me ek hi aata tha)
 _STICKER_LAST: dict[int, float] = {}
@@ -11750,18 +11771,21 @@ async def _maybe_react(client, chat_id: int, message_id: int | None,
     if random.random() >= REACT_CHANCE:
         return
     emoji = _reaction_for_text(text)
+    if emoji not in REACT_EMOJIS and emoji != "😭":
+        emoji = "👍"
+    # v2.6.94 (Sanji logs 2026-12-31): Pyrogram send_reaction bot par
+    # BotMethodInvalid deta hai (user-only method). Bots ke liye Bot API
+    # setMessageReaction hai — wahi use karo, token kabhi log nahi.
     try:
-        await client.send_reaction(chat_id, message_id, emoji)
+        await _botapi_set_reaction(chat_id, message_id, emoji)
         _REACT_LAST[chat_id] = now
     except Exception as exc:  # noqa: BLE001
-        print(f"[chulbuli] reaction fail {emoji}: {exc!r}")
-        log_event(f"reaction fail {emoji}: {type(exc).__name__}")
-        if emoji != "👍":
-            try:
-                await client.send_reaction(chat_id, message_id, "👍")
-                _REACT_LAST[chat_id] = now
-            except Exception as exc2:  # noqa: BLE001
-                print(f"[chulbuli] reaction retry fail: {exc2!r}")
+        # Fail chup-chaap chat me, log sirf ek baar (spam nahi).
+        global _REACT_FAIL_LOGGED
+        if not _REACT_FAIL_LOGGED:
+            _REACT_FAIL_LOGGED = True
+            print(f"[chulbuli] reaction fail {emoji}: {exc!r}")
+            log_event(f"reaction fail {emoji}: {type(exc).__name__}")
 
 
 def _sticker_pool() -> list[str]:
@@ -12636,6 +12660,7 @@ def _schedule_background_tasks() -> None:
     loop.create_task(_math_poster_loop())
     loop.create_task(_secret_event_loop())  # v2.6.86 secret number event
     loop.create_task(_scheduled_broadcast_loop())  # v2.6.39: scheduled broadcasts
+    loop.create_task(_daily_backup_loop())  # v2.6.94: har 24h backup owner ko
     loop.create_task(_autoengage_loop())  # v2.6.41: daily peak-hour openers
     loop.create_task(_register_bot_commands())  # v2.6.43: Telegram "/" menu
     loop.create_task(_startup_owner_tasks())  # v2.6.48: dm backfill + startup DM
@@ -17989,6 +18014,179 @@ async def cmd_sudolist(client: Client, message: Message):
     await safe_reply(message, "\n".join(lines))
 
 
+# ---------------------------------------------------------------------------
+# v2.6.94 (Sanji, 2026-12-31): auto backup — data hatne se pehle hamesha
+# backup. Broadcast me blocked/deactivated auto-remove hota tha bina
+# backup ke (109 users ek saath hate, backup kahin nahi tha — Sanji ne
+# pakda). Ab: broadcast/cleanup/scheduled se PEHLE timestamped backup
+# file (volume par, last 10) + owner DM me document. Backup file banana
+# fail ho to removal nahi hoga; DM send fail ho to broadcast nahi rukega.
+# Daily: har 24 ghante me ek baar owner ko backup (last_backup_ts DATA
+# me save — restart par duplicate/reset nahi).
+# ---------------------------------------------------------------------------
+_BACKUP_KEEP = 10
+_DAILY_BACKUP_INTERVAL = 24 * 3600
+_BACKUP_REASON_LABELS = {
+    "broadcast": "📢 Broadcast se pehle",
+    "scheduled": "⏰ Scheduled broadcast se pehle",
+    "cleanup": "🧹 Cleanup se pehle",
+    "daily": "🗓️ Daily backup (24 ghante)",
+    "manual": "💾 Manual backup",
+}
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _ist_str(ts: float | None = None) -> str:
+    dt = datetime.fromtimestamp(ts if ts is not None else time.time(), _IST)
+    return dt.strftime("%d %b %Y, %I:%M %p IST")
+
+
+def _backup_owner_id() -> int:
+    ctx = cur_ctx()
+    return ctx.clone_owner if ctx.is_clone and ctx.clone_owner else OWNER_ID
+
+
+def _data_file_path() -> str:
+    ctx = cur_ctx()
+    return DATA_FILE if not ctx.is_clone else ctx.data_file
+
+
+def _backup_files() -> list:
+    """Auto-backup files (naye se purane), sirf apni data file ke."""
+    import glob as _glob
+    path = _data_file_path()
+    files = _glob.glob(path + ".backup-*.json") + \
+        _glob.glob(path + ".pre-cleanup-*.json")
+    return sorted(files, key=lambda f: os.path.getmtime(f)
+                  if os.path.exists(f) else 0, reverse=True)
+
+
+def _prune_backups(keep: int = _BACKUP_KEEP) -> int:
+    removed = 0
+    for f in _backup_files()[keep:]:
+        try:
+            os.remove(f)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def _make_backup(reason: str) -> dict:
+    """Timestamped backup file banao (save_data pehle, taaki file current
+    ho), last 10 rakho, last_backup_ts DATA me save karo.
+    Returns {ok, file, name, caption, error}."""
+    label = _BACKUP_REASON_LABELS.get(reason, reason)
+    try:
+        save_data()
+        path = _data_file_path()
+        stamp = datetime.now(_IST).strftime("%Y%m%d-%H%M%S")
+        backup = f"{path}.backup-{reason}-{stamp}.json"
+        # Ek hi second me dusra backup aaye to naam takraye nahi.
+        n = 1
+        while os.path.exists(backup):
+            n += 1
+            backup = f"{path}.backup-{reason}-{stamp}-{n}.json"
+        import shutil
+        shutil.copyfile(path, backup)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] backup ({reason}) banana fail: {exc!r}")
+        try:
+            DATA["last_backup_error"] = f"{_ist_str()} — {type(exc).__name__}"
+            save_data()
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": False, "file": "", "name": "", "caption": "",
+                "error": str(exc)}
+    _prune_backups()
+    users = len(DATA.get("users", {}))
+    dm_users = len(_dm_user_id_set())
+    groups = len(DATA.get("chats", {}))
+    now = time.time()
+    DATA["last_backup_ts"] = int(now)
+    DATA["last_backup_reason"] = reason
+    DATA["last_backup_error"] = ""
+    save_data()
+    name = f"chulbuli-backup-{reason}-{stamp}-v{VERSION}.json"
+    caption = (f"💾 **Chulbuli Backup — {label}**\n\n"
+               f"🕐 {_ist_str(now)}\n"
+               f"👥 Total users: {users} ({dm_users} DM)\n"
+               f"👥 Groups: {groups}\n"
+               f"💕 Version: {VERSION}\n\n"
+               f"⚠️ Ye file kisi ko forward mat karna — isme API keys hain.")
+    return {"ok": True, "file": backup, "name": name,
+            "caption": caption, "error": None}
+
+
+async def _send_backup_to_owner(reason: str) -> dict:
+    """Backup banao + owner DM me document bhejo. DM fail = log + panel
+    note, fatal nahi. File banana fail = ok False (caller removal roke)."""
+    result = _make_backup(reason)
+    if not result["ok"]:
+        return result
+    result["sent"] = False
+    try:
+        if os.path.getsize(result["file"]) > 45 * 1024 * 1024:
+            raise RuntimeError("backup file 45MB se bada")
+        await app.send_document(_backup_owner_id(), result["file"],
+                                file_name=result["name"],
+                                caption=result["caption"])
+        result["sent"] = True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] backup ({reason}) owner DM fail: {exc!r}")
+        log_event(f"backup DM fail ({reason}): {type(exc).__name__}")
+        try:
+            DATA["last_backup_error"] = \
+                f"{_ist_str()} — DM fail: {type(exc).__name__}"
+            save_data()
+        except Exception:  # noqa: BLE001
+            pass
+    return result
+
+
+def _daily_backup_on() -> bool:
+    return bool(DATA.get("toggles", {}).get("daily_backup", True))
+
+
+def _next_backup_ts() -> int:
+    last = int(DATA.get("last_backup_ts", 0) or 0)
+    return last + _DAILY_BACKUP_INTERVAL if last else 0
+
+
+async def _daily_backup_tick(now: float | None = None) -> bool:
+    """24 ghante ho gaye last backup ko to ek backup bhejo. Pehli baar
+    (last=0) turant ek bhejta hai taaki hisaab shuru ho jaye."""
+    if not _daily_backup_on():
+        return False
+    now = time.time() if now is None else now
+    last = int(DATA.get("last_backup_ts", 0) or 0)
+    if last and now - last < _DAILY_BACKUP_INTERVAL:
+        return False
+    result = await _send_backup_to_owner("daily")
+    return bool(result.get("ok"))
+
+
+async def _daily_backup_loop() -> None:
+    """Har 10 minute check — 24h pure hote hi daily backup. Clones ka
+    bhi (unke owner ko). Never dies."""
+    while True:
+        try:
+            await asyncio.sleep(600)
+            await _daily_backup_tick()
+            for _ctx in list(_CLONE_CTXS.values()):
+                if not _ctx.running:
+                    continue
+                _tok = _CTX_VAR.set(_ctx)
+                try:
+                    await _daily_backup_tick()
+                finally:
+                    _CTX_VAR.reset(_tok)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[chulbuli] daily backup loop error: {exc!r}")
+
+
 def _do_export() -> dict:
     """Build the data-backup description (v2.6.39, per export-backup plan).
     save_data() runs FIRST so the file on disk is current. Returns
@@ -19493,6 +19691,129 @@ async def handle_plus_action(message: Message) -> bool:
 # and /owner was REMOVED (v2.5.7) on Sanji's order — both commands are
 # gone from the code and from help; the button is the only way in.
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Secret Word Reward (v2.6.94, Sanji): redeem jaisa, bas word DM me
+# bhejna hai. Owner panel se word/phrase, reward coins, user limit,
+# on/off, expiry set karta hai. DM me exact word (case-insensitive,
+# trim) bhejne par coins, ek user ek baar per campaign, limit pure
+# hone par band. Group me word par kuch nahi (sirf DM). Clone ka apna
+# word apne data me (isolated).
+# ---------------------------------------------------------------------------
+_SW_DRAFT: dict = {}  # pkey -> {word, amount, limit}
+
+
+def _sw() -> dict:
+    sw = DATA.setdefault("secret_word", {})
+    if not isinstance(sw, dict):
+        sw = {}
+        DATA["secret_word"] = sw
+    return sw
+
+
+def _sw_set(word: str, amount: int, limit: int, expiry_secs: int = 0,
+            reset_claims: bool = True) -> dict:
+    """Naya word = nayi campaign (claimants reset default)."""
+    old = _sw()
+    sw = {"word": (word or "").strip(),
+          "amount": max(1, int(amount)),
+          "limit": max(1, int(limit)),
+          "on": True,
+          "expires_at": int(time.time()) + int(expiry_secs) if expiry_secs else 0,
+          "claimed": [] if reset_claims else list(old.get("claimed") or []),
+          "campaign": int(old.get("campaign") or 0) + 1,
+          "created": int(time.time())}
+    DATA["secret_word"] = sw
+    save_data()
+    return sw
+
+
+def _sw_panel_text() -> str:
+    sw = _sw()
+    if not sw.get("word"):
+        return ("🤫 **Secret Word Reward**\n\n"
+                "Abhi koi secret word set nahi hai.\n"
+                "Word set karo, phir jo user DM me wo word bhejega "
+                "use coins milenge — ek user ko ek baar 🙂")
+    claimed = len(sw.get("claimed") or [])
+    limit = int(sw.get("limit") or 0)
+    exp = int(sw.get("expires_at") or 0)
+    exp_label = ("♾️ No expiry" if not exp else
+                 "⌛ Expire ho gaya" if int(time.time()) >= exp else
+                 f"⏳ {_ist_str(exp)} tak")
+    return ("🤫 **Secret Word Reward**\n\n"
+            f"🔑 Word: `{sw.get('word')}`\n"
+            f"💰 Reward: {fmt_coins(sw.get('amount', 0))} coins\n"
+            f"👥 Liya: {claimed}/{limit} users "
+            f"(bachi limit: {max(0, limit - claimed)})\n"
+            f"{'✅ ON hai' if sw.get('on') else '❌ OFF hai'} • {exp_label}\n\n"
+            "Users DM me exact word bhejenge to coins milenge 🙂")
+
+
+def _sw_panel_keyboard() -> InlineKeyboardMarkup:
+    sw = _sw()
+    rows = [[InlineKeyboardButton(
+        "✏️ Naya word set karo" if sw.get("word") else "➕ Word set karo",
+        callback_data="own:sw_set")]]
+    if sw.get("word"):
+        rows.append([
+            InlineKeyboardButton(
+                "❌ Band karo" if sw.get("on") else "✅ Chalu karo",
+                callback_data="own:sw_toggle"),
+            InlineKeyboardButton("🔄 Claims reset",
+                                 callback_data="own:sw_reset")])
+    rows.append([InlineKeyboardButton("⬅️ Back", callback_data="own:back")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _sw_expiry_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⏳ 1 ghanta", callback_data="own:swexp:3600"),
+         InlineKeyboardButton("⏳ 6 ghante", callback_data="own:swexp:21600")],
+        [InlineKeyboardButton("⏳ 1 din", callback_data="own:swexp:86400"),
+         InlineKeyboardButton("⏳ 7 din", callback_data="own:swexp:604800")],
+        [InlineKeyboardButton("♾️ No expiry", callback_data="own:swexp:0")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:secretword")]])
+
+
+async def _sw_try_claim(message: Message, user: dict) -> bool:
+    """DM me exact secret word aaya to reward do. True = handled
+    (normal chat nahi chalegi). Galat word = False (normal chat)."""
+    sw = _sw()
+    word = (sw.get("word") or "").strip()
+    if not word:
+        return False
+    text = (message.text or "").strip()
+    if text.casefold() != word.casefold():
+        return False
+    uid = message.from_user.id
+    if not sw.get("on"):
+        await safe_reply(message, "arre ye secret word abhi band hai 🙂")
+        return True
+    exp = int(sw.get("expires_at") or 0)
+    if exp and int(time.time()) >= exp:
+        await safe_reply(message, "arre is secret word ka time khatam ho gaya 🙂")
+        return True
+    claimed = sw.setdefault("claimed", [])
+    if uid in claimed:
+        await safe_reply(message, "tum ye secret word pehle hi use kar chuke ho, "
+                         "coins mil chuke hain 🙂")
+        return True
+    if len(claimed) >= int(sw.get("limit") or 0):
+        await safe_reply(message, "arre is secret word ki limit khatm ho gayi, "
+                         "ab coins nahi milenge 🙂")
+        return True
+    claimed.append(uid)
+    amount = int(sw.get("amount") or 0)
+    add_coins(user, amount)
+    save_data()
+    await safe_reply(
+        message,
+        f"🤫 **Secret word sahi nikla!** 🎉\n"
+        f"💰 {fmt_coins(amount)} coins tumhe mil gaye, "
+        f"{display_name(message.from_user)} 🙂")
+    return True
+
+
 def owner_panel_text() -> str:
     # v2.6.48: DM users only — group members are no longer kept/counted.
     dm_users = len(_dm_user_id_set())
@@ -19537,6 +19858,18 @@ def owner_panel_text() -> str:
                   f" • {fj_on} group(s) ON\n")
     else:
         panel += "🔒 Force Join: channel set nahi hai ❌\n"
+    _last_bk = int(DATA.get("last_backup_ts", 0) or 0)
+    if _last_bk:
+        panel += (f"💾 Last backup: {_ist_str(_last_bk)}"
+                  f" ({DATA.get('last_backup_reason') or '—'})\n")
+        if _daily_backup_on():
+            panel += f"🗓️ Next daily backup: {_ist_str(_next_backup_ts())}\n"
+        else:
+            panel += "🗓️ Daily backup: OFF ❌\n"
+    else:
+        panel += "💾 Last backup: abhi tak nahi\n"
+    if DATA.get("last_backup_error"):
+        panel += f"⚠️ Backup error: {DATA['last_backup_error']}\n"
     panel += "\nNeeche se option chuno 👇"
     return panel
 
@@ -19582,14 +19915,18 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("🔄 Status / Restart", callback_data="own:status")],
         [InlineKeyboardButton("🔒 Force Join", callback_data="own:fj"),
          InlineKeyboardButton("📋 Command errors", callback_data="own:cmderrors")],
-        [InlineKeyboardButton("💾 Backup", callback_data="own:export"),
+        [InlineKeyboardButton("💾 Backup abhi bhejo", callback_data="own:backup_now"),
          InlineKeyboardButton("🧹 Dead/blocked saaf karo", callback_data="own:cleanup")],
         [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck"),
          InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
         [InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem"),
-         InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
+         InlineKeyboardButton("🤫 Secret Word", callback_data="own:secretword")],
+        [InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
         [InlineKeyboardButton("🤖 Clone Bots", callback_data="own:clones"),
          InlineKeyboardButton("📦 Secret Event", callback_data="own:secretevent")],
+        [InlineKeyboardButton(
+            "🗓️ Daily Backup: " + ("ON ✅" if _daily_backup_on() else "OFF ❌"),
+            callback_data="own:daily_backup")],
         [InlineKeyboardButton("🔄 Panel Refresh", callback_data="own:refresh")],
     ])
 
@@ -19704,6 +20041,7 @@ _BC_DEAD_USER = (UserDeactivated, InputUserDeactivated, UserIsBlocked)
 _BC_SKIP_USER = (UserBlocked, PeerIdInvalid)  # skip, KEEP in DATA
 _BC_SKIP_GROUP = (ChatWriteForbidden, ChatAdminRequired, PeerIdInvalid)  # skip, KEEP
 _BC_SCHED_CHECK = 60  # seconds between scheduled-broadcast due checks
+_BC_SCHEDULED = [False]  # v2.6.94: scheduled broadcast backup reason ke liye
 
 
 # v2.6.82 (Sanji: "108 fail kese, sahi se check kro"): PeerIdInvalid ka
@@ -19980,6 +20318,25 @@ async def do_broadcast(text: str, status_msg=None, targets: str = "all",
     counts = {"u_ok": 0, "u_fail": 0, "u_removed": 0,
               "g_ok": 0, "g_fail": 0, "g_removed": 0, "cancelled": False,
               "u_reasons": {}, "g_reasons": {}, "u_removed_reasons": {}}
+    # v2.6.94: broadcast me blocked/deactivated auto-remove hota hai —
+    # pehle backup file + owner DM. File na bane to broadcast nahi
+    # chalega (data bina backup ke nahi hatega); DM fail ho to chalega.
+    _bk = await _send_backup_to_owner(
+        "scheduled" if _BC_SCHEDULED[0] else "broadcast")
+    counts["backup_ok"] = bool(_bk.get("ok"))
+    counts["backup_sent"] = bool(_bk.get("sent"))
+    if not _bk.get("ok"):
+        counts["cancelled"] = True
+        counts["backup_error"] = _bk.get("error") or "backup fail"
+        if status_msg is not None:
+            try:
+                await status_msg.edit_text(
+                    "⚠️ Broadcast roka — pehle backup nahi ban paya, "
+                    "isliye koi user nahi hataya. Panel me backup "
+                    "error dekho 🙂")
+            except Exception:  # noqa: BLE001
+                pass
+        return counts
     # v2.6.42: NO header — the owner's text goes exactly as typed
     # ("hii" means only "hii" — no label or header is added).
     msg = text
@@ -20113,9 +20470,13 @@ async def _scheduled_broadcast_tick() -> None:
     save_data()
     for item in due:
         try:
-            await do_broadcast(item.get("text", ""), targets=item.get("targets", "all"),
-                               kind=item.get("kind", "text"), file_id=item.get("file_id"),
-                               scope=item.get("scope", "current"))
+            _BC_SCHEDULED[0] = True
+            try:
+                await do_broadcast(item.get("text", ""), targets=item.get("targets", "all"),
+                                   kind=item.get("kind", "text"), file_id=item.get("file_id"),
+                                   scope=item.get("scope", "current"))
+            finally:
+                _BC_SCHEDULED[0] = False
         except Exception as exc:  # noqa: BLE001
             print(f"[chulbuli] scheduled broadcast failed: {exc!r}")
 
@@ -20880,16 +21241,21 @@ async def _cleanup_dead_ids(scan: dict | None = None) -> dict:
     u_remove = list(scan.get("u_remove", []))
     g_remove = list(scan.get("g_remove", []))
     backup = ""
+    backup_sent = False
     if u_remove or g_remove:
-        save_data()  # make sure the file on disk is current first
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = f"{DATA_FILE}.pre-cleanup-{stamp}.json"
-        try:
-            import shutil
-            shutil.copyfile(DATA_FILE, backup)
-        except OSError as exc:  # noqa: BLE001
-            print(f"[chulbuli] cleanup backup failed: {exc!r}")
-            backup = ""
+        # v2.6.94: backup file + owner DM pehle; file na bane to
+        # kuch nahi hatega.
+        _bk = await _send_backup_to_owner("cleanup")
+        if not _bk.get("ok"):
+            return {"u_checked": scan.get("u_checked", 0), "u_removed": 0,
+                    "u_blocked": scan.get("u_blocked", 0),
+                    "u_deactivated": scan.get("u_deactivated", 0),
+                    "g_checked": scan.get("g_checked", 0), "g_removed": 0,
+                    "kept_unknown": scan.get("kept_unknown", 0),
+                    "backup": "", "backup_sent": False,
+                    "backup_error": _bk.get("error") or "backup fail"}
+        backup = _bk["file"]
+        backup_sent = bool(_bk.get("sent"))
     u_removed = 0
     for raw_id in u_remove:
         if DATA["users"].pop(str(raw_id), None) is not None:
@@ -20905,7 +21271,8 @@ async def _cleanup_dead_ids(scan: dict | None = None) -> dict:
             "u_blocked": scan.get("u_blocked", 0),
             "u_deactivated": scan.get("u_deactivated", 0),
             "g_checked": scan.get("g_checked", 0), "g_removed": g_removed,
-            "kept_unknown": scan.get("kept_unknown", 0), "backup": backup}
+            "kept_unknown": scan.get("kept_unknown", 0), "backup": backup,
+            "backup_sent": backup_sent}
 
 
 def _bc_scope_counts(scope: str) -> tuple:
@@ -21321,10 +21688,11 @@ _CLONE_PANEL_ACTIONS = ("stats", "users", "groups", "broadcast",
                         "secretevent", "se_start_all", "se_prize", "se_auto",
                         "bc_send", "bc_send_users", "bc_send_groups",
                         "bc_send_active", "bc_sched", "bc_cancel",
-                        "bc_stop", "redeem", "rcnew", "back", "refresh")
+                        "bc_stop", "redeem", "rcnew", "back", "refresh",
+                        "secretword", "sw_set", "sw_toggle", "sw_reset")
 _CLONE_PANEL_PREFIXES = ("groups:", "rcscope:", "rcgroup:", "rcuses:",
                          "rcexp:", "rchist:", "rcdel:", "rcscopeedit:",
-                         "rcsetgroup:", "rcsetg:", "rcset:")
+                         "rcsetgroup:", "rcsetg:", "rcset:", "swexp:")
 
 
 def _clone_panel_allowed(action: str) -> bool:
@@ -21345,7 +21713,8 @@ async def owner_callbacks(client: Client, query):
         await query.answer(_feature_off_text("broadcast"), show_alert=True)
         return
     if cur_ctx().is_clone and (
-            action == "redeem" or action.startswith("rc")) \
+            action == "redeem" or action.startswith("rc")
+            or action == "secretword" or action.startswith("sw")) \
             and not _clone_feature_on("redeem"):
         await query.answer(_feature_off_text("redeem"), show_alert=True)
         return
@@ -21721,6 +22090,29 @@ async def owner_callbacks(client: Client, query):
                 "📥 Import cancel kar diya 🙂 purana data waisa hi hai.",
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
+        elif action == "backup_now":
+            # v2.6.94: manual backup — file + owner DM, last/next panel me.
+            await query.answer()
+            _bk = await _send_backup_to_owner("manual")
+            if not _bk.get("ok"):
+                await _panel_edit(client, query,
+                    "⚠️ Backup nahi ban paya — panel me error dekho 🙂",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+                )
+                return
+            await _panel_edit(client, query,
+                "💾 Backup tumhari DM me bhej diya 🙂" if _bk.get("sent")
+                else "💾 Backup file ban gayi, lekin DM nahi ja paya — panel me error dekho 🙂",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
+            )
+        elif action == "daily_backup":
+            DATA.setdefault("toggles", {})["daily_backup"] = not _daily_backup_on()
+            save_data()
+            await query.answer(
+                "Daily backup ON ✅ har 24 ghante" if _daily_backup_on()
+                else "Daily backup OFF ❌")
+            await _panel_edit(client, query, owner_panel_text(),
+                              reply_markup=owner_keyboard())
         elif action == "export":
             # v2.6.39: data backup — same file /export sends, from the panel.
             await query.answer()
@@ -21759,8 +22151,12 @@ async def owner_callbacks(client: Client, query):
                 await query.answer("Preview expire ho gaya — dobara check karo 🙂", show_alert=True)
                 return
             counts = await _cleanup_dead_ids(scan)
-            backup_line = (f"\n💾 Pehle ka backup save hai ({counts['backup']})"
-                           if counts.get("backup") else "")
+            backup_line = ("\n💾 Pehle ka backup tumhari DM me bhej diya 🙂"
+                           if counts.get("backup_sent") else
+                           f"\n💾 Pehle ka backup save hai ({counts['backup']})"
+                           if counts.get("backup") else
+                           "\n⚠️ Backup nahi bana — isliye kuch nahi hataya"
+                           if counts.get("backup_error") else "")
             await _panel_edit(client, query, 
                 f"🧹 **Cleanup ho gaya!**\n\n"
                 f"👥 Users: {counts['u_checked']} check kiye, {counts['u_removed']} hataye gaye "
@@ -21907,6 +22303,49 @@ async def owner_callbacks(client: Client, query):
                 text,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]),
             )
+        elif action == "secretword":
+            await _panel_edit(client, query, _sw_panel_text(),
+                              reply_markup=_sw_panel_keyboard())
+        elif action == "sw_set":
+            OWNER_PENDING[_pkey(query.from_user.id)] = "sw_word"
+            await _panel_edit(client, query,
+                "🤫 **Secret word bhejo** — word ya chhota phrase "
+                "(2-50 akshar). Users DM me yahi bhejenge 🙂\n"
+                "/cancel se rok sakte ho.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="own:secretword")]]),
+            )
+        elif action == "sw_toggle":
+            sw = _sw()
+            sw["on"] = not bool(sw.get("on"))
+            save_data()
+            await query.answer("Secret word ON ✅" if sw["on"] else "Secret word OFF ❌")
+            await _panel_edit(client, query, _sw_panel_text(),
+                              reply_markup=_sw_panel_keyboard())
+        elif action == "sw_reset":
+            sw = _sw()
+            sw["claimed"] = []
+            save_data()
+            await query.answer("Claims reset ho gaye 🔄")
+            await _panel_edit(client, query, _sw_panel_text(),
+                              reply_markup=_sw_panel_keyboard())
+        elif action.startswith("swexp:"):
+            try:
+                _exp = int(action.split(":", 1)[1])
+            except ValueError:
+                _exp = 0
+            _d = _SW_DRAFT.pop(_pkey(query.from_user.id), {})
+            if not _d.get("word"):
+                await query.answer("Pehle word set karo 🙂", show_alert=True)
+                return
+            sw = _sw_set(_d["word"], _d.get("amount", 1000),
+                         _d.get("limit", 50), expiry_secs=_exp)
+            await _panel_edit(client, query,
+                f"🤫 **Secret word set ho gaya!**\n\n"
+                f"🔑 Word: `{sw['word']}`\n"
+                f"💰 Reward: {fmt_coins(sw['amount'])} coins\n"
+                f"👥 Limit: pehle {sw['limit']} users\n\n"
+                "Ab jo DM me ye word bhejega use coins milenge 🙂",
+                reply_markup=_sw_panel_keyboard())
         elif action == "redeem":
             _RC_DRAFT.clear()
             await _panel_edit(client, query, _rc_list_text(),
@@ -22098,7 +22537,8 @@ async def handle_owner_pending(message: Message) -> bool:
     pending = OWNER_PENDING.get(_pkey(uid))
     if pending and not _is_main_owner(uid) and not (
             pending in ("broadcast", "bc_preview", "bc_schedule",
-                        "rc_uses", "rc_amount", "se_prize")):
+                        "rc_uses", "rc_amount", "se_prize",
+                        "sw_word", "sw_amount", "sw_limit")):
         return False
     if not pending:
         return False
@@ -22228,6 +22668,34 @@ async def handle_owner_pending(message: Message) -> bool:
             f"{_rc_scope_label(entry)} • {_rc_expiry_label(entry)}\n"
             "Users `/redeem " + code + "` se claim karenge 🙂",
             reply_markup=_rc_list_keyboard())
+        return True
+    if pending == "sw_word":
+        if len(text) < 2 or len(text) > 50:
+            await safe_reply(message, "Word 2-50 akshar ka rakho 🙂\n/cancel se rok sakte ho.")
+            return True
+        _SW_DRAFT[_pkey(uid)] = {"word": text}
+        OWNER_PENDING[_pkey(uid)] = "sw_amount"
+        await safe_reply(message, "💰 Reward kitne coins rakhu? Number bhejo, jaise `5000` 🙂")
+        return True
+    if pending == "sw_amount":
+        amount = parse_amount(text.split()[0], get_user(uid)) if text.split() else None
+        if amount is None or amount <= 0:
+            await safe_reply(message, "Coins number me bhejo, jaise `5000` 🙂\n/cancel se rok sakte ho.")
+            return True
+        _SW_DRAFT.setdefault(_pkey(uid), {})["amount"] = amount
+        OWNER_PENDING[_pkey(uid)] = "sw_limit"
+        await safe_reply(message, "👥 Kitne users ko milega? Number bhejo, jaise `50` (pehle 50) 🙂")
+        return True
+    if pending == "sw_limit":
+        try:
+            limit = max(1, min(100000, int(text.replace(",", ""))))
+        except ValueError:
+            await safe_reply(message, "Sirf number bhejo, jaise `50` 🙂\n/cancel se rok sakte ho.")
+            return True
+        _SW_DRAFT.setdefault(_pkey(uid), {})["limit"] = limit
+        OWNER_PENDING.pop(_pkey(uid), None)
+        await safe_reply(message, "⏳ Secret word ka time limit kitna rakhu? 👇",
+                         reply_markup=_sw_expiry_keyboard())
         return True
     if pending == "give":
         parts = text.split()
@@ -23043,6 +23511,8 @@ async def private_text_handler(client: Client, message: Message):
     if await handle_clone_name_pending(message):
         return
     if await handle_owner_pending(message):
+        return
+    if await _sw_try_claim(message, user):
         return
     if await handle_mathquiz_answer(message):
         return
@@ -24083,6 +24553,8 @@ def _clone_panel_keyboard() -> InlineKeyboardMarkup:
     if _clone_feature_on("redeem"):
         manage_row.append(InlineKeyboardButton(
             "🎟️ Redeem Codes", callback_data="own:redeem"))
+        manage_row.append(InlineKeyboardButton(
+            "🤫 Secret Word", callback_data="own:secretword"))
     if _clone_feature_on("games"):
         manage_row.append(InlineKeyboardButton(
             "📦 Secret Event", callback_data="own:secretevent"))

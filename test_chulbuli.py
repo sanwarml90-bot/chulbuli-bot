@@ -508,8 +508,8 @@ async def main():
     def _fake_botapi_ok(method, params):
         _botapi_calls.append((method, params))
         return {"ok": True, "result": {"message_id": 4242,
-                                        "chat": {"id": params["chat_id"]},
-                                        "text": params["text"]}}
+                                        "chat": {"id": params.get("chat_id")},
+                                        "text": params.get("text", "")}}
 
     def _fake_botapi_fail(method, params):
         _botapi_calls.append((method, params))
@@ -2326,29 +2326,45 @@ async def main():
               and B.typing_delay("x" * 200) == 6.0 and 2.0 < B.typing_delay("x" * 50) < 6.0)
         # reaction: force it on, then force it off
         _real_random = B.random.random
+        _react_calls94 = []
+        def _fake_react94(method, params):
+            _react_calls94.append((method, params))
+            return {"ok": True, "result": True}
+        _orig_botapi94 = B._botapi_call_sync
+        B._botapi_call_sync = _fake_react94
         B.random.random = lambda: 0.0
         B._REACT_LAST.clear()
         _rc2 = _RecClient()
         _m2 = FakeMessage("chulbuli suno na", uid=111, name="Tester", chat_id=-100700)
         await B.group_text_handler(_rc2, _m2)
-        check("reaction sent on chat reply", len(_rc2.reactions) == 1
-              and _rc2.reactions[0][1] == _m2.id and _rc2.reactions[0][2] in B.REACT_EMOJIS,
-              str(_rc2.reactions))
+        _rcalls = [c for c in _react_calls94 if c[0] == "setMessageReaction"]
+        check("v2694 reaction Bot API setMessageReaction payload",
+              len(_rcalls) == 1 and _rcalls[0][1]["chat_id"] == -100700
+              and _rcalls[0][1]["message_id"] == _m2.id
+              and _rcalls[0][1]["reaction"][0]["type"] == "emoji"
+              and _rcalls[0][1]["reaction"][0]["emoji"] in B.REACT_EMOJIS + ["😭"]
+              and len(_rc2.reactions) == 0, str(_react_calls94))
         B.random.random = lambda: 0.99
+        B._REACT_LAST.clear()
         _rc3 = _RecClient()
         await B.group_text_handler(_rc3, FakeMessage("chulbuli aur batao", uid=111, name="Tester", chat_id=-100700))
-        check("reaction sparing not always", len(_rc3.reactions) == 0)
+        check("reaction sparing not always",
+              len([c for c in _react_calls94 if c[0] == "setMessageReaction"]) == 1)
         B.random.random = _real_random
+        B._botapi_call_sync = _orig_botapi94
         # reaction failure must not break the reply
 
-        class _FailReact(_RecClient):
-            async def send_reaction(self, chat_id, message_id, emoji=""):
-                raise RuntimeError("boom")
-
-        _rc4 = _FailReact()
+        def _fake_react_fail94(method, params):
+            raise RuntimeError("Bot API setMessageReaction HTTP 400: BOT_METHOD_INVALID")
+        B._botapi_call_sync = _fake_react_fail94
+        _rc4 = _RecClient()
         FakeMessage.outbox.clear()
+        B._REACT_LAST.clear()
+        _rr = B.random.random; B.random.random = lambda: 0.0
         await B.group_text_handler(_rc4, FakeMessage("chulbuli kya kar rahi ho", uid=111, name="Tester", chat_id=-100700))
-        check("reaction failure reply still sent", len(FakeMessage.outbox) == 1)
+        B.random.random = _rr
+        B._botapi_call_sync = _orig_botapi94
+        check("v2694 reaction failure reply still sent", len(FakeMessage.outbox) == 1)
         # DM chat reply also types + quotes
         _rc_dm = _RecClient()
         FakeMessage.outbox.clear()
@@ -7627,8 +7643,9 @@ async def main():
               and any("sirf owner" in t for _, t in FakeMessage.outbox),
               str(FakeMessage.outbox))
         # owner panel has the export + cleanup buttons
-        check("owner panel has export + cleanup buttons",
-              "own:export" in _cbs_of(B.owner_keyboard())
+        check("owner panel has backup + cleanup + daily buttons",
+              "own:backup_now" in _cbs_of(B.owner_keyboard())
+              and "own:daily_backup" in _cbs_of(B.owner_keyboard())
               and "own:cleanup" in _cbs_of(B.owner_keyboard()),
               str(_cbs_of(B.owner_keyboard())))
     finally:
@@ -13070,7 +13087,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13899,7 +13916,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13926,7 +13943,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15545,7 +15562,7 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION in ("2.6.92","2.6.93"), B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
@@ -15563,12 +15580,18 @@ async def main():
             return SimpleNamespace(id=1)
     _ra92 = _ReactApp92()
     _old_chance92 = B.REACT_CHANCE; B.REACT_CHANCE = 1.0
+    _rc92 = []
+    _orig_ba92 = B._botapi_call_sync
+    B._botapi_call_sync = lambda m, pr: (_rc92.append((m, pr)), {"ok": True, "result": True})[1]
     B._REACT_LAST.clear()
     await B._maybe_react(_ra92, -555, 10, "haha")
     await B._maybe_react(_ra92, -555, 11, "haha")  # cooldown
+    B._botapi_call_sync = _orig_ba92
     B.REACT_CHANCE = _old_chance92
-    check("v2692 reaction cooldown", len(_ra92.reactions) == 1
-          and _ra92.reactions[0][2] == "😂", str(_ra92.reactions))
+    check("v2694 reaction cooldown Bot API", len(_rc92) == 1
+          and _rc92[0][0] == "setMessageReaction"
+          and _rc92[0][1]["reaction"][0]["emoji"] == "😂"
+          and len(_ra92.reactions) == 0, str(_rc92))
     B.DATA["sticker_pool"] = ["STICKER_ID_1"]
     B._remember_sticker("STICKER_ID_2"); B._remember_sticker("STICKER_ID_2")
     check("v2692 sticker pool remember", B.DATA["sticker_pool"].count("STICKER_ID_2") == 1)
@@ -15648,7 +15671,7 @@ async def main():
           and "subscription/budget activate karo" not in _src93)
     check("v2693 groq trim helper", len(str(B._trim_messages_small(
           [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
-    check("v2693 version", B.VERSION == "2.6.93", B.VERSION)
+    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94"), B.VERSION)
     B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
     B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
     B._AI_LAST_429.clear()
@@ -15659,15 +15682,21 @@ async def main():
           f"{B.REACT_CHANCE}/{B.REACT_COOLDOWN}/{B.STICKER_CHANCE}/{B.STICKER_COOLDOWN}")
     check("v2693 react emojis allowed only",
           not ({"🥺","😄"} & set(B.REACT_EMOJIS)), str(B.REACT_EMOJIS))
-    class _FlakyReact93:
-        def __init__(self): self.calls=[]
-        async def send_reaction(self, chat_id, message_id, emoji):
-            self.calls.append(emoji)
-            if emoji != "👍": raise RuntimeError("REACTION_INVALID")
-    _fr93=_FlakyReact93(); _oc93=B.REACT_CHANCE; B.REACT_CHANCE=1.0
+    _rc93=[]; _oc93=B.REACT_CHANCE; B.REACT_CHANCE=1.0
+    _orig_ba93=B._botapi_call_sync
+    B._botapi_call_sync=lambda m,pr: (_rc93.append((m,pr)), {"ok":True,"result":True})[1]
     B._REACT_LAST.clear()
-    await B._maybe_react(_fr93, -999, 5, "haha")
-    check("v2693 reaction fallback thumbsup", _fr93.calls == ["😂","👍"], str(_fr93.calls))
+    await B._maybe_react(None, -999, 5, "haha mast")
+    check("v2694 reaction payload chat/message/emoji",
+          _rc93 == [("setMessageReaction", {"chat_id": -999, "message_id": 5,
+                     "reaction": [{"type": "emoji", "emoji": "😂"}]})], str(_rc93))
+    # fail: chup-chaap, cooldown nahi lagta, log ek baar
+    B._botapi_call_sync=lambda m,pr: (_ for _ in ()).throw(RuntimeError("boom"))
+    B._REACT_LAST.clear(); B._REACT_FAIL_LOGGED=False
+    await B._maybe_react(None, -999, 6, "haha")
+    check("v2694 reaction fail silent no cooldown",
+          -999 not in B._REACT_LAST and B._REACT_FAIL_LOGGED is True)
+    B._botapi_call_sync=_orig_ba93
     B.REACT_CHANCE=_oc93
     B.DATA["sticker_pool"]=["PERSIST_STICKER_93"]
     B.save_data()
@@ -15697,6 +15726,189 @@ async def main():
     check("v2693 sticker pool persists restart",
           "PERSIST_STICKER_93" in _reloaded93.get("sticker_pool", []),
           str(_reloaded93.get("sticker_pool")))
+
+
+    # ---- v2.6.94 auto backup: broadcast/cleanup se pehle, daily 24h ----
+    check("v2694 version", B.VERSION == "2.6.94", B.VERSION)
+    _bk_users = B.DATA["users"]; _bk_chats = B.DATA["chats"]
+    _bk_ts = B.DATA.get("last_backup_ts", 0)
+    _orig_send94 = FakeApp.send_message
+    try:
+        B.DATA["users"] = {"111": {"name": "A", "dm": True},
+                           "222": {"name": "Blocked", "dm": True}}
+        B.DATA["chats"] = {}
+        B.DATA["last_backup_ts"] = 0
+        for _f in B._backup_files():
+            try: os.remove(_f)
+            except OSError: pass
+        async def _send94(self, chat_id, text, **kwargs):
+            if chat_id == 222:
+                raise B.UserIsBlocked("The user blocked you")
+            return await _orig_send94(self, chat_id, text, **kwargs)
+        FakeApp.send_message = _send94
+        FakeApp.calls.clear()
+        _bc94 = await B.do_broadcast("hi", targets="users")
+        _docs94 = [c for c in FakeApp.calls if c[0] == "send_document"]
+        _bk_in = -1
+        if _docs94 and os.path.exists(_docs94[0][2]):
+            _bk_in = len(json.load(open(_docs94[0][2], encoding="utf-8")).get("users", {}))
+        check("v2694 broadcast backup pehle owner DM, phir removal",
+              _bc94.get("backup_ok") and _bc94.get("backup_sent")
+              and _bc94["u_removed"] == 1 and "222" not in B.DATA["users"]
+              and len(_docs94) == 1 and _docs94[0][1] == B.OWNER_ID
+              and _bk_in == 2
+              and "Total users: 2 (2 DM)" in _docs94[0][3].get("caption", "")
+              and "Broadcast se pehle" in _docs94[0][3].get("caption", "")
+              and "IST" in _docs94[0][3].get("caption", ""),
+              f"{_bc94} docs={[(c[1], c[3].get('caption','')[:80]) for c in _docs94]} bk_users={_bk_in}")
+        check("v2694 last_backup_ts save + panel last/next",
+              int(B.DATA.get("last_backup_ts", 0)) > 0
+              and B.DATA.get("last_backup_reason") == "broadcast"
+              and "Last backup:" in B.owner_panel_text()
+              and "Next daily backup:" in B.owner_panel_text()
+              and B._next_backup_ts() == int(B.DATA["last_backup_ts"]) + 86400,
+              B.owner_panel_text()[-400:])
+        # daily: 24h se pehle nahi, 24h par haan, phir dobara nahi
+        _last94 = int(B.DATA["last_backup_ts"])
+        FakeApp.calls.clear()
+        check("v2694 daily 24h se pehle nahi",
+              await B._daily_backup_tick(now=_last94 + 86399) is False
+              and not [c for c in FakeApp.calls if c[0] == "send_document"])
+        check("v2694 daily 24h par ek backup",
+              await B._daily_backup_tick(now=_last94 + 86400) is True
+              and len([c for c in FakeApp.calls if c[0] == "send_document"]) == 1
+              and B.DATA.get("last_backup_reason") == "daily")
+        FakeApp.calls.clear()
+        check("v2694 daily duplicate nahi (restart hisaab DATA me)",
+              await B._daily_backup_tick(now=int(B.DATA["last_backup_ts"]) + 3600) is False
+              and not [c for c in FakeApp.calls if c[0] == "send_document"]
+              and int(B.load_data().get("last_backup_ts", 0)) == int(B.DATA["last_backup_ts"]))
+        # daily OFF toggle
+        B.DATA["toggles"]["daily_backup"] = False
+        check("v2694 daily OFF toggle",
+              await B._daily_backup_tick(now=int(B.DATA["last_backup_ts"]) + 90000) is False
+              and "Daily backup: OFF" in B.owner_panel_text())
+        B.DATA["toggles"]["daily_backup"] = True
+        # prune: last 10
+        for _i in range(13):
+            _pf = f"{B.DATA_FILE}.backup-manual-20260101-0000{_i:02d}.json"
+            with open(_pf, "w", encoding="utf-8") as _fh: _fh.write("{}")
+            os.utime(_pf, (1000000 + _i, 1000000 + _i))
+        B._prune_backups()
+        check("v2694 backup prune last 10", len(B._backup_files()) <= 10,
+              str(B._backup_files()))
+        # backup fail => broadcast/cleanup removal nahi
+        B.DATA["users"] = {"111": {"name": "A", "dm": True},
+                           "222": {"name": "Blocked", "dm": True}}
+        _orig_mk94 = B._make_backup
+        B._make_backup = lambda reason: {"ok": False, "file": "", "name": "",
+                                         "caption": "", "error": "disk fail"}
+        _bc94b = await B.do_broadcast("hi", targets="users")
+        _cl94 = await B._cleanup_dead_ids(
+            {"u_remove": ["222"], "g_remove": [], "u_checked": 2,
+             "g_checked": 0, "kept_unknown": 0})
+        B._make_backup = _orig_mk94
+        check("v2694 backup fail par removal band",
+              _bc94b.get("cancelled") and _bc94b["u_removed"] == 0
+              and _cl94["u_removed"] == 0 and "222" in B.DATA["users"],
+              f"{_bc94b} {_cl94}")
+        # manual panel button dispatch (callback)
+        FakeApp.calls.clear()
+        _q94 = FakeCallbackQuery("own:backup_now", uid=B.OWNER_ID,
+                                 message=FakeMessage("panel", uid=B.OWNER_ID,
+                                                     chat_id=B.OWNER_ID, ctype="private"))
+        await B.owner_callbacks(FakeApp(), _q94)
+        check("v2694 panel Backup abhi bhejo",
+              len([c for c in FakeApp.calls if c[0] == "send_document"]) == 1
+              and B.DATA.get("last_backup_reason") == "manual",
+              str(FakeApp.calls))
+    finally:
+        FakeApp.send_message = _orig_send94
+        for _f in B._backup_files():
+            try: os.remove(_f)
+            except OSError: pass
+        B.DATA["users"] = _bk_users; B.DATA["chats"] = _bk_chats
+        B.DATA["last_backup_ts"] = _bk_ts
+        B.save_data()
+
+
+    # ---- v2.6.94 secret word reward ----
+    _sw_old = dict(B.DATA.get("secret_word") or {})
+    try:
+        B._sw_set("Momos Party", 5000, 2, expiry_secs=0)
+        B.DATA["users"]["111"] = {"name": "A", "dm": True, "coins": 100, "bank": 0}
+        B.DATA["users"]["222"] = {"name": "B", "dm": True, "coins": 0, "bank": 0}
+        B.DATA["users"]["333"] = {"name": "C", "dm": True, "coins": 0, "bank": 0}
+        FakeMessage.outbox.clear()
+        # case-insensitive + trim, DM private handler
+        await B.private_text_handler(FakeApp(), FakeMessage(
+            "  momos party ", uid=111, name="A", chat_id=111, ctype="private"))
+        check("v2694 secret word DM coins case-insensitive",
+              B.DATA["users"]["111"]["coins"] == 5100
+              and any("Secret word sahi" in t for _, t in FakeMessage.outbox),
+              f"{B.DATA['users']['111']} {FakeMessage.outbox}")
+        FakeMessage.outbox.clear()
+        await B.private_text_handler(FakeApp(), FakeMessage(
+            "MOMOS PARTY", uid=111, name="A", chat_id=111, ctype="private"))
+        check("v2694 secret word ek baar hi",
+              B.DATA["users"]["111"]["coins"] == 5100
+              and any("pehle hi use" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        await B.private_text_handler(FakeApp(), FakeMessage(
+            "Momos Party", uid=222, name="B", chat_id=222, ctype="private"))
+        FakeMessage.outbox.clear()
+        await B.private_text_handler(FakeApp(), FakeMessage(
+            "Momos Party", uid=333, name="C", chat_id=333, ctype="private"))
+        check("v2694 secret word limit khatm",
+              B.DATA["users"]["222"]["coins"] == 5000
+              and B.DATA["users"]["333"]["coins"] == 0
+              and any("limit khatm" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+        check("v2694 secret word panel ginti",
+              "Liya: 2/2" in B._sw_panel_text()
+              and "bachi limit: 0" in B._sw_panel_text()
+              and "own:secretword" in _cbs_of(B.owner_keyboard()),
+              B._sw_panel_text())
+        # group me word par reward nahi
+        B._sw_set("Chai", 1000, 50)
+        _gcoins = B.DATA["users"]["333"]["coins"]
+        await B.group_text_handler(FakeApp(), FakeMessage(
+            "Chai", uid=333, name="C", chat_id=-100999))
+        check("v2694 secret word group me nahi",
+              B.DATA["users"]["333"]["coins"] == _gcoins
+              and 333 not in (B._sw().get("claimed") or []))
+        # panel set flow: word -> amount -> limit -> expiry button
+        _qsw = FakeCallbackQuery("own:sw_set", uid=B.OWNER_ID,
+                                 message=FakeMessage("panel", uid=B.OWNER_ID,
+                                                     chat_id=B.OWNER_ID, ctype="private"))
+        await B.owner_callbacks(FakeApp(), _qsw)
+        for _txt in ("NayaWord", "7000", "50"):
+            await B.handle_owner_pending(FakeMessage(
+                _txt, uid=B.OWNER_ID, name="Sanji", chat_id=B.OWNER_ID, ctype="private"))
+        _qexp = FakeCallbackQuery("own:swexp:86400", uid=B.OWNER_ID,
+                                  message=FakeMessage("panel", uid=B.OWNER_ID,
+                                                      chat_id=B.OWNER_ID, ctype="private"))
+        await B.owner_callbacks(FakeApp(), _qexp)
+        check("v2694 secret word panel set/change nayi campaign",
+              B._sw().get("word") == "NayaWord" and B._sw().get("amount") == 7000
+              and B._sw().get("limit") == 50 and B._sw().get("claimed") == []
+              and int(B._sw().get("expires_at") or 0) > int(time.time()),
+              str(B._sw()))
+        # toggle off + reset
+        _qt = FakeCallbackQuery("own:sw_toggle", uid=B.OWNER_ID,
+                                message=FakeMessage("panel", uid=B.OWNER_ID,
+                                                    chat_id=B.OWNER_ID, ctype="private"))
+        await B.owner_callbacks(FakeApp(), _qt)
+        FakeMessage.outbox.clear()
+        await B.private_text_handler(FakeApp(), FakeMessage(
+            "NayaWord", uid=333, name="C", chat_id=333, ctype="private"))
+        check("v2694 secret word OFF par coins nahi",
+              B.DATA["users"]["333"]["coins"] == _gcoins
+              and any("band hai" in t for _, t in FakeMessage.outbox),
+              str(FakeMessage.outbox))
+    finally:
+        B.DATA["secret_word"] = _sw_old
+        B.save_data()
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
