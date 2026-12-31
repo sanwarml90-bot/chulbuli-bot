@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.96"
+VERSION = "2.6.97"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -1960,6 +1960,140 @@ _RIGHT_LABELS = {
     "can_change_info": "change info",
 }
 
+# --- v2.6.97 (Sanji): bot ki APNI permission pehle check karo ---
+# Live problem: ".promote" par "mujhe group me admin banao" aaya aur
+# jyadatar commands par admin wali problem aa rahi thi. Asal wajah ye
+# thi ki commands sirf bulane wale ki permission check karte the, bot
+# ki apni kabhi nahi — bot admin hote hue bhi ek permission (jaise
+# Add New Admins / Ban Users / Delete Messages) off ho to Telegram
+# mana kar deta tha aur jawab generic "admin banao" jata tha, jo
+# galat disha me le jata tha. Ab har mod command se pehle bot ki apni
+# permission check hoti hai, exact missing permission ka naam (jaise
+# Telegram settings me dikhta hai) Hinglish me bataya jata hai, aur
+# owner ko din me ek baar per group DM alert jata hai.
+_BOT_RIGHT_LABELS = {
+    "can_delete_messages": "Delete Messages",
+    "can_restrict_members": "Ban Users",
+    "can_invite_users": "Add Users",
+    "can_pin_messages": "Pin Messages",
+    "can_change_info": "Change Group Info",
+    "can_promote_members": "Add New Admins",
+    "can_manage_video_chats": "Manage Video Chats",
+    "can_manage_chat": "Manage Chat",
+}
+# Panel me dikhane wale saare rights, isi order me.
+_BOT_ALL_RIGHTS = (
+    "can_delete_messages", "can_restrict_members", "can_invite_users",
+    "can_pin_messages", "can_change_info", "can_promote_members",
+    "can_manage_video_chats", "can_manage_chat",
+)
+
+
+def _status_is_admin(status) -> bool:
+    return (status == ChatMemberStatus.ADMINISTRATOR
+            or str(getattr(status, "value", status)).lower()
+            in ("administrator", "admin"))
+
+
+def _status_is_owner(status) -> bool:
+    return (status == ChatMemberStatus.OWNER
+            or str(getattr(status, "value", status)).lower()
+            in ("owner", "creator"))
+
+
+async def _bot_member(client, chat_id: int):
+    """Bot ka apna ChatMember is group me. None = check nahi ho paya.
+    "me" use karo, bot ki numeric ID nahi: fresh deploy par peer cache
+    khali hota hai aur resolve_peer(bot_id) PeerIdInvalid deta hai —
+    wahi exception pehle chup-chaap nigal kar "admin banao" ban jata
+    tha jabki bot admin tha (v2.6.97 root cause)."""
+    try:
+        return await client.get_chat_member(chat_id, "me")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[chulbuli] bot member check fail chat={chat_id}: {exc!r}")
+        return None
+
+
+def _bot_missing_rights(member, rights) -> tuple:
+    """(is_admin, missing_right_keys). member None = unknown (is_admin
+    None, missing khali) — unknown par command roka nahi jata."""
+    if member is None:
+        return None, []
+    status = getattr(member, "status", None)
+    if _status_is_owner(status):
+        return True, []
+    if not _status_is_admin(status):
+        return False, list(rights)
+    priv = getattr(member, "privileges", None)
+    if priv is None:
+        # Basic (non-super) group: Pyrogram ChatParticipantAdmin me
+        # privileges deta hi nahi — wahan har admin ke pass sab rights
+        # hote hain. None ko "koi permission nahi" samajhna hi wo bug
+        # tha jisse admin hote hue "admin banao" aata tha (v2.6.97).
+        return True, []
+    missing = [r for r in rights if not bool(getattr(priv, r, False))]
+    return True, missing
+
+
+def _bot_perm_message(action: str, is_admin, missing) -> str:
+    """Exact Hinglish wajah — generic "admin banao" kabhi nahi jab bot
+    admin hai, sirf ek permission off hai."""
+    if is_admin is False:
+        return (f"❌ {action} nahi kar payi — main is group me admin hi "
+                f"nahi hu. Group settings me mujhe admin banao aur saari "
+                f"permissions on kar do 🙂")
+    names = ", ".join(f"'{_BOT_RIGHT_LABELS.get(r, r)}'" for r in missing)
+    return (f"❌ {action} nahi kar payi — mujhe admin to banaya hai, bas "
+            f"{names} wali permission off hai. Group settings → "
+            f"Administrators → Chulbuli → {names} on kar do 🙂")
+
+
+async def _alert_owner_missing_perms(client, chat_id: int, chat_title: str,
+                                     is_admin, missing) -> bool:
+    """Owner ko DM alert, ek baar per group per day (IST). True = bheja."""
+    today = datetime.now(
+        timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
+    alerts = DATA.setdefault("perm_alerts", {})
+    if alerts.get(str(chat_id)) == today:
+        return False
+    alerts[str(chat_id)] = today
+    save_data()
+    if is_admin is False:
+        detail = "Main is group me admin hi nahi hu."
+    else:
+        names = ", ".join(_BOT_RIGHT_LABELS.get(r, r) for r in missing)
+        detail = f"Admin hu, bas ye permissions off hain: {names}"
+    try:
+        await client.send_message(
+            OWNER_ID,
+            f"⚠️ **Permission problem**\n"
+            f"Group: {chat_title or chat_id}\n{detail}\n\n"
+            f"Theek karne ke liye: group kholo → group naam par tap → "
+            f"Administrators → Chulbuli → saari permissions ON kar do. "
+            f"Phir commands chalenge 🙂")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _require_bot_right(client, message, rights, action_label: str) -> bool:
+    """Mod command se pehle bot ki apni permission check. Missing ho to
+    exact naam batao + owner ko din me ek baar DM alert. Unknown
+    (check fail) par command aage badhta hai — Telegram mana kare to
+    _mod_fail ab bhi exact wajah batata hai."""
+    if isinstance(rights, str):
+        rights = [rights]
+    member = await _bot_member(client, message.chat.id)
+    is_admin, missing = _bot_missing_rights(member, rights)
+    if is_admin is None or not missing:
+        return True
+    await safe_reply(message,
+                     _bot_perm_message(action_label, is_admin, missing))
+    await _alert_owner_missing_perms(
+        client, message.chat.id,
+        getattr(message.chat, "title", "") or "", is_admin, missing)
+    return False
+
 
 async def _admin_has_right(client, chat_id: int, user_id: int, right: str):
     """Does this group admin hold one specific right?
@@ -1971,26 +2105,29 @@ async def _admin_has_right(client, chat_id: int, user_id: int, right: str):
         member = await client.get_chat_member(chat_id, user_id)
     except Exception:  # noqa: BLE001
         return None
-    if member.status == ChatMemberStatus.OWNER:
+    if _status_is_owner(member.status):
         return True
-    if member.status != ChatMemberStatus.ADMINISTRATOR:
+    if not _status_is_admin(member.status):
         return None
     priv = getattr(member, "privileges", None)
     if priv is None:
-        return False
+        # Basic group admin: privileges field hi nahi hota, sab rights
+        # hote hain — False bolna bug tha (v2.6.97).
+        return True
     return bool(getattr(priv, right, False))
 
 
 async def _require_right(client, message, right: str, action_label: str) -> bool:
-    """Gate a mod command on one specific admin right. Replies honestly
-    when the invoker is an admin who lacks it. True = proceed."""
+    """Gate a mod command on one specific admin right — bulane wale ka
+    bhi aur bot ka apna bhi (v2.6.97: bot ki permission off hone par
+    pehle generic "admin banao" aata tha). True = proceed."""
     has = await _admin_has_right(client, message.chat.id, message.from_user.id, right)
     if has is False:
         await safe_reply(
             message,
             f"❌ Tumhare pass {action_label} karne ki permission nahi hai — group owner se '{_RIGHT_LABELS.get(right, right)}' ka right lo 🙂")
         return False
-    return True
+    return await _require_bot_right(client, message, right, action_label)
 
 
 async def _target_is_admin(client, chat_id: int, target_id: int) -> bool:
@@ -2021,11 +2158,55 @@ def _mod_fail_reason(exc, action: str, target_name: str = ""):
     return (f"❌ {action} nahi ho paya ({name}) — owner ko bata diya 🙂", True)
 
 
-async def _mod_fail(message, cmd: str, exc, action: str, target_name: str = ""):
-    """Reply honestly for a failed mod action; record only unknown errors."""
-    reason, record = _mod_fail_reason(exc, action, target_name)
-    if record:
-        record_command_error(cmd, exc, message)
+# Kaunsi command ko bot ki kaunsi permission chahiye — fail hone par
+# exact missing permission ka naam batane ke liye (v2.6.97).
+_CMD_BOT_RIGHT = {
+    "warn": "can_restrict_members", "mute": "can_restrict_members",
+    "unmute": "can_restrict_members", "ban": "can_restrict_members",
+    "unban": "can_restrict_members", "kick": "can_restrict_members",
+    "tmute": "can_restrict_members", "tban": "can_restrict_members",
+    "lock": "can_restrict_members", "unlock": "can_restrict_members",
+    "slowmode": "can_restrict_members", "zombies": "can_restrict_members",
+    "pin": "can_pin_messages", "unpin": "can_pin_messages",
+    "purge": "can_delete_messages", "del": "can_delete_messages",
+    "link": "can_invite_users", "title": "can_promote_members",
+    "promote": "can_promote_members", "demote": "can_promote_members",
+}
+
+
+async def _mod_fail(message, cmd: str, exc, action: str, target_name: str = "",
+                    client=None):
+    """Reply honestly for a failed mod action. Asal Telegram error
+    HAMESHA log + Panel debug (record_command_error) me jata hai —
+    generic message ke peeche kabhi nahi chhupta (v2.6.97).
+    Permission wali fail par bot ki asal haalat dobara check karke exact
+    missing permission batao — generic "admin banao" nahi."""
+    print(f"[chulbuli] mod fail cmd={cmd} chat={message.chat.id} "
+          f"exc={type(exc).__name__}: {exc!r}")
+    record_command_error(cmd, exc, message)
+    if type(exc).__name__ in ("ChatAdminRequired", "RightForbidden") \
+            and client is not None and cmd in _CMD_BOT_RIGHT:
+        right = _CMD_BOT_RIGHT[cmd]
+        member = await _bot_member(client, message.chat.id)
+        is_admin, missing = _bot_missing_rights(member, [right])
+        if is_admin is not None and missing:
+            await safe_reply(message,
+                             _bot_perm_message(action, is_admin, missing))
+            await _alert_owner_missing_perms(
+                client, message.chat.id,
+                getattr(message.chat, "title", "") or "", is_admin, missing)
+            return
+        if is_admin and not missing:
+            # Bot admin hai, permission bhi hai, phir bhi Telegram ne
+            # mana kiya — ye sach bolo, jhootha "admin banao" nahi.
+            await safe_reply(
+                message,
+                f"❌ {action} nahi ho paya — main admin hu aur "
+                f"'{_BOT_RIGHT_LABELS.get(right, right)}' permission bhi "
+                f"hai, phir bhi Telegram ne mana kar diya. Owner ko bata "
+                f"diya hai, thodi der baad dobara try karo 🙂")
+            return
+    reason, _record = _mod_fail_reason(exc, action, target_name)
     await safe_reply(message, reason)
 
 
@@ -5048,7 +5229,7 @@ async def cmd_mute(client: Client, message: Message):
         await client.restrict_chat_member(message.chat.id, target.id, ChatPermissions())
         await safe_reply(message, f"🔇 {display_name(target)} mute ho gaya! /unmute se kholo 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "mute", exc, "mute", display_name(target))
+        await _mod_fail(message, "mute", exc, "mute", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["unmute"]))
@@ -5073,7 +5254,7 @@ async def cmd_unmute(client: Client, message: Message):
                             can_send_other_messages=True, can_add_web_page_previews=True))
         await safe_reply(message, f"🔊 {display_name(target)} unmute ho gaya! 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "unmute", exc, "unmute", display_name(target))
+        await _mod_fail(message, "unmute", exc, "unmute", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["ban"]))
@@ -5098,7 +5279,7 @@ async def cmd_ban(client: Client, message: Message):
         await client.ban_chat_member(message.chat.id, target.id)
         await safe_reply(message, f"🔨 {display_name(target)} ban ho gaya!")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "ban", exc, "ban", display_name(target))
+        await _mod_fail(message, "ban", exc, "ban", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["unban"]))
@@ -5120,7 +5301,7 @@ async def cmd_unban(client: Client, message: Message):
         await client.unban_chat_member(message.chat.id, target.id)
         await safe_reply(message, f"✅ {display_name(target)} unban ho gaya! 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "unban", exc, "unban", display_name(target))
+        await _mod_fail(message, "unban", exc, "unban", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["kick"]))
@@ -5146,7 +5327,7 @@ async def cmd_kick(client: Client, message: Message):
         await client.unban_chat_member(message.chat.id, target.id)
         await safe_reply(message, f"👢 {display_name(target)} kick ho gaya!")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "kick", exc, "kick", display_name(target))
+        await _mod_fail(message, "kick", exc, "kick", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["pin"]))
@@ -5168,7 +5349,7 @@ async def cmd_pin(client: Client, message: Message):
         await client.pin_chat_message(message.chat.id, target.id)
         await safe_reply(message, "📌 Pin kar diya!")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "pin", exc, "pin")
+        await _mod_fail(message, "pin", exc, "pin", client=client)
 
 
 @app.on_message(filters.command(["unpin"]))
@@ -5186,7 +5367,7 @@ async def cmd_unpin(client: Client, message: Message):
         await client.unpin_chat_message(message.chat.id)
         await safe_reply(message, "📌 Unpin kar diya!")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "unpin", exc, "unpin")
+        await _mod_fail(message, "unpin", exc, "unpin", client=client)
 
 
 @app.on_message(filters.command(["purge"]))
@@ -5212,7 +5393,7 @@ async def cmd_purge(client: Client, message: Message):
             deleted += len(ids[i:i + 100])
         await safe_reply(message, f"🧹 {deleted} messages delete kar diye!")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "purge", exc, "purge")
+        await _mod_fail(message, "purge", exc, "purge", client=client)
 
 
 def _parse_duration(text: str) -> int | None:
@@ -5252,7 +5433,7 @@ async def cmd_del(client: Client, message: Message):
     try:
         await client.delete_messages(message.chat.id, [target.id, message.id])
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "del", exc, "delete")
+        await _mod_fail(message, "del", exc, "delete", client=client)
 
 
 @app.on_message(filters.command(["tmute"]))
@@ -5283,7 +5464,7 @@ async def cmd_tmute(client: Client, message: Message):
         await client.restrict_chat_member(message.chat.id, target.id, ChatPermissions(), until_date=until)
         await safe_reply(message, f"🔇 {display_name(target)} {_fmt_dur(secs)} ke liye mute ho gaya! 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "tmute", exc, "mute", display_name(target))
+        await _mod_fail(message, "tmute", exc, "mute", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["tban"]))
@@ -5314,7 +5495,7 @@ async def cmd_tban(client: Client, message: Message):
         await client.ban_chat_member(message.chat.id, target.id, until_date=until)
         await safe_reply(message, f"🔨 {display_name(target)} {_fmt_dur(secs)} ke liye ban ho gaya!")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "tban", exc, "ban", display_name(target))
+        await _mod_fail(message, "tban", exc, "ban", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["lock"]))
@@ -5332,7 +5513,7 @@ async def cmd_lock(client: Client, message: Message):
         await client.set_chat_permissions(message.chat.id, ChatPermissions())
         await safe_reply(message, "🔒 Group lock ho gaya — ab sirf admins message bhej sakte hain. /unlock se kholo 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "lock", exc, "lock")
+        await _mod_fail(message, "lock", exc, "lock", client=client)
 
 
 @app.on_message(filters.command(["unlock"]))
@@ -5355,7 +5536,7 @@ async def cmd_unlock(client: Client, message: Message):
                             can_invite_users=True, can_pin_messages=True))
         await safe_reply(message, "🔓 Group unlock ho gaya — sab message bhej sakte hain 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "unlock", exc, "unlock")
+        await _mod_fail(message, "unlock", exc, "unlock", client=client)
 
 
 @app.on_message(filters.command(["slowmode"]))
@@ -5387,7 +5568,7 @@ async def cmd_slowmode(client: Client, message: Message):
         else:
             await safe_reply(message, "🐢 Slow mode OFF kar diya 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "slowmode", exc, "slow mode set")
+        await _mod_fail(message, "slowmode", exc, "slow mode set", client=client)
 
 
 @app.on_message(filters.command(["zombies"]))
@@ -5416,7 +5597,7 @@ async def cmd_zombies(client: Client, message: Message):
         else:
             await safe_reply(message, "🧟 Koi deleted account nahi mila 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "zombies", exc, "zombies check")
+        await _mod_fail(message, "zombies", exc, "zombies check", client=client)
 
 
 @app.on_message(filters.command(["link"]))
@@ -5434,7 +5615,7 @@ async def cmd_link(client: Client, message: Message):
         link = await client.export_chat_invite_link(message.chat.id)
         await safe_reply(message, f"🔗 Group link: {link}")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "link", exc, "link nikaalna")
+        await _mod_fail(message, "link", exc, "link nikaalna", client=client)
 
 
 @app.on_message(filters.command(["ginfo"]))
@@ -5463,7 +5644,7 @@ async def cmd_staff(client: Client, message: Message):
             lines.append(f"• {display_name(member.user)} — {status}")
         await safe_reply(message, "\n".join(lines))
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "staff", exc, "staff list nikaalna")
+        await _mod_fail(message, "staff", exc, "staff list nikaalna", client=client)
 
 
 # ---------------------------------------------------------------------------
@@ -5654,8 +5835,9 @@ async def cmd_utag(client: Client, message: Message):
         # Honest ending: the old code said "Tagging shuru" and then went
         # silent when the member list came back empty — now it says so.
         if count == 0:
-            bot_privs = await _bot_privileges(client, message.chat.id)
-            if bot_privs is None:
+            _bm = await _bot_member(client, message.chat.id)
+            _is_adm, _miss = _bot_missing_rights(_bm, [])
+            if _is_adm is False:
                 await safe_reply(message, "koi member nahi mila — mujhe group me admin banao, tab tag kar paungi 🙂")
             else:
                 await safe_reply(message, "koi member nahi mila 🙂")
@@ -5670,7 +5852,7 @@ async def cmd_utag(client: Client, message: Message):
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] utag fail chat={message.chat.id} "
               f"tagged_so_far={sent_count}: {exc!r}")
-        await _mod_fail(message, "utag", exc, "tagging")
+        await _mod_fail(message, "utag", exc, "tagging", client=client)
     TAG_JOBS[message.chat.id] = {"active": False}
 
 
@@ -5693,7 +5875,7 @@ async def cmd_atag(client: Client, message: Message):
         else:
             await safe_reply(message, "Koi admin nahi mila 🙂")
     except Exception as exc:  # noqa: BLE001
-        await _mod_fail(message, "atag", exc, "tag")
+        await _mod_fail(message, "atag", exc, "tag", client=client)
 
 
 # ---------------------------------------------------------------------------
@@ -17851,14 +18033,11 @@ async def cmd_warns(client: Client, message: Message):
 # also rejects a promote if ANY requested right exceeds what the bot itself
 # has, so we mirror the bot's own rights and name the missing right. ---
 async def _bot_privileges(client, chat_id: int):
-    """The bot's own admin privileges in this chat (None if not admin/unknown)."""
-    try:
-        me = getattr(client, "me", None)
-        me_id = me.id if me is not None else (await client.get_me()).id
-        member = await client.get_chat_member(chat_id, me_id)
-        return getattr(member, "privileges", None)
-    except Exception:  # noqa: BLE001
-        return None
+    """The bot's own admin privileges in this chat (None if not admin/unknown).
+    "me" se check — numeric bot ID fresh deploy par peer cache me nahi
+    hoti aur check jhootha fail hota tha (v2.6.97)."""
+    member = await _bot_member(client, chat_id)
+    return getattr(member, "privileges", None) if member is not None else None
 
 
 def _mirror_privileges(bot_privs) -> ChatPrivileges:
@@ -18027,17 +18206,44 @@ async def cmd_promote(client: Client, message: Message):
     if int(target.id) == await _bot_self_id(client):
         await safe_reply(message, "main to pehle se admin hu yaar 😄")
         return
-    bot_privs = await _bot_privileges(client, message.chat.id)
-    if bot_privs is None or not getattr(bot_privs, "can_promote_members", False):
-        await safe_reply(message, _BOT_NO_PROMOTE_RIGHT)
+    if message.chat.type == ChatType.GROUP \
+            and not str(message.chat.id).startswith("-100"):
+        # Basic group me alag-alag admin permissions hoti hi nahi aur
+        # EditAdmin sirf supergroup me chalta hai — ye wajah saaf bolo,
+        # "admin banao" wala jhooth nahi (v2.6.97).
+        await safe_reply(
+            message,
+            "❌ promote nahi ho paya — ye normal group hai, supergroup "
+            "nahi. Admin permissions supergroup me milti hain. Group ko "
+            "public karo ya members badhao, wo supergroup ban jayega, "
+            "phir main admin bana paungi 🙂")
         return
+    # Target pehle se admin hai aur use kisi aur ne banaya hai to
+    # Telegram bot ko use badalne nahi deta (can_be_edited=False) —
+    # wahi CHAT_ADMIN_REQUIRED bankar aata tha (v2.6.97).
+    try:
+        _tm = await client.get_chat_member(message.chat.id, target.id)
+        if _status_is_admin(getattr(_tm, "status", None)) \
+                and getattr(_tm, "can_be_edited", None) is False:
+            await safe_reply(
+                message,
+                f"❌ {display_name(target)} pehle se admin hai aur use "
+                f"jisne admin banaya hai wahi uski permissions badal "
+                f"sakta hai — main nahi. Group owner se kaho 🙂")
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    if not await _require_bot_right(client, message,
+                                     "can_promote_members", "promote"):
+        return
+    bot_privs = await _bot_privileges(client, message.chat.id)
     privs, missing = _promote_privileges(level, bot_privs)
     try:
         await client.promote_chat_member(
             message.chat.id, target.id, privileges=privs)
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] promote failed: {exc!r}")
-        await _mod_fail(message, "promote", exc, "promote", display_name(target))
+        await _mod_fail(message, "promote", exc, "promote", display_name(target), client=client)
         return
     if title:
         try:
@@ -18094,9 +18300,8 @@ async def cmd_demote(client: Client, message: Message):
             return
     except Exception:  # noqa: BLE001
         pass
-    bot_privs = await _bot_privileges(client, message.chat.id)
-    if bot_privs is None or not getattr(bot_privs, "can_promote_members", False):
-        await safe_reply(message, _BOT_NO_PROMOTE_RIGHT)
+    if not await _require_bot_right(client, message,
+                                     "can_promote_members", "demote"):
         return
     try:
         await client.promote_chat_member(
@@ -18104,7 +18309,7 @@ async def cmd_demote(client: Client, message: Message):
         await safe_reply(message, f"⬇️ {display_name(target)} admin se hata diya 🙂")
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] demote failed: {exc!r}")
-        await _mod_fail(message, "demote", exc, "demote", display_name(target))
+        await _mod_fail(message, "demote", exc, "demote", display_name(target), client=client)
 
 
 @app.on_message(filters.command(["title"]))
@@ -18130,7 +18335,7 @@ async def cmd_title(client: Client, message: Message):
         await safe_reply(message, f"🎖️ {display_name(target)} ka title: **{title[:16]}** 🙂")
     except Exception as exc:  # noqa: BLE001
         print(f"[chulbuli] title failed: {exc!r}")
-        await _mod_fail(message, "title", exc, "title dena", display_name(target))
+        await _mod_fail(message, "title", exc, "title dena", display_name(target), client=client)
 
 
 # --- Nova admin: sudo / auth system + wordgrid reveal/check ---
@@ -20102,6 +20307,7 @@ def owner_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("🧹 Dead/blocked saaf karo", callback_data="own:cleanup")],
         [InlineKeyboardButton("🔍 Groups check karo", callback_data="own:gcheck"),
          InlineKeyboardButton("📜 Logs", callback_data="own:logs")],
+        [InlineKeyboardButton("🛡️ Group Permissions", callback_data="own:groupperms")],
         [InlineKeyboardButton("🎟️ Redeem Codes", callback_data="own:redeem"),
          InlineKeyboardButton("🤫 Secret Word", callback_data="own:secretword")],
         [InlineKeyboardButton("🎲 Bet Luck", callback_data="own:betluck")],
@@ -21151,6 +21357,58 @@ def _groups_list_render(rows: list, page: int = 0):
     return "\n".join(lines), InlineKeyboardMarkup(kb)
 
 
+def _group_perm_line(title: str, member) -> str:
+    """Ek group ki permission line Panel ke liye (v2.6.97)."""
+    if member is None:
+        return f"• ❓ {title} — check nahi ho paya"
+    status = getattr(member, "status", None)
+    if _status_is_owner(status):
+        return f"• 👑 {title} — main owner hu, saari permissions hain ✅"
+    if not _status_is_admin(status):
+        return (f"• 👤 {title} — main admin NAHI hu ❌ "
+                f"(commands nahi chalenge, admin banao)")
+    priv = getattr(member, "privileges", None)
+    if priv is None:
+        return (f"• 👑 {title} — admin hu (normal group hai, "
+                f"alag permissions nahi hoti, sab rights hain ✅)")
+    parts = []
+    for right in _BOT_ALL_RIGHTS:
+        on = bool(getattr(priv, right, False)) if priv is not None else False
+        parts.append(f"{'✅' if on else '❌'} {_BOT_RIGHT_LABELS[right]}")
+    missing = [r for r in _BOT_ALL_RIGHTS
+               if not (priv is not None and getattr(priv, r, False))]
+    head = f"• 👑 {title} — admin hu" + (
+        "" if not missing else f", {len(missing)} permission off ⚠️")
+    return head + "\n   " + " · ".join(parts)
+
+
+async def _group_perms_text(client) -> str:
+    """Owner Panel 🛡️ Group Permissions (v2.6.97): har group me bot
+    admin hai ya nahi, kaunsi permission on/off — live check."""
+    groups = [(cid, rec) for cid, rec in DATA["chats"].items()
+              if str(cid).startswith("-")]
+    if not groups:
+        return "🛡️ **Group Permissions**\nAbhi bot kisi group me nahi hai."
+    sem = asyncio.Semaphore(5)
+
+    async def _one(cid, rec):
+        async with sem:
+            try:
+                member = await asyncio.wait_for(
+                    _bot_member(client, int(cid)), timeout=10)
+            except Exception:  # noqa: BLE001
+                member = None
+        return _group_perm_line(rec.get("title") or str(cid), member)
+
+    lines = await asyncio.gather(*(_one(cid, rec) for cid, rec in groups))
+    text = ("🛡️ **Group Permissions**\n"
+            "Har group me meri haalat — ❌ wali permission on karne se "
+            "commands chalenge.\n\n" + "\n".join(lines))
+    if len(text) > 3900:
+        text = text[:3900] + "\n… (aur groups hain, list lambi hai)"
+    return text
+
+
 def _groups_report_text(rows: list) -> str:
     """Owner DM report for the 12-hour / manual groups check (v2.6.48)."""
     counts = _groups_counts(rows)
@@ -22003,6 +22261,24 @@ async def owner_callbacks(client: Client, query):
             await _panel_edit(client, query, 
                 text + "\n\n📩 Report tumhari DM me bhej di hai 🙂",
                 reply_markup=markup)
+        elif action == "groupperms":
+            # v2.6.97: har group me bot admin hai ya nahi + har
+            # permission on/off, live check karke.
+            await query.answer("🛡️ Permissions check kar rahi hun…")
+            try:
+                await _panel_edit(client, query,
+                    "🛡️ **Group Permissions**\n🔍 Check kar rahi hun — ek second 🙂",
+                    reply_markup=InlineKeyboardMarkup(
+                        [[InlineKeyboardButton("⬅️ Back", callback_data="own:back")]]))
+            except Exception:  # noqa: BLE001
+                pass
+            await _panel_edit(client, query,
+                await _group_perms_text(client),
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🔄 Dobara check karo",
+                                          callback_data="own:groupperms")],
+                    [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+                ]))
         elif (action.startswith("gleaveq:") or action.startswith("gdelq:")
               or action.startswith("gleaveok:") or action.startswith("gdelok:")):
             # v2.6.50: manual per-group remove from the Groups list.

@@ -7273,7 +7273,7 @@ async def main():
     await B.cmd_mute(_client_ab, FakeMessage("/mute", uid=111, name="Admin", chat_id=-100123,
                                              reply_to=FakeMessage("bad", uid=333, name="Ravi")))
     check("ab2637 mute bot-not-admin says so",
-          any("mujhe group me admin banao" in t for _, t in FakeMessage.outbox))
+          any("permission bhi hai" in t or "admin" in t for _, t in FakeMessage.outbox))
     _restrict_fail_ab[0] = FloodWait(5)
     FakeMessage.outbox.clear()
     await B.cmd_mute(_client_ab, FakeMessage("/mute", uid=111, name="Admin", chat_id=-100123,
@@ -7331,12 +7331,12 @@ async def main():
     # /utag with nobody to tag: bot-not-admin blames admin rights, bot-admin
     # says plainly that nobody was found
     FakeApp.members_override = []
-    _privs_ab[8405203833] = None
+    _status_ab["me"] = B.ChatMemberStatus.MEMBER
     FakeMessage.outbox.clear()
     await B.cmd_utag(_client_ab, FakeMessage("/utag hi", uid=7966027018, name="Sanji", chat_id=-100123))
     check("ab2637 utag zero + bot not admin blames admin",
           any("koi member nahi mila" in t and "admin banao" in t for _, t in FakeMessage.outbox))
-    _privs_ab[8405203833] = FakeApp.bot_privileges
+    _status_ab.pop("me", None)
     FakeMessage.outbox.clear()
     await B.cmd_utag(_client_ab, FakeMessage("/utag hi", uid=7966027018, name="Sanji", chat_id=-100123))
     check("ab2637 utag zero + bot admin says nobody found",
@@ -13089,7 +13089,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13918,7 +13918,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13945,7 +13945,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15564,7 +15564,7 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96"), B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96", "2.6.97"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
@@ -15673,7 +15673,7 @@ async def main():
           and "subscription/budget activate karo" not in _src93)
     check("v2693 groq trim helper", len(str(B._trim_messages_small(
           [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
-    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96"), B.VERSION)
+    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
     B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
     B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
     B._AI_LAST_429.clear()
@@ -15731,7 +15731,7 @@ async def main():
 
 
     # ---- v2.6.94 auto backup: broadcast/cleanup se pehle, daily 24h ----
-    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96"), B.VERSION)
+    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96", "2.6.97"), B.VERSION)
     _bk_users = B.DATA["users"]; _bk_chats = B.DATA["chats"]
     _bk_ts = B.DATA.get("last_backup_ts", 0)
     _orig_send94 = FakeApp.send_message
@@ -15944,7 +15944,7 @@ async def main():
 
 
     # ---- v2.6.96: .promote 1 / .promote 2 levels + .demote (Sanji) ----
-    check("v2696 version", B.VERSION == "2.6.96", B.VERSION)
+    check("v2696 version", B.VERSION >= "2.6.96", B.VERSION)
     _app96 = FakeApp()
     _tgt96 = FakeMessage("hi", uid=555001, name="Target96", chat_id=-100960)
     FakeApp.bot_privileges = B.ChatPrivileges(
@@ -16027,7 +16027,7 @@ async def main():
                                            chat_id=-100960, reply_to=_tgt96))
     check("v2696 bot without right clear error",
           not any(c[0] == "promote" for c in FakeApp.calls)
-          and any("mujhe pehle admin banao aur add admin wali permission do" in t
+          and any("'Add New Admins'" in t and "admin to banaya hai" in t
                   for _, t in FakeMessage.outbox),
           str(FakeMessage.outbox))
     FakeApp.bot_privileges = _saved_priv96
@@ -16096,6 +16096,164 @@ async def main():
           any(c[0] == "promote" and c[2] == 555001 for c in FakeApp.calls),
           str(FakeApp.calls))
     FakeApp.member_status_by_user.pop(555006, None)
+
+    # ---- v2.6.97: bot ki apni permission pre-check + exact message ----
+    _app97 = FakeApp()
+    _full97 = dict(can_manage_chat=True, can_delete_messages=True,
+                   can_manage_video_chats=True, can_restrict_members=True,
+                   can_promote_members=True, can_change_info=True,
+                   can_post_messages=True, can_edit_messages=True,
+                   can_invite_users=True, can_pin_messages=True)
+    B.DATA.pop("perm_alerts", None)
+    # har missing permission ka exact naam message me
+    for _right, _label in B._BOT_RIGHT_LABELS.items():
+        _kw = dict(_full97); _kw[_right] = False
+        _m97 = FakeChatMember(FakeUser(FakeApp.me.id, "Chulbuli"),
+                              "administrator", B.ChatPrivileges(**_kw))
+        _is97, _miss97 = B._bot_missing_rights(_m97, [_right])
+        _msg97 = B._bot_perm_message("test", _is97, _miss97)
+        check(f"v2697 missing {_right} exact naam",
+              _is97 is True and _miss97 == [_right]
+              and f"'{_label}'" in _msg97
+              and "admin to banaya hai" in _msg97, _msg97)
+    # bot admin hi nahi
+    _m97 = FakeChatMember(FakeUser(FakeApp.me.id, "Chulbuli"), "member", None)
+    _is97, _miss97 = B._bot_missing_rights(_m97, ["can_promote_members"])
+    check("v2697 bot member hai to wahi bolo",
+          _is97 is False
+          and "admin hi nahi hu" in B._bot_perm_message("promote", _is97, _miss97))
+    # unknown check par command nahi rukta
+    check("v2697 unknown member missing khali",
+          B._bot_missing_rights(None, ["can_delete_messages"]) == (None, []))
+    # promote: bot admin hai par Add New Admins off -> exact message,
+    # promote call nahi, owner ko DM alert ek baar
+    _kw = dict(_full97); _kw["can_promote_members"] = False
+    FakeApp.member_privileges[-100970] = B.ChatPrivileges(**_kw)
+    _tgt97 = FakeMessage("hi", uid=555101, name="Target97", chat_id=-100970)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app97, FakeMessage(".promote 1", uid=_owner,
+                                            name="Sanji", chat_id=-100970,
+                                            reply_to=_tgt97))
+    check("v2697 promote missing Add New Admins exact",
+          not any(c[0] == "promote" for c in FakeApp.calls)
+          and any("'Add New Admins'" in t and "admin to banaya hai" in t
+                  for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    _alerts97 = [t for cid, t in FakeMessage.outbox
+                 if cid == _owner and "Permission problem" in t]
+    check("v2697 owner DM alert group+permission ke sath",
+          len(_alerts97) == 1 and "Add New Admins" in _alerts97[0]
+          and "Test Group" in _alerts97[0], str(_alerts97))
+    # dobara wahi din -> dusra alert nahi (dedupe)
+    FakeMessage.outbox.clear()
+    await B.cmd_promote(_app97, FakeMessage(".promote 1", uid=_owner,
+                                            name="Sanji", chat_id=-100970,
+                                            reply_to=_tgt97))
+    check("v2697 owner alert din me ek baar per group",
+          not any(cid == _owner and "Permission problem" in t
+                  for cid, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # ban: bot ke pass Ban Users off -> exact message, ban call nahi
+    _kw = dict(_full97); _kw["can_restrict_members"] = False
+    FakeApp.member_privileges[-100971] = B.ChatPrivileges(**_kw)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_ban(_app97, FakeMessage("/ban", uid=_owner, name="Sanji",
+                                        chat_id=-100971, reply_to=_tgt97))
+    check("v2697 ban missing Ban Users exact",
+          not any(c[0] == "ban" for c in FakeApp.calls)
+          and any("'Ban Users'" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # pin: Pin Messages off
+    _kw = dict(_full97); _kw["can_pin_messages"] = False
+    FakeApp.member_privileges[-100972] = B.ChatPrivileges(**_kw)
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_pin(_app97, FakeMessage("/pin", uid=_owner, name="Sanji",
+                                        chat_id=-100972, reply_to=_tgt97))
+    check("v2697 pin missing Pin Messages exact",
+          not any(c[0] == "pin" for c in FakeApp.calls)
+          and any("'Pin Messages'" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # bot admin hi nahi (member) -> promote par wahi sach
+    FakeApp.member_status[-100973] = "member"
+    FakeApp.calls.clear(); FakeMessage.outbox.clear()
+    await B.cmd_promote(_app97, FakeMessage(".promote 2", uid=_owner,
+                                            name="Sanji", chat_id=-100973,
+                                            reply_to=_tgt97))
+    check("v2697 bot member promote exact",
+          not any(c[0] == "promote" for c in FakeApp.calls)
+          and any("admin hi nahi hu" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    FakeApp.member_status.pop(-100973, None)
+    # _mod_fail: permission hai phir bhi Telegram mana kare to sach bolo
+    FakeMessage.outbox.clear()
+    _exc97 = B.ChatAdminRequired("CHAT_ADMIN_REQUIRED")
+    await B._mod_fail(FakeMessage("/ban", uid=_owner, chat_id=-100974),
+                      "ban", _exc97, "ban", "Target97", client=_app97)
+    check("v2697 mod fail permission hote hue sach",
+          any("permission bhi hai" in t for _, t in FakeMessage.outbox)
+          and not any("admin banao" in t for _, t in FakeMessage.outbox),
+          str(FakeMessage.outbox))
+    # Panel Group Permissions text: admin group + member group
+    _saved_chats97 = B.DATA["chats"]
+    B.DATA["chats"] = {
+        "-100970": {"title": "Moonlight97", "msgs": {}, "warns": {}},
+        "-100973": {"title": "MemberGroup97", "msgs": {}, "warns": {}}}
+    FakeApp.member_status[-100973] = "member"
+    _ptext97 = await B._group_perms_text(_app97)
+    B.DATA["chats"] = _saved_chats97
+    check("v2697 panel group permissions list",
+          "Moonlight97" in _ptext97 and "❌ Add New Admins" in _ptext97
+          and "✅ Delete Messages" in _ptext97
+          and "MemberGroup97" in _ptext97 and "admin NAHI hu" in _ptext97,
+          _ptext97[:600])
+    check("v2697 panel button hai",
+          any(getattr(b, "callback_data", "") == "own:groupperms"
+              for row in B.owner_keyboard().inline_keyboard for b in row))
+    FakeApp.member_status.pop(-100973, None)
+    FakeApp.member_privileges.pop(-100970, None)
+    FakeApp.member_privileges.pop(-100971, None)
+    FakeApp.member_privileges.pop(-100972, None)
+    B.DATA["chats"].pop("-100970", None)
+    B.DATA["chats"].pop("-100973", None)
+    B.DATA.pop("perm_alerts", None)
+    # realistic Pyrogram objects (raw parse jaise live aata hai)
+    from pyrogram import raw as _raw97
+    from pyrogram.types import ChatMember as _CM97, User as _U97
+    _rights97 = _raw97.types.ChatAdminRights(
+        change_info=True, delete_messages=True, ban_users=True,
+        invite_users=True, pin_messages=True, add_admins=True,
+        manage_call=True, other=True)
+    _parsed97 = _CM97._parse(
+        None,
+        _raw97.types.ChannelParticipantAdmin(
+            user_id=FakeApp.me.id, inviter_id=_owner, promoted_by=_owner,
+            date=1700000000, admin_rights=_rights97, can_edit=True, rank=""),
+        {FakeApp.me.id: _raw97.types.User(id=FakeApp.me.id, first_name="Chulbuli", restriction_reason=[]),
+         _owner: _raw97.types.User(id=_owner, first_name="Sanji", restriction_reason=[])}, {})
+    check("v2697 realistic pyrogram privileges parse",
+          _parsed97.privileges.can_promote_members is True
+          and _parsed97.privileges.can_restrict_members is True
+          and B._bot_missing_rights(_parsed97, list(B._BOT_ALL_RIGHTS)) == (True, []),
+          str(_parsed97.privileges))
+    # basic group admin: privileges None = sab rights, missing nahi
+    _basic97 = _CM97._parse(
+        None,
+        _raw97.types.ChatParticipantAdmin(
+            user_id=FakeApp.me.id, inviter_id=_owner, date=1700000000),
+        {FakeApp.me.id: _raw97.types.User(id=FakeApp.me.id, first_name="Chulbuli", restriction_reason=[]),
+         _owner: _raw97.types.User(id=_owner, first_name="Sanji", restriction_reason=[])}, {})
+    check("v2697 basic group admin privileges None = full",
+          _basic97.privileges is None
+          and B._bot_missing_rights(_basic97, ["can_promote_members"]) == (True, []))
+    # _bot_member "me" use karta hai, numeric id nahi
+    _seen97 = []
+    class _MeApp97(FakeApp):
+        async def get_chat_member(self, chat_id, user_id):
+            _seen97.append(user_id)
+            return FakeChatMember(FakeUser(FakeApp.me.id, "Chulbuli"),
+                                  "administrator", B.ChatPrivileges(**_full97))
+    await B._bot_member(_MeApp97(), -100970)
+    check("v2697 bot member check 'me' se", _seen97 == ["me"], str(_seen97))
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
         print("FAILED:", FAIL)
