@@ -413,7 +413,7 @@ except Exception as exc:  # noqa: BLE001
     print(f"[chulbuli] voice reply: edge-tts import failed: {exc!r}")
     _edge_tts = None
 
-VERSION = "2.6.99"
+VERSION = "2.7.0"
 
 # Telegram Mini App (Web App) — the game hub (v2.4.0). Served from GitHub
 # Pages: https://sanwarml90-bot.github.io/chulbuli-bot/webapp/
@@ -515,7 +515,7 @@ def _normalize_user_economy(user: dict) -> None:
 
 
 def _blank_data() -> dict:
-    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "auto_math": True, "auto_secret_event": True, "voice_reply": False, "debug_errors": False, "dm_invite": True, "daily_backup": True},
+    return {"users": {}, "chats": {}, "toggles": {"games": True, "economy": True, "chat": True, "ai": True, "music": True, "join_request_dm": True, "auto_challenge": False, "auto_math": True, "auto_secret_event": True, "voice_reply": False, "debug_errors": False, "dm_invite": True, "daily_backup": True, "reactions": True},
             "banned_users": [], "sudos": [], "gift_codes": {},
             "meta": {"started_at": int(time.time()), "games_played": 0},
             "memory": {}, "history": {}, "recent": {},
@@ -553,6 +553,7 @@ def load_data(path: str | None = None) -> dict:
         # v2.6.60: group me 10-15 baaton ke baad DM invite (Sanji).
         data["toggles"].setdefault("dm_invite", True)
         data["toggles"].setdefault("daily_backup", True)  # v2.6.94
+        data["toggles"].setdefault("reactions", True)  # v2.7.0 default ON
         # v2.6.53: Sanji ne kaha "abhi ke liye voice wala rahne do" —
         # v2.6.52 ne voice_reply=True data.json me save kar diya hoga,
         # isliye ek-baari migration: pehli baar force OFF, uske baad
@@ -1086,6 +1087,60 @@ def dm_invite_on() -> bool:
             and _clone_feature_on("dm_invite"))
 
 
+def _is_dm_started(uid) -> bool:
+    """v2.7.0 (Sanji): kya ye user bot ko DM me pehle se /start kar
+    chuka hai? Saboot: user record ka dm flag / last_dm_seen, memory
+    ke dm_exchanges / last_dm_ts, ya history/recent me usi uid ki
+    private chat (DM chat id == user id). Sirf padhta hai, record
+    nahi banata."""
+    if uid is None:
+        return False
+    key = str(uid)
+    rec = (DATA.get("users", {}) or {}).get(key) or {}
+    if rec.get("dm") or rec.get("last_dm_seen"):
+        return True
+    mem = (DATA.get("memory", {}) or {}).get(key) or {}
+    if mem.get("dm_exchanges") or int(mem.get("last_dm_ts", 0) or 0):
+        return True
+    for store in (DATA.get("history", {}), DATA.get("recent", {})):
+        if isinstance(store, dict) and store.get(key):
+            return True
+    return False
+
+
+# v2.7.0: group reply me DM invite wali line pehchanna — AI khud bhi
+# kabhi "dm me aa jao" bol deti hai, code guard use rokega jab user
+# pehle se DM start kar chuka ho.
+_DM_INVITE_TEXT_RE = re.compile(
+    r"(?i)\bdm\b[^.!?\n]{0,40}?\b(aa|aaja|aajao|aa\s*ja|aa\s*jao|"
+    r"milte|kar|karo|karna|baat)\b"
+    r"|\b(aa|aaja|aajao|aa\s*ja|aa\s*jao|chal|chalo|mujhe)\b"
+    r"[^.!?\n]{0,30}?\bdm\b")
+
+
+def _strip_dm_invite_text(reply: str) -> str:
+    """Reply se DM invite wala hissa hatao (v2.7.0). Invite alag line
+    me ho to wo line gayab, ek hi line me ho to invite wala tukda
+    kat ke baaki natural baat bachegi. Kuch na bache to sweet line."""
+    text = (reply or "").strip()
+    if not text or not _DM_INVITE_TEXT_RE.search(text):
+        return reply
+    kept = []
+    for line in text.splitlines():
+        if _DM_INVITE_TEXT_RE.search(line):
+            # Line ke andar invite se pehle wala hissa bacha sakte hain
+            # to rakho (jaise "acha sun, dm me aa jao" -> "acha sun").
+            head = _DM_INVITE_TEXT_RE.split(line, maxsplit=1)[0]
+            head = re.sub(r"[\s,;—–-]+$", "", head).strip()
+            if len(head.split()) >= 2:
+                kept.append(head)
+            continue
+        if line.strip():
+            kept.append(line.strip())
+    out = "\n".join(kept).strip()
+    return out or "acha theek hai, yahin baat karte hain"
+
+
 def _dm_invite_target(uid: int) -> int:
     """10-15 ke beech per-user fixed target — har user ke liye alag,
     taaki invite natural lage, ghadi dekh ke nahi."""
@@ -1096,12 +1151,20 @@ def _maybe_dm_invite(uid: int, reply: str, *, abusive: bool = False,
                      explicit: bool = False) -> tuple[str, bool]:
     """Group exchange count karo; 10-15 baaton ke baad reply ke saath
     natural DM invite jodo — sirf text me, koi button nahi (v2.6.61:
-    button se bot lagegi). Returns (reply, invited). Har user ko
-    invite milega, owner aur regular-DM wale samet; counter reset
-    hoke agli 10-15 baaton pe phir invite. Sirf 30-min min gap
-    loop-spam ke liye. Gaali/explicit ke beech invite nahi (count
-    bhi nahi badhta)."""
-    if uid is None or not dm_invite_on():
+    button se bot lagegi). Returns (reply, invited). v2.7.0 (Sanji):
+    jo user DM me pehle se /start kar chuka hai use group me DM
+    invite KABHI nahi — AI ne reply me invite ghusa diya ho to wo
+    hissa bhi kat jayega. Invite sirf unko jinhone DM start nahi
+    kiya; counter reset hoke agli 10-15 baaton pe phir mauka.
+    Sirf 30-min min gap loop-spam ke liye. Gaali/explicit ke beech
+    invite nahi (count bhi nahi badhta)."""
+    if uid is None:
+        return reply, False
+    if _is_dm_started(uid):
+        # Pehle se DM wala hai — invite line AI ki taraf se aayi ho
+        # to bhi hatao, count bhi mat badhao.
+        return _strip_dm_invite_text(reply), False
+    if not dm_invite_on():
         return reply, False
     if abusive or explicit or not (reply or "").strip():
         return reply, False
@@ -1156,6 +1219,14 @@ def _cross_context_block(uid: int | None, chat_type: str | None,
     gx = [e for e in (mem.get("group_exchanges") or [])
           if isinstance(e, dict) and (e.get("u") or e.get("b"))]
     if not dx and not gx:
+        if chat_type == "group" and _is_dm_started(uid):
+            # v2.7.0 (Sanji): DM pehle se start hai — group me
+            # "DM me aa jao" kabhi mat bolo.
+            return (f"FAMILIARITY — {who} se tumhari DM me bhi baat hoti "
+                    "hai, ye tumhara jaan-pehchan wala hai, usi apnepan "
+                    "se bolo. Ye pehle se tumhare DM me hai, isliye "
+                    "group me ise 'DM me aa jao' type invite kabhi mat "
+                    "bolo — baat yahin group me hi aaram se karo.")
         if chat_type == "group" and int(mem.get("last_dm_ts", 0) or 0):
             return (f"FAMILIARITY — {who} se tumhari DM me bhi baat hoti "
                     "hai, ye tumhara jaan-pehchan wala hai, usi apnepan "
@@ -1184,6 +1255,12 @@ def _cross_context_block(uid: int | None, chat_type: str | None,
         "real dost ko sab yaad rehta hai. Reference naturally do "
         "(jaise 'tune DM me bola tha na'), list mat banao, aur aise "
         "mat bolo jaise pehli baar mile ho.")
+    if chat_type == "group" and _is_dm_started(uid):
+        # v2.7.0 (Sanji): ye user DM pehle se start kar chuka hai.
+        parts.append(
+            "DM INVITE BAND — ye user pehle se tumhare DM me hai, "
+            "isliye group me ise 'DM me aa jao' / 'DM me aaja' type "
+            "invite kabhi mat bolo. Baat yahin group me hi karo.")
     return "\n".join(parts)
 
 
@@ -1861,9 +1938,14 @@ def _botapi_call_sync(method: str, params: dict) -> dict:
 async def _botapi_set_reaction(chat_id: int, message_id: int,
                                emoji: str) -> dict:
     """Bot API setMessageReaction (v2.6.94) — bots ke liye sahi rasta.
-    Payload: chat_id, message_id, reaction=[{type: emoji, emoji}]."""
+    Payload: chat_id, message_id, reaction=[{type: emoji, emoji}].
+    v2.7.0: emoji se variation selector (U+FE0F) hatao — Telegram ki
+    allowed reaction list me '❤' hai, '❤️' (FE0F ke sath) nahi; wahi
+    REACTION_INVALID ki ek wajah thi. is_big saaf taur par False."""
+    emoji = (emoji or "").replace("\ufe0f", "")
     params = {"chat_id": chat_id, "message_id": message_id,
-              "reaction": [{"type": "emoji", "emoji": emoji}]}
+              "reaction": [{"type": "emoji", "emoji": emoji}],
+              "is_big": False}
     result = await asyncio.to_thread(
         _botapi_call_sync, "setMessageReaction", params)
     if not result.get("ok"):
@@ -9993,7 +10075,12 @@ AI_SYSTEM = (
     "users aate hain): koi DM ki baat kare to khushi se sweet haan bolo — "
     "'haa aaja DM me, wahan aaram se baat karte hain'. DM pe chidna/taunt/"
     "challenge KABHI nahi: 'dm me batane ka kya shauk hai', 'sabke samne bol "
-    "na agar dam hai' type lines band. Normal chat me challenge lines ('agar "
+    "na agar dam hai' type lines band. Jo user pehle se tumhare DM me hai "
+    "(CONTEXT/memory me dikhega) use group me 'DM me aa jao' type invite "
+    "kabhi mat bolo (v2.7.0, Sanji) — wo pehle se DM me hai, baat group me "
+    "hi karo. Sticker par comment bhi band (v2.7.0, Sanji): koi sticker "
+    "bheje to 'achha hai ye, kahan se laye' type tareef ya sawal kabhi mat "
+    "karo, bas natural react karo. Normal chat me challenge lines ('agar "
     "dam hai', 'himmat hai to') bhi nahi, sirf halki pyari teasing. "
     "PERSONALITY (v2.6.56 — boring reply sabse badi galti hai): nakhre/teasing/mood "
     "wali ladki. Har reply me jaan ho — react/tease/comment karo, kabhi apni chhoti baat (chai "
@@ -12036,11 +12123,24 @@ RECENT_MAX = 20  # recent group messages kept per chat (for proactive + continui
 
 # v2.6.93: sirf Telegram allowed reactions — 🥺/😄 allowed list me
 # nahi hain, isliye reaction chup-chaap fail ho jati thi (Sanji live).
-REACT_EMOJIS = ["❤️", "😂", "👍", "🔥", "🥰", "😍", "🤣", "💯"]
-REACT_CHANCE = 0.3  # v2.6.92: kabhi-kabhi reaction, har msg par nahi
-REACT_COOLDOWN = 75  # v2.6.93: per chat 75s (120 bahut zyada tha)
+# v2.7.0 (Sanji: "abhi bhi reaction nahi de rahi"): '❤️' me chhupa
+# variation selector tha jo allowed list ke '❤' se match nahi karta;
+# chance 0.3 + 75s cooldown me reaction dikhta hi kam tha; aur fail
+# sirf ek baar log hota tha, isliye wajah kabhi dikhi hi nahi. Ab:
+# saaf emoji, chance 0.5, cooldown 45s, fail wajah ke sath log
+# (10 min me ek baar), stats panel me, aur panel se test button.
+REACT_EMOJIS = ["❤", "😂", "👍", "🔥", "🥰", "😍", "🤣", "💯"]
+REACT_CHANCE = 0.5  # v2.7.0: aadhe chat replies par reaction dikhe
+REACT_COOLDOWN = 45  # v2.7.0: per chat 45s — spam nahi, dikhega zaroor
 _REACT_LAST: dict[int, float] = {}
-_REACT_FAIL_LOGGED = False  # v2.6.94: reaction fail log ek hi baar
+_REACT_FAIL_LOGGED = False  # purana flag (tests/compat)
+_REACT_FAIL_LOG_LAST = 0.0  # v2.7.0: fail log 10 min me ek baar, wajah ke sath
+_REACT_STATS = {"ok": 0, "fail": 0, "last_ok_ts": 0, "last_error": ""}
+
+
+def reactions_on() -> bool:
+    """v2.7.0: Owner Panel toggle, default ON."""
+    return bool(DATA.get("toggles", {}).get("reactions", True))
 STICKER_CHANCE = 0.15  # v2.6.93: ~15% chat replies ke sath sticker
 STICKER_COOLDOWN = 210  # v2.6.93: per chat 3.5 min (10 min me ek hi aata tha)
 _STICKER_LAST: dict[int, float] = {}
@@ -12079,7 +12179,7 @@ def _reaction_for_text(text: str) -> str:
     if any(w in t for w in ("haha", "hehe", "lol", "😂", "🤣", "maza", "funny")):
         return "😂"
     if any(w in t for w in ("love", "pyaar", "pyar", "cute", "miss", "❤", "🥰")):
-        return "❤️"
+        return "❤"  # v2.7.0: bina variation selector, allowed list wala
     if any(w in t for w in ("sad", "dukh", "rona", "akela", "🥺", "😢")):
         return "😭"  # 🥺 allowed reaction nahi hai
     if any(w in t for w in ("fire", "mast", "badhiya", "super", "🔥", "best")):
@@ -12089,37 +12189,61 @@ def _reaction_for_text(text: str) -> str:
     return random.choice(REACT_EMOJIS)
 
 
-async def _maybe_react(client, chat_id: int, message_id: int | None,
-                       text: str = "") -> None:
-    """Sparingly react to a message the bot is answering (real-girl feel).
-    Pyrogram 2.0.106 has Client.send_reaction (verified in the installed
-    package). A failed reaction is ignored — the reply matters, not the emoji."""
-    # v2.6.93: cooldown pehle, chance baad me; fail par log + 👍 retry;
-    # cooldown sirf success par (pehle fail par bhi lag jata tha).
-    if not message_id:
-        return
+async def _react_once(chat_id: int, message_id: int, emoji: str) -> bool:
+    """Ek reaction try karo; fail ho to 👍 se ek retry (v2.7.0 — kuch
+    group me sirf kuch reactions allowed hote hain, 👍 lagbhag har
+    jagah chalta hai). Stats + wajah wala log yahin. Raw error chat
+    me kabhi nahi, token kabhi log nahi."""
+    global _REACT_FAIL_LOGGED, _REACT_FAIL_LOG_LAST
+    last_exc = None
+    for attempt in (emoji, "👍") if emoji != "👍" else (emoji,):
+        try:
+            await _botapi_set_reaction(chat_id, message_id, attempt)
+            _REACT_STATS["ok"] += 1
+            _REACT_STATS["last_ok_ts"] = int(time.time())
+            _REACT_STATS["last_error"] = ""
+            return True
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+    _REACT_STATS["fail"] += 1
+    reason = _scrub_secrets(str(last_exc))[:160] if last_exc else "unknown"
+    _REACT_STATS["last_error"] = reason
     now = time.time()
-    if now - _REACT_LAST.get(chat_id, 0) < REACT_COOLDOWN:
-        return
-    if random.random() >= REACT_CHANCE:
-        return
+    if now - _REACT_FAIL_LOG_LAST >= 600:
+        _REACT_FAIL_LOG_LAST = now
+        _REACT_FAIL_LOGGED = True
+        print(f"[chulbuli] reaction fail {emoji}: {reason}")
+        log_event(f"reaction fail {emoji}: {reason}")
+    return False
+
+
+async def _maybe_react(client, chat_id: int, message_id: int | None,
+                       text: str = "", *, force: bool = False) -> bool:
+    """Message par emoji reaction do (real-girl feel). v2.7.0 (Sanji:
+    "abhi bhi reaction nahi de rahi") — chance 0.5, cooldown 45s
+    (sirf success par), panel toggle default ON, fail par 👍 retry
+    aur wajah log me. force=True panel test button ke liye hai:
+    chance/cooldown/toggle sab bypass, seedha reaction try.
+    Returns True jab reaction sach me lag gaya."""
+    if not message_id:
+        return False
+    if not force and not reactions_on():
+        return False
+    now = time.time()
+    if not force and now - _REACT_LAST.get(chat_id, 0) < REACT_COOLDOWN:
+        return False
+    if not force and random.random() >= REACT_CHANCE:
+        return False
     emoji = _reaction_for_text(text)
     if emoji not in REACT_EMOJIS and emoji != "😭":
         emoji = "👍"
     # v2.6.94 (Sanji logs 2026-12-31): Pyrogram send_reaction bot par
     # BotMethodInvalid deta hai (user-only method). Bots ke liye Bot API
     # setMessageReaction hai — wahi use karo, token kabhi log nahi.
-    try:
-        await _botapi_set_reaction(chat_id, message_id, emoji)
-        _REACT_LAST[chat_id] = now
-    except Exception as exc:  # noqa: BLE001
-        # Fail chup-chaap chat me, log sirf ek baar (spam nahi).
-        global _REACT_FAIL_LOGGED
-        if not _REACT_FAIL_LOGGED:
-            _REACT_FAIL_LOGGED = True
-            print(f"[chulbuli] reaction fail {emoji}: {exc!r}")
-            log_event(f"reaction fail {emoji}: {type(exc).__name__}")
-
+    ok = await _react_once(chat_id, message_id, emoji)
+    if ok:
+        _REACT_LAST[chat_id] = now  # cooldown sirf success par
+    return ok
 
 def _sticker_pool() -> list[str]:
     """v2.6.92: valid sticker file_ids — env CHULBULI_STICKER_IDS
@@ -12172,17 +12296,22 @@ async def _maybe_sticker(client, message) -> bool:
 
 
 _STICKER_REPLY_LAST: dict[int, float] = {}
-STICKER_REPLY_LINES = ["ye wala mast hai 😂", "hahaha ye kahan se laya",
-                       "cute hai ye wala", "bas sticker hi bhejega kya 😏",
-                       "mera wala bhi dekh", "ye to mera favourite hai"]
+# v2.7.0 (Sanji): sticker par comment band — "achha hai ye, kahan se
+# laye" type tareef/sawal wali line kabhi nahi. Sticker ka jawab
+# sticker se hi; text line sirf tab jab sticker bhejna fail ho jaye
+# (pool khali), aur wo bhi sticker ke baare me nahi, natural baat.
+STICKER_REPLY_LINES = ["haha", "arre waah", "hehe",
+                       "acha ji", "hmm", "bol na aur"]
 
 
 async def _sticker_reply(client, message, *, group: bool = False) -> bool:
     """v2.6.93 (Sanji): user sticker bheje to Chulbuli bhi sticker se
     reply de — seekhe hue pool se random (wahi wala nahi jo abhi aaya,
-    agar dusra hai to), kabhi-kabhi sath me chhoti line. DM me hamesha,
-    group me spam rokne ke liye per-chat 60s cooldown (reply-to-bot par
-    turant). Pool khali ho to chhoti line hi jayegi, chup nahi rahegi."""
+    agar dusra hai to). v2.7.0 (Sanji): sticker par comment/tareef/
+    sawal bilkul band — sticker gaya to sath me koi text line nahi.
+    DM me hamesha, group me spam rokne ke liye per-chat 60s cooldown
+    (reply-to-bot par turant). Pool khali/fail ho to hi chhoti natural
+    line jayegi (sticker ke baare me nahi), chup nahi rahegi."""
     chat_id = message.chat.id
     now = time.time()
     _reply_to_bot = bool(
@@ -12203,7 +12332,8 @@ async def _sticker_reply(client, message, *, group: bool = False) -> bool:
             sent = True
         except Exception as exc:  # noqa: BLE001
             print(f"[chulbuli] sticker reply fail: {exc!r}")
-    if not sent or random.random() < 0.3:
+    if not sent:
+        # v2.7.0: sticker gaya to text bilkul nahi — comment band.
         try:
             await safe_reply(message, random.choice(STICKER_REPLY_LINES),
                              reply_to_message_id=message.id)
@@ -16941,6 +17071,7 @@ async def group_sticker_handler(client: Client, message: Message):
                                "is_bot", False))
     if _to_bot or _conversation_ongoing(message.chat.id,
                                         message.from_user.id):
+        await _maybe_react(client, message.chat.id, message.id, "")
         await _sticker_reply(client, message, group=True)
 
 
@@ -18837,6 +18968,7 @@ def _import_apply(obj: dict) -> dict:
     fresh["toggles"].setdefault("join_request_dm", True)
     fresh["toggles"].setdefault("debug_errors", False)
     fresh["toggles"].setdefault("dm_invite", True)
+    fresh["toggles"].setdefault("reactions", True)  # v2.7.0
     fresh.setdefault("ai_provider", "gemini")
     fresh.setdefault("ai_keys", {})
     fresh.setdefault("scheduled_broadcasts", [])
@@ -22309,6 +22441,37 @@ _CLONE_PANEL_PREFIXES = ("groups:", "rcscope:", "rcgroup:", "rcuses:",
                          "rcsetgroup:", "rcsetg:", "rcset:", "swexp:")
 
 
+def _toggles_keyboard(t: dict):
+    """Feature Toggles screen ka keyboard (v2.7.0: ek hi jagah, pehle
+    do copy thi aur dono me naye toggle bhool sakte the). Reactions
+    toggle + test button bhi yahin — Sanji khud dabaa ke dekh sake
+    reaction lagta hai ya nahi, fail ho to wajah alert me."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"🎮 Games: {'ON ✅' if t.get('games') else 'OFF ❌'}", callback_data="own:tg_games")],
+        [InlineKeyboardButton(f"💰 Economy: {'ON ✅' if t.get('economy') else 'OFF ❌'}", callback_data="own:tg_economy")],
+        [InlineKeyboardButton(f"💬 Chat: {'ON ✅' if t.get('chat') else 'OFF ❌'}", callback_data="own:tg_chat")],
+        [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
+        [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
+        [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
+        [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', False) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
+        [InlineKeyboardButton(f"🧮 Auto Math: {'ON ✅' if t.get('auto_math', True) else 'OFF ❌'}", callback_data="own:tg_auto_math")],
+        [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
+        [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
+        [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
+        [InlineKeyboardButton(f"😍 Reactions: {'ON ✅' if t.get('reactions', True) else 'OFF ❌'}", callback_data="own:tg_reactions")],
+        [InlineKeyboardButton("🧪 Reaction Test (is message par)", callback_data="own:react_test")],
+        [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
+    ])
+
+
+def _toggles_text(t: dict) -> str:
+    return ("🎛️ **Feature Toggles** — dabao to on/off karo:\n"
+            f"😍 Reactions ab tak: {_REACT_STATS['ok']} lage, "
+            f"{_REACT_STATS['fail']} fail"
+            + (f"\nAakhri fail wajah: {_REACT_STATS['last_error']}"
+               if _REACT_STATS["last_error"] else ""))
+
+
 def _clone_panel_allowed(action: str) -> bool:
     return (action in _CLONE_PANEL_ACTIONS
             or action.startswith(_CLONE_PANEL_PREFIXES))
@@ -22580,21 +22743,23 @@ async def owner_callbacks(client: Client, query):
                     pass
         elif action == "toggles":
             t = DATA.get("toggles", {})
-            kb = InlineKeyboardMarkup([
-                [InlineKeyboardButton(f"🎮 Games: {'ON ✅' if t.get('games') else 'OFF ❌'}", callback_data="own:tg_games")],
-                [InlineKeyboardButton(f"💰 Economy: {'ON ✅' if t.get('economy') else 'OFF ❌'}", callback_data="own:tg_economy")],
-                [InlineKeyboardButton(f"💬 Chat: {'ON ✅' if t.get('chat') else 'OFF ❌'}", callback_data="own:tg_chat")],
-                [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
-                [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
-                [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
-                [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', False) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
-                [InlineKeyboardButton(f"🧮 Auto Math: {'ON ✅' if t.get('auto_math', True) else 'OFF ❌'}", callback_data="own:tg_auto_math")],
-                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
-                [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
-                [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
-                [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
-            ])
-            await _panel_edit(client, query, "🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
+            await _panel_edit(client, query, _toggles_text(t),
+                              reply_markup=_toggles_keyboard(t))
+        elif action == "react_test":
+            # v2.7.0: panel message par hi reaction laga ke test —
+            # lage to dikh jayega, na lage to wajah alert me.
+            _ok_rt = await _maybe_react(
+                client, query.message.chat.id, query.message.id,
+                "mast best hai", force=True)
+            if _ok_rt:
+                await query.answer(
+                    "😍 Reaction lag gaya! Is message par dekho ✅",
+                    show_alert=True)
+            else:
+                await query.answer(
+                    "❌ Reaction nahi laga. Wajah: "
+                    + (_REACT_STATS["last_error"] or "pata nahi"),
+                    show_alert=True)
         elif action.startswith("tg_"):
             key = action[3:]
             t = DATA.setdefault("toggles", {})
@@ -22602,21 +22767,8 @@ async def owner_callbacks(client: Client, query):
             save_data()
             await query.answer(f"{key} {'ON' if t[key] else 'OFF'} kar diya ✅")
             # re-render toggles screen
-            kb = InlineKeyboardMarkup([
-                [InlineKeyboardButton(f"🎮 Games: {'ON ✅' if t.get('games') else 'OFF ❌'}", callback_data="own:tg_games")],
-                [InlineKeyboardButton(f"💰 Economy: {'ON ✅' if t.get('economy') else 'OFF ❌'}", callback_data="own:tg_economy")],
-                [InlineKeyboardButton(f"💬 Chat: {'ON ✅' if t.get('chat') else 'OFF ❌'}", callback_data="own:tg_chat")],
-                [InlineKeyboardButton(f"💬 Baatein: {'ON ✅' if t.get('ai') else 'OFF ❌'}", callback_data="own:tg_ai")],
-                [InlineKeyboardButton(f"🎵 Music: {'ON ✅' if t.get('music', True) else 'OFF ❌'}", callback_data="own:tg_music")],
-                [InlineKeyboardButton(f"📩 Join Request DM: {'ON ✅' if t.get('join_request_dm', True) else 'OFF ❌'}", callback_data="own:tg_join_request_dm")],
-                [InlineKeyboardButton(f"🎲 Auto Challenge: {'ON ✅' if t.get('auto_challenge', False) else 'OFF ❌'}", callback_data="own:tg_auto_challenge")],
-                [InlineKeyboardButton(f"🧮 Auto Math: {'ON ✅' if t.get('auto_math', True) else 'OFF ❌'}", callback_data="own:tg_auto_math")],
-                [InlineKeyboardButton(f"🎤 Voice Reply: {'ON ✅' if t.get('voice_reply', False) else 'OFF ❌'}", callback_data="own:tg_voice_reply")],
-                [InlineKeyboardButton(f"🐞 Debug Errors: {'ON ✅' if t.get('debug_errors', False) else 'OFF ❌'}", callback_data="own:tg_debug_errors")],
-                [InlineKeyboardButton(f"💌 DM Invite: {'ON ✅' if t.get('dm_invite', True) else 'OFF ❌'}", callback_data="own:tg_dm_invite")],
-                [InlineKeyboardButton("⬅️ Back", callback_data="own:back")],
-            ])
-            await _panel_edit(client, query, "🎛️ **Feature Toggles** — dabao to on/off karo:", reply_markup=kb)
+            await _panel_edit(client, query, _toggles_text(t),
+                              reply_markup=_toggles_keyboard(t))
         elif action == "secretevent":
             await _panel_edit(client, query, _secret_event_panel_text(),
                               reply_markup=_secret_event_panel_keyboard())

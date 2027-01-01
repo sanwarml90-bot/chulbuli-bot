@@ -12295,24 +12295,30 @@ async def main():
         B.DATA["memory"][str(_u61)]["group_chat_count"] = _tgt61 - 1
         _r61c, _inv61c = B._maybe_dm_invite(_u61, "aur bata")
         check("v2661 invite repeats after next cycle + gap", _inv61c)
-        # regular DM user ko bhi invite (v2.6.61)
+        # v2.7.0 (Sanji): jo DM pehle se start kar chuka hai use
+        # group me DM invite KABHI nahi (v2.6.61 wala ulta rule band)
         _u62 = 660003
         B.DATA["memory"].pop(str(_u62), None)
         _m62 = B.get_memory(_u62)
         _m62["last_dm_ts"] = int(time.time()) - 3600
         _m62["group_chat_count"] = B._dm_invite_target(_u62) - 1
         _r62, _inv62 = B._maybe_dm_invite(_u62, "bol na")
-        check("v2661 regular DM user also invited", _inv62)
-        # owner ko bhi invite (v2.6.61)
+        check("v270 DM-started user ko invite nahi",
+              not _inv62 and "dm me" not in _r62.lower(), _r62)
+        # v2.7.0: owner bhi DM-started hai to use bhi invite nahi
         _mown = B.get_memory(B.OWNER_ID)
         _saved_own_count = _mown.get("group_chat_count", 0)
         _saved_own_invite = _mown.get("last_dm_invite_ts", 0)
+        _own_rec = B.get_user(B.OWNER_ID)
+        _saved_own_dm = _own_rec.get("dm", False)
+        _own_rec["dm"] = True
         _mown["group_chat_count"] = B._dm_invite_target(B.OWNER_ID) - 1
         _mown["last_dm_invite_ts"] = 0
         _rown, _invown = B._maybe_dm_invite(B.OWNER_ID, "bol")
         _mown["group_chat_count"] = _saved_own_count
         _mown["last_dm_invite_ts"] = _saved_own_invite
-        check("v2661 owner also invited", _invown)
+        _own_rec["dm"] = _saved_own_dm
+        check("v270 owner DM-started ko bhi invite nahi", not _invown)
         # toggle OFF disables
         B.DATA["toggles"]["dm_invite"] = False
         _u63 = 660004
@@ -13098,7 +13104,7 @@ async def main():
 
     # ---- v2.6.68: assistant auto-add on /play + download button -> DM
     # + continuous autoplay (dedupe, skip-on-error) ----
-    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
+    check("v2668 version bumped", B.VERSION in ("2.6.68", "2.6.69", "2.6.70", "2.6.71", "2.6.72", "2.6.73", "2.6.74", "2.6.75", "2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99", "2.7.0"), B.VERSION)
 
     # 1) auto-add: assistant not member -> join/add BEFORE queue/VC;
     # already member -> no join call; add impossible -> clear error.
@@ -13927,7 +13933,7 @@ async def main():
                          "hello", chat_type="group"))
 
     # --- v2.6.76: coins par NO limit (Sanji), display/message safe ---
-    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
+    check("v2676 version", B.VERSION in ("2.6.76", "2.6.77", "2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99", "2.7.0"), B.VERSION)
     _huge = int("9" * 500)
     _u76 = {"coins": 1000, "bank": 0}
     check("v2676 add_coins huge amount pura judta hai",
@@ -13954,7 +13960,7 @@ async def main():
 
 
     # --- v2.6.78: purana prompt wapas (Sanji: naya cancel), gaali mazboot ---
-    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
+    check("v2678 version", B.VERSION in ("2.6.78", "2.6.79", "2.6.80", "2.6.81", "2.6.82", "2.6.83", "2.6.84", "2.6.85", "2.6.86", "2.6.87", "2.6.88", "2.6.89", "2.6.90", "2.6.91", "2.6.92", "2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99", "2.7.0"), B.VERSION)
     check("v2678 purana prompt wapas, naya gaya",
           "You are Chulbuli, a real sweet desi girl" in B.AI_SYSTEM
           and "TONE KA SWITCH" not in B.AI_SYSTEM
@@ -15573,13 +15579,13 @@ async def main():
 
 
     # ---- v2.6.92: sticker + reaction + jodi game ----
-    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
+    check("v2692 version", B.VERSION in ("2.6.92","2.6.93","2.6.94","2.6.95","2.6.96", "2.6.97", "2.6.98", "2.6.99", "2.7.0"), B.VERSION)
     check("v2692 dispatch jodi", DISPATCH_MAP.get("jodi") == "cmd_couple"
           and DISPATCH_MAP.get("joditop") == "cmd_joditop"
           and DISPATCH_MAP.get("jodioff") == "cmd_jodi_opt", str(DISPATCH_MAP.get("jodi")))
     check("v2692 reaction sentiment",
           B._reaction_for_text("haha maza aa gaya") == "😂"
-          and B._reaction_for_text("i love you cute") == "❤️"
+          and B._reaction_for_text("i love you cute") == "❤"
           and B._reaction_for_text("bahut sad hu") == "😭"
           and B._reaction_for_text("mast best hai") == "🔥")
     class _ReactApp92:
@@ -15682,7 +15688,7 @@ async def main():
           and "subscription/budget activate karo" not in _src93)
     check("v2693 groq trim helper", len(str(B._trim_messages_small(
           [{"role":"system","content":"x"*9000},{"role":"user","content":"hi"}]))) < 6000)
-    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
+    check("v2693 version", B.VERSION in ("2.6.93", "2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99", "2.7.0"), B.VERSION)
     B.DATA["ai_keys"], B._ai_post = _sv93[0], _sv93[1]
     B.DATA["toggles"]["debug_errors"], B.DATA["toggles"]["ai"] = _sv93[2], _sv93[3]
     B._AI_LAST_429.clear()
@@ -15700,10 +15706,11 @@ async def main():
     await B._maybe_react(None, -999, 5, "haha mast")
     check("v2694 reaction payload chat/message/emoji",
           _rc93 == [("setMessageReaction", {"chat_id": -999, "message_id": 5,
-                     "reaction": [{"type": "emoji", "emoji": "😂"}]})], str(_rc93))
+                     "reaction": [{"type": "emoji", "emoji": "😂"}],
+                     "is_big": False})], str(_rc93))
     # fail: chup-chaap, cooldown nahi lagta, log ek baar
     B._botapi_call_sync=lambda m,pr: (_ for _ in ()).throw(RuntimeError("boom"))
-    B._REACT_LAST.clear(); B._REACT_FAIL_LOGGED=False
+    B._REACT_LAST.clear(); B._REACT_FAIL_LOGGED=False; B._REACT_FAIL_LOG_LAST=0
     await B._maybe_react(None, -999, 6, "haha")
     check("v2694 reaction fail silent no cooldown",
           -999 not in B._REACT_LAST and B._REACT_FAIL_LOGGED is True)
@@ -15740,7 +15747,7 @@ async def main():
 
 
     # ---- v2.6.94 auto backup: broadcast/cleanup se pehle, daily 24h ----
-    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99"), B.VERSION)
+    check("v2694 version", B.VERSION in ("2.6.94", "2.6.95", "2.6.96", "2.6.97", "2.6.98", "2.6.99", "2.7.0"), B.VERSION)
     _bk_users = B.DATA["users"]; _bk_chats = B.DATA["chats"]
     _bk_ts = B.DATA.get("last_backup_ts", 0)
     _orig_send94 = FakeApp.send_message
@@ -16458,6 +16465,197 @@ async def main():
     for _u99 in ("9901", "9902", "9903"):
         B.DATA["users"].pop(_u99, None)
         B.DATA.get("history", {}).pop(_u99, None)
+
+    # ---- v2.7.0: reactions dikhen + sticker comment band + DM-started
+    # user ko group me DM invite band (Sanji 2027-01-01) ----
+    check("v270 version", B.VERSION == "2.7.0", B.VERSION)
+    check("v270 react chance/cooldown sane",
+          B.REACT_CHANCE >= 0.4 and B.REACT_COOLDOWN <= 60,
+          f"{B.REACT_CHANCE}/{B.REACT_COOLDOWN}")
+    check("v270 react emojis bina variation selector",
+          all("\ufe0f" not in e for e in B.REACT_EMOJIS)
+          and "❤" in B.REACT_EMOJIS, str(B.REACT_EMOJIS))
+    _sv270 = (B._botapi_call_sync, B.REACT_CHANCE,
+              B.DATA.get("toggles", {}).get("reactions"),
+              dict(B._REACT_STATS))
+    try:
+        B.DATA.setdefault("toggles", {})["reactions"] = True
+        B.REACT_CHANCE = 1.0
+        _rc270 = []
+        B._botapi_call_sync = lambda m, pr: (_rc270.append((m, pr)),
+                                             {"ok": True, "result": True})[1]
+        B._REACT_LAST.clear()
+        _ok270 = await B._maybe_react(None, -270001, 42, "i love you cute")
+        check("v270 reaction Bot API sahi payload ❤",
+              _ok270 and _rc270 == [("setMessageReaction",
+                  {"chat_id": -270001, "message_id": 42,
+                   "reaction": [{"type": "emoji", "emoji": "❤"}],
+                   "is_big": False})], str(_rc270))
+        _ok270b = await B._maybe_react(None, -270001, 43, "haha")
+        check("v270 reaction cooldown success ke baad",
+              not _ok270b and len(_rc270) == 1, str(_rc270))
+        # force (panel test): cooldown/chance/toggle bypass
+        B.DATA["toggles"]["reactions"] = False
+        _ok270c = await B._maybe_react(None, -270001, 44, "mast best",
+                                       force=True)
+        check("v270 reaction force test bypass",
+              _ok270c and len(_rc270) == 2
+              and _rc270[1][1]["reaction"][0]["emoji"] == "🔥", str(_rc270))
+        _ok270d = await B._maybe_react(None, -270002, 45, "haha")
+        check("v270 reactions toggle OFF to nahi",
+              not _ok270d and len(_rc270) == 2, str(_rc270))
+        B.DATA["toggles"]["reactions"] = True
+        # fail par 👍 retry: pehla emoji invalid, dusra chal gaya
+        _rc270.clear(); B._REACT_LAST.clear()
+        def _flaky270(m, pr):
+            _rc270.append((m, pr))
+            if pr["reaction"][0]["emoji"] != "👍":
+                raise RuntimeError("Bad Request: REACTION_INVALID")
+            return {"ok": True, "result": True}
+        B._botapi_call_sync = _flaky270
+        _ok270e = await B._maybe_react(None, -270003, 46, "mast best")
+        check("v270 reaction fail par 👍 retry",
+              _ok270e and len(_rc270) == 2
+              and _rc270[1][1]["reaction"][0]["emoji"] == "👍", str(_rc270))
+        # dono fail: wajah stats me, cooldown nahi, chat me error nahi
+        B._botapi_call_sync = lambda m, pr: (_ for _ in ()).throw(
+            RuntimeError("Bad Request: chat not found"))
+        B._REACT_LAST.clear(); B._REACT_FAIL_LOG_LAST = 0
+        _ok270f = await B._maybe_react(None, -270004, 47, "haha")
+        check("v270 reaction fail wajah stats me cooldown nahi",
+              not _ok270f and -270004 not in B._REACT_LAST
+              and "chat not found" in B._REACT_STATS["last_error"],
+              str(B._REACT_STATS))
+        # panel: toggles screen me Reactions toggle + test button,
+        # react_test dabane par panel message par reaction
+        B._botapi_call_sync = lambda m, pr: (_rc270.append((m, pr)),
+                                             {"ok": True, "result": True})[1]
+        _rc270.clear()
+        FakeMessage.edits.clear()
+        _tq270 = FakeCallbackQuery("own:toggles", uid=B.OWNER_ID,
+                                   message=FakeMessage("panel", uid=B.OWNER_ID,
+                                                       chat_id=B.OWNER_ID,
+                                                       ctype="private"))
+        await B.owner_callbacks(FakeApp(), _tq270)
+        _tg270 = [e for e in FakeMessage.edits if "Feature Toggles" in e[1]]
+        _btns270 = [b.callback_data for row in
+                    _tg270[-1][2]["reply_markup"].inline_keyboard
+                    for b in row] if _tg270 else []
+        check("v270 panel reactions toggle + test button",
+              "own:tg_reactions" in _btns270
+              and "own:react_test" in _btns270, str(_btns270))
+        _pm270 = FakeMessage("panel", uid=B.OWNER_ID,
+                             chat_id=B.OWNER_ID, ctype="private")
+        _rt270 = FakeCallbackQuery("own:react_test", uid=B.OWNER_ID,
+                                   message=_pm270)
+        await B.owner_callbacks(FakeApp(), _rt270)
+        check("v270 panel react_test reaction lagata hai",
+              len(_rc270) == 1
+              and _rc270[0][1]["chat_id"] == B.OWNER_ID
+              and _rc270[0][1]["message_id"] == _pm270.id
+              and any("lag gaya" in str(a[0]) for a in _rt270.answers),
+              f"{_rc270} {_rt270.answers}")
+    finally:
+        B._botapi_call_sync, B.REACT_CHANCE = _sv270[0], _sv270[1]
+        if _sv270[2] is None:
+            B.DATA.get("toggles", {}).pop("reactions", None)
+        else:
+            B.DATA["toggles"]["reactions"] = _sv270[2]
+        B._REACT_STATS.clear(); B._REACT_STATS.update(_sv270[3])
+        B._REACT_LAST.clear()
+
+    # sticker: comment/tareef/sawal band, jawab sirf sticker se
+    check("v270 sticker lines me comment nahi",
+          not any(w in ln.lower() for ln in B.STICKER_REPLY_LINES
+                  for w in ("sticker", "kahan se", "kaha se", "mast hai",
+                            "cute hai", "favourite", "bhejega")),
+          str(B.STICKER_REPLY_LINES))
+    class _StickerApp270:
+        def __init__(self): self.stickers = []
+        async def send_sticker(self, chat_id, sticker, **kw):
+            self.stickers.append((chat_id, sticker, kw))
+            return SimpleNamespace(id=9)
+    _sa270 = _StickerApp270()
+    _sv_pool270 = list(B.DATA.get("sticker_pool", []))
+    try:
+        B.DATA["sticker_pool"] = ["LEARNED_270_A", "LEARNED_270_B"]
+        FakeMessage.outbox.clear()
+        _in270 = FakeMessage("", uid=270111, chat_id=270111, ctype="private")
+        _in270.sticker = SimpleNamespace(file_id="INCOMING_270")
+        B._STICKER_REPLY_LAST.clear()
+        _sent270 = await B._sticker_reply(_sa270, _in270, group=False)
+        check("v270 sticker ka jawab sirf sticker, text nahi",
+              _sent270 and len(_sa270.stickers) == 1
+              and len(FakeMessage.outbox) == 0,
+              f"{_sa270.stickers} {FakeMessage.outbox}")
+        # pool khali: natural line, sticker comment nahi
+        B.DATA["sticker_pool"] = []
+        FakeMessage.outbox.clear()
+        B._STICKER_REPLY_LAST.clear()
+        _sent270b = await B._sticker_reply(_sa270, _in270, group=False)
+        _line270 = FakeMessage.outbox[-1][1] if FakeMessage.outbox else ""
+        check("v270 sticker pool khali to natural line",
+              _sent270b and _line270 in B.STICKER_REPLY_LINES, _line270)
+    finally:
+        B.DATA["sticker_pool"] = _sv_pool270
+        B._STICKER_REPLY_LAST.clear()
+
+    # DM invite: DM-started ko kabhi nahi, non-started ko haan
+    _sv_tg270 = dict(B.DATA.get("toggles", {}))
+    try:
+        B.DATA.setdefault("toggles", {})["dm_invite"] = True
+        # non-started: threshold par invite milta hai
+        _u270a = 270001
+        B.DATA["users"].pop(str(_u270a), None)
+        B.DATA["memory"].pop(str(_u270a), None)
+        B.DATA.get("history", {}).pop(str(_u270a), None)
+        B.DATA.get("recent", {}).pop(str(_u270a), None)
+        check("v270 non-started pehchan", not B._is_dm_started(_u270a))
+        B.get_memory(_u270a)["group_chat_count"] = \
+            B._dm_invite_target(_u270a) - 1
+        _r270a, _inv270a = B._maybe_dm_invite(_u270a, "acha ji")
+        check("v270 non-started ko invite milta hai",
+              _inv270a and any(ln in _r270a for ln in B.DM_INVITE_LINES),
+              _r270a)
+        # DM-started (dm flag): threshold par bhi invite nahi,
+        # AI ki invite line bhi kat jati hai
+        _u270b = 270002
+        B.DATA["memory"].pop(str(_u270b), None)
+        B.get_user(_u270b)["dm"] = True
+        B.get_memory(_u270b)["group_chat_count"] = 99
+        check("v270 dm flag se pehchan", B._is_dm_started(_u270b))
+        _r270b, _inv270b = B._maybe_dm_invite(
+            _u270b, "acha sun\nDM me aaja, wahan aaram se baat karte hain")
+        check("v270 DM-started ko invite nahi, line kati",
+              not _inv270b and "dm me" not in _r270b.lower()
+              and "acha sun" in _r270b, _r270b)
+        _r270c, _inv270c = B._maybe_dm_invite(_u270b, "dm me aa jao na")
+        check("v270 sirf invite wali reply natural line bani",
+              not _inv270c and "dm me" not in _r270c.lower()
+              and bool(_r270c), _r270c)
+        # DM-started (sirf history saboot)
+        _u270d = 270003
+        B.DATA["users"].pop(str(_u270d), None)
+        B.DATA["memory"].pop(str(_u270d), None)
+        B.DATA.setdefault("history", {})[str(_u270d)] = [
+            {"u": "X", "uid": _u270d, "t": "hi", "c": 0, "ts": 1}]
+        check("v270 history se DM-started pehchan",
+              B._is_dm_started(_u270d))
+        # prompt block: group me DM-started ke liye invite band rule
+        _blk270 = B._cross_context_block(_u270b, "group", "Tester270")
+        check("v270 prompt me DM invite band rule",
+              "DM me aa jao" in _blk270 and "kabhi mat" in _blk270,
+              _blk270[:200])
+        # DM reference (purani baat) invite nahi hai — katna nahi chahiye
+        check("v270 DM reference nahi katta",
+              B._strip_dm_invite_text("tune DM me bola tha na wahi wala")
+              == "tune DM me bola tha na wahi wala")
+    finally:
+        B.DATA["toggles"] = _sv_tg270
+        for _u270x in ("270001", "270002", "270003"):
+            B.DATA["users"].pop(_u270x, None)
+            B.DATA["memory"].pop(_u270x, None)
+            B.DATA.get("history", {}).pop(_u270x, None)
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
